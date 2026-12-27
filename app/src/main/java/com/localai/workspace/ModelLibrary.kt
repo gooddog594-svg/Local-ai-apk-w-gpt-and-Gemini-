@@ -12,12 +12,22 @@ class ModelLibrary(private val context: Context) {
         ?.filter { it.isFile && it.extension == "gguf" }
         ?.sortedBy { it.name } ?: emptyList()
 
+    fun remove(model: File) {
+        val file = model.canonicalFile
+        require(file.parentFile == directory.canonicalFile && file.extension == "gguf") { "Invalid model location" }
+        check(!file.exists() || file.delete()) { "Cannot delete model" }
+    }
+
     // Call from an IO dispatcher. Never load the entire model into RAM.
     fun importModel(uri: Uri): File {
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create model directory" }
         val id = UUID.randomUUID().toString()
         val partial = File(directory, "$id.partial")
-        val destination = File(directory, "$id.gguf")
+        val original = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+        val label = original.orEmpty().substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80).trim('.', '_').ifBlank { "model" }
+        val destination = File(directory, "$label-$id.gguf")
         try {
             val source = context.contentResolver.openInputStream(uri)
                 ?: error("Cannot open selected model")
