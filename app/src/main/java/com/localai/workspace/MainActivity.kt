@@ -1,0 +1,60 @@
+package com.localai.workspace
+
+import android.os.Bundle
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import android.app.ActivityManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+
+class ChatStore(context: Context): SQLiteOpenHelper(context, "workspace.db", null, 1) {
+ override fun onCreate(db: SQLiteDatabase) { db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY, body TEXT NOT NULL, provider TEXT NOT NULL)") }
+ override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) { error("Migration required") }
+ fun save(body: String, provider: String) { writableDatabase.execSQL("INSERT INTO messages(body,provider) VALUES(?,?)", arrayOf(body,provider)) }
+ fun load(): List<Pair<String,String>> = readableDatabase.rawQuery("SELECT body,provider FROM messages ORDER BY id",null).use { c -> buildList { while(c.moveToNext()) add(c.getString(0) to c.getString(1)) } }
+}
+
+class MainActivity: ComponentActivity() {
+ private lateinit var store: ChatStore
+ override fun onCreate(savedInstanceState: Bundle?) {
+  super.onCreate(savedInstanceState)
+  store = ChatStore(applicationContext).apply { setWriteAheadLoggingEnabled(true) }
+  val prefs = getSharedPreferences("workspace", MODE_PRIVATE)
+  val memory = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
+  setContent {
+   MaterialTheme(colorScheme = if(isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+    var provider by remember { mutableStateOf(prefs.getString("provider","Local") ?: "Local") }
+    var draft by remember { mutableStateOf(prefs.getString("draft", "") ?: "") }
+    var messages by remember { mutableStateOf(emptyList<Pair<String,String>>()) }
+    var status by remember { mutableStateOf("Loading saved messages…") }
+    var busy by remember { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { try { messages = withContext(Dispatchers.IO) { store.load() }; status = "Saved workspace loaded" } catch(e: Exception) { status = "Could not load: ${e.message}" } finally { busy = false } }
+    Surface(Modifier.fillMaxSize()) {
+     Column(Modifier.safeDrawingPadding().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Text("Local AI w GPT and Gemini", style = MaterialTheme.typography.headlineSmall)
+      Text("Device RAM: %.1f GiB".format(memory.totalMem / 1073741824.0))
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Local", "Gemini", "OpenAI").forEach { name -> FilterChip(selected = provider == name, onClick = { provider = name; prefs.edit().putString("provider",name).apply() }, label = { Text(name) }) } }
+      Text("Development preview: AI inference is not connected yet. Messages are saved locally.")
+      LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(messages) { (body, source) -> Card { Column(Modifier.padding(12.dp)) { Text("You · $source", style = MaterialTheme.typography.labelMedium); Text(body) } } } }
+      OutlinedTextField(value = draft, onValueChange = { draft = it; prefs.edit().putString("draft",it).apply() }, modifier = Modifier.fillMaxWidth(), label = { Text("Message draft") }, enabled = !busy)
+      Button(enabled = draft.isNotBlank() && !busy, onClick = { val body = draft; val source = provider; busy = true; scope.launch { try { withContext(Dispatchers.IO) { store.save(body,source) }; messages = messages + (body to source); draft = ""; prefs.edit().remove("draft").apply(); status = "Message saved locally" } catch(e: Exception) { status = "Save failed: ${e.message}" } finally { busy = false } } }) { Text("Save message") }
+      Text(status, style = MaterialTheme.typography.bodySmall)
+     }
+    }
+   }
+  }
+ }
+}
