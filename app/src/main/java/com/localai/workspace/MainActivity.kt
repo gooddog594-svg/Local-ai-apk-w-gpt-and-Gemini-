@@ -178,13 +178,19 @@ class MainActivity: ComponentActivity() {
       }
      }
     }
-    LaunchedEffect(Unit) { models = withContext(Dispatchers.IO) { library.list() } }
+    LaunchedEffect(Unit) {
+     try {
+      models = withContext(Dispatchers.IO) { library.recoverInterruptedImports(); library.list() }
+     } catch (e: CancellationException) { throw e }
+     catch (e: Exception) { status = "Could not restore model library" }
+    }
     LaunchedEffect(Unit) { try { messages = withContext(Dispatchers.IO) { store.load() }; status = "Saved workspace loaded" } catch(e: Exception) { status = "Could not load: ${e.message}" } finally { busy = false } }
     if (showModels) {
      AlertDialog(onDismissRequest = { showModels = false },
-      title = { Text("Local models") },
+      title = { Text("Local models · ${models.size}") },
       text = {
        LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { Text("Storage used: %.2f GiB".format(models.sumOf { it.length() } / 1073741824.0)) }
         if (models.isEmpty()) item { Text("No models imported yet.") }
         items(models) { model ->
          val size = model.length()
