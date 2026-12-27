@@ -4,7 +4,7 @@ Android development preview for chatting with imported local GGUF models or conf
 
 ## Build variants
 
-- **ARM64 native preview:** includes llama.cpp CPU inference and supports compatible decoder-only instruct GGUF models. Import a model, select Local mode, then send a message. Models are mapped from app-private storage and released after each request.
+- **ARM64 native preview:** includes llama.cpp CPU inference and supports compatible decoder-only instruct GGUF models. Import a model, select Local mode, then send a message. Models are mapped from app-private storage and kept loaded between successful requests. Use Unload to free memory; the app also releases the model when switching models, under low-memory pressure, after inference failure or when the activity is destroyed.
 - **Cloud preview:** smaller fallback APK without a native engine. Supports cloud chat and private chat/file storage.
 
 No model weights or API keys are bundled. Local generation has no network fallback. The current implementation returns a complete response rather than streaming live tokens. RAM fit is an estimate, not a guarantee.

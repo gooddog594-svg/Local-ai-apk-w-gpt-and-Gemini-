@@ -6,14 +6,16 @@ Qwen3.5 (qwen35 and qwen35moe) is supported for text chat with a direct-answer C
 
 The JNI bridge opens a GGUF with mmap enabled and mlock disabled, creates a bounded single-sequence CPU context, applies the model's chat template, tokenizes the conversation, and samples at most the configured number of output tokens. The oldest turns are dropped when needed to fit the actual token budget. The latest user turn is not truncated. UTF-8 bytes are transferred rather than JNI modified UTF-8 strings.
 
-Cancellation is checked between prompt batches and generated tokens, so a model load or active decode batch may take time to finish. Samplers, contexts and models are freed after each request. Generation is intentionally non-streaming in this milestone.
+Cancellation is checked between prompt batches and generated tokens, so a model load or active decode batch may take time to finish. Samplers are freed after each request. The active model and context are retained between successful requests; token memory is reset and conversation history is re-evaluated each time. A model switch, deletion, manual unload, low-memory eviction, failed generation or activity destruction releases native resources. Generation is intentionally non-streaming in this milestone.
 
 ## Manual validation checklist (not yet performed)
 
 - Install the ARM64 preview APK on a real Android device (e.g. Pixel 8a).
 - Import a small, compatible decoder-only instruct GGUF with a supported chat template.
 - Select Local mode, enable airplane mode, send a short prompt, and verify a meaningful reply.
-- Send a follow-up question; confirm prior chat context is used and both replies survive app restart.
+- Send a follow-up question; confirm the model remains loaded, prior chat context is used and both replies survive app restart.
+- Open the keyboard in portrait and landscape; the composer and Send/Cancel controls should stay visible. Scroll the header and saved chat independently of the composer.
+- Verify Unload releases the selected model and a subsequent send loads it again. Switch models and confirm only the new model is retained.
 - Cancel during generation; confirm no incomplete reply is saved and the next send works.
 - Test non-ASCII text (accented characters and emoji), an oversized prompt, and a model with insufficient RAM.
 - Remove a selected model, then confirm local send is disabled until a different model is selected.

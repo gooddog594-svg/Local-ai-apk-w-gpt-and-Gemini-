@@ -11,6 +11,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,9 +38,12 @@ class ChatStore(context: Context): SQLiteOpenHelper(context, "workspace.db", nul
 
 class MainActivity: ComponentActivity() {
  private lateinit var store: ChatStore
+ private lateinit var residentSession: ResidentModelSession
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
   store = ChatStore(applicationContext).apply { setWriteAheadLoggingEnabled(true) }
+  val app = applicationContext
+  residentSession = ResidentModelSession { AndroidResidentBackend(app) }
   val prefs = getSharedPreferences("workspace", MODE_PRIVATE)
   val memory = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
   setContent {
@@ -43,6 +52,10 @@ class MainActivity: ComponentActivity() {
     var draft by remember { mutableStateOf(prefs.getString("draft", "") ?: "") }
     var messages by remember { mutableStateOf(emptyList<Pair<String,String>>()) }
     var status by remember { mutableStateOf("Loading saved messages…") }
+    var showStatus by remember { mutableStateOf(false) }
+    if (showStatus) AlertDialog(onDismissRequest = { showStatus = false }, title = { Text("Status") },
+     text = { Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) { Text(status) } },
+     confirmButton = { TextButton(onClick = { showStatus = false }) { Text("Close") } })
     var busy by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
     var sendJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -86,6 +99,8 @@ class MainActivity: ComponentActivity() {
     var models by remember { mutableStateOf(emptyList<java.io.File>()) }
     var selectedModelName by remember { mutableStateOf(prefs.getString("local_model", null)) }
     val selectedModel = models.firstOrNull { it.name == selectedModelName }
+    var residentPath by remember { mutableStateOf(residentSession.loadedPath) }
+    val modelResident = selectedModel != null && residentPath == selectedModel.absolutePath
     var showModels by remember { mutableStateOf(false) }
     var removeModel by remember { mutableStateOf<java.io.File?>(null) }
     var liveBudget by remember { mutableStateOf(MemoryMonitor.snapshot(applicationContext)) }
@@ -97,11 +112,29 @@ class MainActivity: ComponentActivity() {
     }
     var importing by remember { mutableStateOf(false) }
     var importJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    LaunchedEffect(liveBudget.lowMemory, busy, importing, residentPath) {
+     val loaded = residentPath
+     if (liveBudget.lowMemory && !busy && !importing && loaded != null) {
+      withContext(Dispatchers.IO) { residentSession.unloadIf(loaded) }
+      residentPath = residentSession.loadedPath
+      if (!busy && !importing) status = "Model unloaded to free memory; it will reload on the next request."
+     }
+    }
+    fun unloadModel() {
+     if (busy || importing) return
+     busy = true
+     scope.launch {
+      try { withContext(Dispatchers.IO) { residentSession.unload() }; status = "Model unloaded" }
+      catch (e: CancellationException) { throw e }
+      catch (e: Exception) { status = "Model unload failed: ${e.message}" }
+      finally { residentPath = residentSession.loadedPath; busy = false }
+     }
+    }
     removeModel?.let { model ->
      AlertDialog(onDismissRequest = { removeModel = null }, title = { Text("Delete imported model?") },
-      text = { Text("Remove ${model.name} from app storage? Your original file is unaffected.") },
+      text = { Text("Remove ${displayModelName(model.name)} from app storage? Your original file is unaffected.") },
       confirmButton = { TextButton(onClick = { removeModel = null; importing = true; scope.launch {
-       try { models = withContext(Dispatchers.IO) { library.remove(model); library.list() }
+       try { models = withContext(Dispatchers.IO) { residentSession.unloadIf(model.absolutePath); library.remove(model); library.list() }
         if (selectedModelName == model.name) {
          selectedModelName = null
          prefs.edit().remove("local_model").apply()
@@ -109,7 +142,7 @@ class MainActivity: ComponentActivity() {
         status = "Model deleted" }
        catch (e: CancellationException) { throw e }
        catch (e: Exception) { status = "Model deletion failed: ${e.message}" }
-       finally { importing = false }
+       finally { residentPath = residentSession.loadedPath; importing = false }
       } }) { Text("Delete") } },
       dismissButton = { TextButton(onClick = { removeModel = null }) { Text("Cancel") } })
     }
@@ -180,13 +213,13 @@ class MainActivity: ComponentActivity() {
       importJob = scope.launch {
        try {
         val imported = kotlinx.coroutines.runInterruptible(Dispatchers.IO) { library.importModel(uri) }
-        models = withContext(Dispatchers.IO) { library.list() }
+        models = withContext(Dispatchers.IO) { residentSession.unload(); library.list() }
         selectedModelName = imported.name
         prefs.edit().putString("local_model", imported.name).apply()
         status = "Model imported and selected"
        } catch (e: CancellationException) { throw e }
        catch (e: Exception) { status = "Import failed: ${e.message ?: "Unknown error"}" }
-       finally { importing = false }
+       finally { residentPath = residentSession.loadedPath; importing = false }
       }
      }
     }
@@ -231,13 +264,13 @@ class MainActivity: ComponentActivity() {
            }
           }
          }
-         models = withContext(Dispatchers.IO) { library.list() }
+         models = withContext(Dispatchers.IO) { residentSession.unload(); library.list() }
          selectedModelName = imported.name
          prefs.edit().putString("local_model", imported.name).apply()
          status = "Model downloaded and selected"
         } catch (e: CancellationException) { status = "Download cancelled"; throw e }
         catch (e: Exception) { status = "Download failed: ${e.message ?: "Unknown error"}" }
-        finally { importing = false; downloadPercent = null }
+        finally { residentPath = residentSession.loadedPath; importing = false; downloadPercent = null }
        }
       }) { Text("Download") } },
       dismissButton = { TextButton(onClick = { downloadEntry = null }) { Text("Cancel") } })
@@ -266,16 +299,28 @@ class MainActivity: ComponentActivity() {
          val size = model.length()
          val budget = liveBudget
          val plan = LocalModelPlanner.choose(size.coerceAtLeast(1L), budget, Runtime.getRuntime().availableProcessors())
+         val loaded = residentPath == model.absolutePath
          Column {
-          Text(model.name)
+          Text(displayModelName(model.name))
           Text("%.2f GiB · %s".format(size / 1073741824.0,
-           if (plan != null) "Estimated to fit" else "Insufficient available RAM"))
+           if (loaded) "Loaded in memory" else if (plan != null) "Estimated to fit" else "Insufficient available RAM"))
           if (plan != null) Text("Suggested context: ${plan.contextTokens} tokens · ${plan.threads} CPU threads", style = MaterialTheme.typography.bodySmall)
           Text("RAM estimate only; actual requirements depend on the model.", style = MaterialTheme.typography.bodySmall)
-          TextButton(enabled = !busy && !importing && plan != null, onClick = {
-           selectedModelName = model.name
-           prefs.edit().putString("local_model", model.name).apply()
+          TextButton(enabled = !busy && !importing && (loaded || plan != null), onClick = {
            showModels = false
+           if (selectedModelName != model.name) {
+            importing = true
+            scope.launch {
+             try {
+              withContext(Dispatchers.IO) { residentSession.unload() }
+              selectedModelName = model.name
+              prefs.edit().putString("local_model", model.name).apply()
+              status = "Model selected; it will load on the next message."
+             } catch (e: CancellationException) { throw e }
+             catch (e: Exception) { status = "Model switch failed: ${e.message}" }
+             finally { residentPath = residentSession.loadedPath; importing = false }
+            }
+           }
           }) { Text(if (selectedModelName == model.name) "Selected" else "Select for local chat") }
           TextButton(enabled = !busy && !importing, onClick = { showModels = false; removeModel = model }) { Text("Delete imported model") }
          }
@@ -284,39 +329,12 @@ class MainActivity: ComponentActivity() {
       },
       confirmButton = { TextButton(onClick = { showModels = false }) { Text("Close") } })
     }
+
     val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
-    LaunchedEffect(messages.size) { if (messages.isNotEmpty()) chatListState.scrollToItem(messages.lastIndex) }
-    Surface(Modifier.fillMaxSize()) {
-     Column(Modifier.safeDrawingPadding().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      Text("Local AI w GPT and Gemini", style = MaterialTheme.typography.headlineSmall)
-      Text("Device RAM: %.1f GiB · Available: %.1f GiB".format(memory.totalMem / 1073741824.0, liveBudget.availableBytes / 1073741824.0))
-      if (liveBudget.lowMemory) Text("Android reports low memory. Avoid loading large models.", color = MaterialTheme.colorScheme.error)
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Local", "Gemini", "OpenAI").forEach { name -> FilterChip(enabled = !busy, selected = provider == name, onClick = { provider = name; if (name == "Local" || (name == "OpenAI" && selectedAttachment?.mimeType == "application/pdf")) selectedAttachment = null; prefs.edit().putString("provider",name).apply() }, label = { Text(name) }) } }
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-       Button(enabled = !importing && !busy, onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) }) {
-        Text(if (importing) "Importing…" else "Import GGUF")
-       }
-       TextButton(onClick = { showModels = true }) { Text("Models: ${models.size}") }
-       if (importing && importJob?.isActive == true) TextButton(onClick = { importJob?.cancel() }) { Text(if (downloadPercent != null) "Cancel download" else "Cancel import") }
-      }
-      if (provider != "Local") TextButton(enabled = !busy, onClick = {
-       settingsProvider = if (provider == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
-       modelDraft = prefs.getString("model_${settingsProvider.name}", "") ?: ""
-       keyDraft = ""; settings = true
-      }) { Text("Configure $provider") }
-      Text(when {
-       provider != "Local" -> "Online mode sends your saved conversation to the selected provider."
-       !BuildConfig.NATIVE_ENABLED -> "This APK does not include the local engine. Use the ARM64 native preview."
-       selectedModel == null -> "Import and select a compatible instruct GGUF to chat offline."
-       else -> "Offline · ${selectedModel.name} · model loads on each request"
-      })
-      LazyColumn(Modifier.weight(1f), state = chatListState, verticalArrangement = Arrangement.spacedBy(8.dp)) { items(messages) { (body, source) -> Card { Column(Modifier.padding(12.dp)) { Text(if (source.startsWith("AI:")) source.removePrefix("AI:") else "You · $source", style = MaterialTheme.typography.labelMedium); Text(body) } } } }
-      TextButton(enabled = !busy && !attachmentBusy && !importing, onClick = { attachmentPicker.launch(arrayOf("*/*")) }) { Text(if (attachmentBusy) "Saving file…" else "Import screenshot or file") }
-      TextButton(onClick = { showAttachments = true }) { Text("Saved files: ${attachments.size}") }
-      selectedAttachment?.let { image ->
-       Row { Text("Attached: ${image.displayName} · ${java.io.File(image.privateFilePath).length() / 1000} KB", modifier = Modifier.weight(1f)); TextButton(enabled = !busy, onClick = { selectedAttachment = null }) { Text("Remove") } }
-      }
-      OutlinedTextField(value = draft, onValueChange = { draft = it; prefs.edit().putString("draft",it).apply() }, modifier = Modifier.fillMaxWidth(), label = { Text("Message draft") }, enabled = !busy)
+    val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    LaunchedEffect(messages.size, keyboardVisible) {
+     if (messages.isNotEmpty()) chatListState.scrollToItem(messages.size) // header is item 0
+    }
       val send: () -> Unit = { val body = draft; val source = provider; val image = selectedAttachment; val localFile = selectedModel; busy = true; sendJob = scope.launch { try { withContext(Dispatchers.IO) { store.save(body,source) }; messages = messages + (body to source); draft = ""; prefs.edit().remove("draft").apply(); status = "Message saved locally"
        if (source == "Local") {
         check(BuildConfig.NATIVE_ENABLED) { "Local engine not included in this APK" }
@@ -325,13 +343,9 @@ class MainActivity: ComponentActivity() {
          InferenceMessage(if (origin.startsWith("AI:")) InferenceMessage.Role.ASSISTANT else InferenceMessage.Role.USER, text)
         }
         PromptBudget.forLocalChat(history)
-        status = "Loading model and generating offline…"
+        status = if (modelResident) "Generating offline with loaded model…" else "Loading model and generating offline…"
         val response = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
-         NativeModel().use { engine ->
-          engine.loadAdaptive(localFile, applicationContext)
-          if (Thread.currentThread().isInterrupted) throw InterruptedException("Local request cancelled")
-          engine.generate(history)
-         }
+         residentSession.generate(localFile, history)
         }
         withContext(Dispatchers.IO) { store.save(response, "AI:Local") }
         messages = messages + (response to "AI:Local")
@@ -353,18 +367,114 @@ class MainActivity: ComponentActivity() {
         selectedAttachment = null
         status = "Response saved locally"
        }
-       } catch(e: CancellationException) { status = "Request cancelled"; throw e } catch(e: Exception) { status = "Request failed: ${e.message}" } finally { busy = false } } }
-      Button(enabled = draft.isNotBlank() && !busy && !importing && (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory)), onClick = { if (provider == "Local") send() else confirmOnline = true }) { Text(if (provider == "Local") "Send offline" else "Send online") }
-      if (busy && sendJob?.isActive == true) TextButton(onClick = { sendJob?.cancel() }) { Text("Cancel request") }
-      if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") }, text = { Text("Your saved chat, new message and any selected attachment will be sent to $provider. API charges may apply.") }, confirmButton = { TextButton(onClick = { confirmOnline = false; send() }) { Text("Send") } }, dismissButton = { TextButton(onClick = { confirmOnline = false }) { Text("Cancel") } })
+       } catch(e: CancellationException) { status = "Request cancelled"; throw e } catch(e: Exception) { status = "Request failed: ${e.message}" } finally { residentPath = residentSession.loadedPath; busy = false } } }
+    if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") },
+     text = { Text("Your saved chat, new message and any selected attachment will be sent to $provider. API charges may apply.") },
+     confirmButton = { TextButton(onClick = { confirmOnline = false; send() }) { Text("Send") } },
+     dismissButton = { TextButton(onClick = { confirmOnline = false }) { Text("Cancel") } })
+    Surface(Modifier.fillMaxSize()) {
+     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      // Header and messages share a scrollable viewport. The composer never scrolls.
+      LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = chatListState,
+       contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+       item {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+         Text("Local AI w GPT and Gemini", style = MaterialTheme.typography.titleLarge)
+         Text("RAM: %.1f GiB available / %.1f GiB".format(liveBudget.availableBytes / 1073741824.0, memory.totalMem / 1073741824.0),
+          style = MaterialTheme.typography.bodySmall)
+         if (liveBudget.lowMemory) Text("Android reports low memory.", color = MaterialTheme.colorScheme.error)
+         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          listOf("Local", "Gemini", "OpenAI").forEach { name ->
+           FilterChip(enabled = !busy && !importing, selected = provider == name, onClick = {
+            provider = name
+            if (name == "Local" || (name == "OpenAI" && selectedAttachment?.mimeType == "application/pdf")) selectedAttachment = null
+            prefs.edit().putString("provider", name).apply()
+           }, label = { Text(name) })
+          }
+         }
+         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+          Button(enabled = !importing && !busy, onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) }) {
+           Text(if (importing) "Importing…" else "Import GGUF")
+          }
+          TextButton(onClick = { showModels = true }) { Text("Models: ${models.size}") }
+         }
+         if (importing && importJob?.isActive == true) TextButton(onClick = { importJob?.cancel() }) {
+          Text(if (downloadPercent != null) "Cancel download" else "Cancel import")
+         }
+         if (provider != "Local") TextButton(enabled = !busy && !importing, onClick = {
+          settingsProvider = if (provider == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
+          modelDraft = prefs.getString("model_${settingsProvider.name}", "") ?: ""
+          keyDraft = ""; settings = true
+         }) { Text("Configure $provider") }
+         Text(when {
+          provider != "Local" -> "Online mode · requires confirmation"
+          !BuildConfig.NATIVE_ENABLED -> "Use the ARM64 APK for local chat."
+          selectedModel == null -> "Import and select a compatible GGUF to chat offline."
+          else -> "Offline · ${displayModelName(selectedModel.name)}"
+         }, maxLines = 2, overflow = TextOverflow.Ellipsis)
+         if (residentPath != null) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+           Text("Model loaded in memory", modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.bodySmall)
+           TextButton(enabled = !busy && !importing, onClick = { unloadModel() }) { Text("Unload") }
+          }
+         } else if (provider == "Local" && selectedModel != null && BuildConfig.NATIVE_ENABLED) {
+          Text("Will load on the first message", style = MaterialTheme.typography.bodySmall)
+         }
+         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          TextButton(enabled = !busy && !attachmentBusy && !importing, onClick = { attachmentPicker.launch(arrayOf("*/*")) }) {
+           Text(if (attachmentBusy) "Saving…" else "Import file")
+          }
+          TextButton(onClick = { showAttachments = true }) { Text("Files: ${attachments.size}") }
+         }
+        }
+       }
+       items(messages) { (body, source) ->
+        Card(Modifier.fillMaxWidth()) {
+         Column(Modifier.padding(12.dp)) {
+          Text(if (source.startsWith("AI:")) source.removePrefix("AI:") else "You · $source", style = MaterialTheme.typography.labelMedium)
+          Text(body)
+         }
+        }
+       }
+      }
+      HorizontalDivider()
+      selectedAttachment?.let { attachment ->
+       Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Attached: ${attachment.displayName}", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        TextButton(enabled = !busy, onClick = { selectedAttachment = null }) { Text("Remove") }
+       }
+      }
+      val canSend = draft.isNotBlank() && !busy && !importing &&
+       (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory))
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+       OutlinedTextField(value = draft, onValueChange = { draft = it; prefs.edit().putString("draft", it).apply() },
+        modifier = Modifier.weight(1f), label = { Text("Message") }, enabled = !busy, minLines = 1, maxLines = 3)
+       if (busy && sendJob?.isActive == true) {
+        TextButton(onClick = { sendJob?.cancel() }) { Text("Cancel") }
+       } else {
+        Button(enabled = canSend, onClick = { if (provider == "Local") send() else confirmOnline = true }) { Text("Send") }
+       }
+      }
       downloadPercent?.let { percent ->
        LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
-       Text("Model download: $percent%", style = MaterialTheme.typography.bodySmall)
       }
-      Text(status, style = MaterialTheme.typography.bodySmall)
+      val modeLabel = if (provider == "Local") { if (modelResident) "Offline · loaded" else "Offline" } else provider
+      Text("$modeLabel · $status", modifier = Modifier.fillMaxWidth().clickable { showStatus = true }.padding(bottom = 6.dp),
+       style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
      }
     }
    }
+  }
+ }
+
+ override fun onDestroy() {
+  super.onDestroy()
+  // Closing may wait for native decode to stop; never block the UI thread.
+  if (::residentSession.isInitialized) {
+   val session = residentSession
+   Thread({ session.close() }, "local-model-cleanup").start()
   }
  }
 }

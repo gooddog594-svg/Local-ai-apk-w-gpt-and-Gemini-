@@ -1,0 +1,79 @@
+package com.localai.workspace
+
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Test
+
+class ResidentModelSessionTest {
+    private class FakeBackend : ResidentBackend {
+        var loads = 0
+        var closes = 0
+        var calls = 0
+        var fail = false
+        override fun load(file: File) { loads++ }
+        override fun generate(history: List<InferenceMessage>): String {
+            calls++
+            check(!fail) { "decode failed" }
+            return "ok"
+        }
+        override fun close() { closes++ }
+    }
+    private val history = listOf(InferenceMessage(InferenceMessage.Role.USER, "hello"))
+    private val first = File("first.gguf")
+    private val second = File("second.gguf")
+
+    @Test fun reusesLoadedModelAndClosesWhenSwitching() {
+        val backends = mutableListOf<FakeBackend>()
+        val session = ResidentModelSession { FakeBackend().also { backends.add(it) } }
+        session.use {
+            assertEquals("ok", it.generate(first, history))
+            assertEquals("ok", it.generate(first, history))
+            assertEquals(1, backends.size)
+            assertEquals(1, backends[0].loads)
+            assertEquals(2, backends[0].calls)
+            assertEquals(first.absolutePath, it.loadedPath)
+            it.unloadIf(second.absolutePath)
+            assertEquals(0, backends[0].closes)
+            it.generate(second, history)
+            assertEquals(2, backends.size)
+            assertEquals(1, backends[0].closes)
+            assertEquals(second.absolutePath, it.loadedPath)
+            it.unloadIf(second.absolutePath)
+            assertNull(it.loadedPath)
+            assertEquals(1, backends[1].closes)
+        }
+        assertEquals(1, backends[1].closes)
+    }
+
+    @Test fun failureDiscardsContextAndNextRequestReloads() {
+        val engines = mutableListOf<FakeBackend>()
+        ResidentModelSession { FakeBackend().also { engines.add(it) } }.use { session ->
+            session.generate(first, history)
+            engines[0].fail = true
+            try { session.generate(first, history); fail("Expected failed generation") }
+            catch (_: IllegalStateException) {}
+            assertNull(session.loadedPath)
+            assertEquals(1, engines[0].closes)
+            assertEquals("ok", session.generate(first, history))
+            assertEquals(2, engines.size)
+        }
+    }
+
+    @Test fun unloadAndCloseReleaseExactlyOnce() {
+        val engine = FakeBackend()
+        val session = ResidentModelSession { engine }
+        session.generate(first, history)
+        session.unload()
+        session.close()
+        assertEquals(1, engine.closes)
+        assertNull(session.loadedPath)
+        try { session.generate(first, history); fail("Expected closed session") }
+        catch (_: IllegalStateException) {}
+    }
+
+    @Test fun displayNameHidesStorageUuidOnly() {
+        assertEquals("qwen2.5-0.5b-instruct-q4_k_m",
+            displayModelName("qwen2.5-0.5b-instruct-q4_k_m-0d9b4028-faab-4355-a410-ff70ecf6b8bc.gguf"))
+        assertEquals("custom-model-v2", displayModelName("custom-model-v2.gguf"))
+    }
+}

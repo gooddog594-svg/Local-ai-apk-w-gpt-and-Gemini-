@@ -122,7 +122,7 @@ jobs:
         run: |
           sha256sum -c SHA256SUMS-cloud.txt
           sha256sum -c SHA256SUMS-native-arm64.txt
-          if gh release view v0.4.1-preview --repo "$GH_REPO" >/dev/null 2>&1; then
+          if gh release view v0.4.2-preview --repo "$GH_REPO" >/dev/null 2>&1; then
             exit 0
           fi
-          gh release create v0.4.1-preview Local-AI-w-GPT-and-Gemini.apk Local-AI-w-GPT-and-Gemini-arm64.apk SHA256SUMS-cloud.txt SHA256SUMS-native-arm64.txt --target "$TARGET_SHA" --prerelease --title "v0.4.1 Qwen3.5 Compatibility Hotfix" --notes "Both debug APK variants passed compilation, lint, unit tests and packaging checks. The production JNI bridge passed real-model text generation checks with Qwen3.5 0.8B and Qwen2.5 0.5B on Linux CPU. ARM64 includes llama.cpp b8185 and a Qwen3.5 download entry. No model weights bundled. Android device generation, speed, memory, app downloads and airplane-mode testing still require verification. Use the arm64 APK for offline chat."
+          gh release create v0.4.2-preview Local-AI-w-GPT-and-Gemini.apk Local-AI-w-GPT-and-Gemini-arm64.apk SHA256SUMS-cloud.txt SHA256SUMS-native-arm64.txt --target "$TARGET_SHA" --prerelease --title "v0.4.2 Keyboard and Resident Model Hotfix" --notes "Both debug APK variants passed compilation, lint, unit tests and packaging checks. The production JNI bridge passed real-model text generation checks with Qwen3.5 0.8B and Qwen2.5 0.5B on Linux CPU. ARM64 includes llama.cpp b8185, a keyboard-safe chat composer and resident local model sessions. Models stay loaded between successful requests; they are unloaded on switch, explicit unload, low memory, failure or activity destruction. No model weights bundled. Android device generation, speed, memory, app downloads and airplane-mode testing still require verification. Use the arm64 APK for offline chat."
