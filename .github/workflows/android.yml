@@ -38,3 +38,24 @@ jobs:
           path: |
             Local-AI-w-GPT-and-Gemini.apk
             SHA256SUMS.txt
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Android-debug
+      - name: Publish verified milestone preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          if gh release view v0.2.0-preview --repo "$GH_REPO" >/dev/null 2>&1; then
+            exit 0
+          fi
+          gh release create v0.2.0-preview Local-AI-w-GPT-and-Gemini.apk SHA256SUMS.txt --target "$TARGET_SHA" --prerelease --title "v0.2.0 Cloud Chat Preview" --notes "Verified debug build, lint and unit tests. OpenAI and Gemini chat require valid API credentials and live testing. Native offline inference is unfinished."
