@@ -8,7 +8,7 @@ object PromptBudget {
         require(messages.last().content.isNotBlank()) { "Message is empty" }
         require(messages.last().content.length <= maxChars) { "Message is too long for local chat" }
         require(messages.last().content.none { it == '\u0000' }) { "Message contains an unsupported null character" }
-        val bounded = recent(messages.takeLast(256), maxChars)
+        val bounded = recent(messages.takeLast(256), maxChars).filter { it.content.isNotBlank() && it.content.none { ch -> ch == '\u0000' } }
         val turns = mutableListOf<InferenceMessage>()
         for (message in bounded.dropWhile { it.role == InferenceMessage.Role.ASSISTANT }) {
             // A cancelled/failed request can leave adjacent user messages.
