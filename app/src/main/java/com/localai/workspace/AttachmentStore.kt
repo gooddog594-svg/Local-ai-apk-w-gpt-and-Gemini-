@@ -18,6 +18,17 @@ class AttachmentStore(private val context: Context) {
             } catch (_: Exception) { null }
         }
 
+    fun remove(attachment: ChatAttachment) {
+        val file = File(attachment.privateFilePath).canonicalFile
+        require(file.parentFile == directory.canonicalFile) { "Invalid attachment location" }
+        require(runCatching { UUID.fromString(file.name).toString() == file.name }.getOrDefault(false)) {
+            "Invalid attachment identifier"
+        }
+        val metadata = File(directory, "${file.name}.json")
+        check(!file.exists() || file.delete()) { "Cannot delete attachment" }
+        check(!metadata.exists() || metadata.delete()) { "Cannot delete attachment metadata" }
+    }
+
     fun import(uri: Uri): ChatAttachment {
         require(uri.scheme == "content") { "Choose a file using the Android file picker" }
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create attachment directory" }
