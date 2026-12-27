@@ -197,6 +197,44 @@ class MainActivity: ComponentActivity() {
      catch (e: Exception) { status = "Could not restore model library" }
     }
     LaunchedEffect(Unit) { try { messages = withContext(Dispatchers.IO) { store.load() }; status = "Saved workspace loaded" } catch(e: Exception) { status = "Could not load: ${e.message}" } finally { busy = false } }
+    var downloadEntry by remember { mutableStateOf<CatalogModel?>(null) }
+    var downloadFilename by remember { mutableStateOf("") }
+    downloadEntry?.let { entry ->
+     AlertDialog(onDismissRequest = { downloadEntry = null },
+      title = { Text("Download " + entry.name) },
+      text = { Column {
+       Text("Copy the exact GGUF filename from the publisher's model page. Downloads may use significant mobile data; Wi-Fi is recommended.")
+       OutlinedTextField(value = downloadFilename, onValueChange = { downloadFilename = it }, label = { Text("GGUF filename") }, singleLine = true)
+      } },
+      confirmButton = { TextButton(enabled = !busy && !importing && downloadFilename.matches(Regex("[A-Za-z0-9._-]+\\.gguf")), onClick = {
+       val filename = downloadFilename
+       downloadEntry = null
+       showModels = false
+       importing = true
+       status = "Connecting to model server…"
+       importJob = scope.launch {
+        try {
+         val imported = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+          var lastPercent = -1
+          ModelDownloader(library).download(entry.repository, filename) { received, total ->
+           val percent = (received.toDouble() / total * 100).toInt().coerceIn(0, 100)
+           if (percent != lastPercent) {
+            lastPercent = percent
+            runOnUiThread { status = "Downloading model: $percent%" }
+           }
+          }
+         }
+         models = withContext(Dispatchers.IO) { library.list() }
+         selectedModelName = imported.name
+         prefs.edit().putString("local_model", imported.name).apply()
+         status = "Model downloaded and selected"
+        } catch (e: CancellationException) { status = "Download cancelled"; throw e }
+        catch (e: Exception) { status = "Download failed: ${e.message ?: "Unknown error"}" }
+        finally { importing = false }
+       }
+      }) { Text("Download") } },
+      dismissButton = { TextButton(onClick = { downloadEntry = null }) { Text("Cancel") } })
+    }
     if (showModels) {
      AlertDialog(onDismissRequest = { showModels = false },
       title = { Text("Local models · ${models.size}") },
@@ -204,7 +242,7 @@ class MainActivity: ComponentActivity() {
        LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Storage used: %.2f GiB".format(models.sumOf { it.length() } / 1073741824.0)) }
         if (models.isEmpty()) item { Text("No models imported yet.") }
-        item { Text("Browse starter models (opens your browser)") }
+        item { Text("Browse starter models") }
         items(ModelCatalog.entries) { entry ->
          Column {
           Text(entry.name)
@@ -214,6 +252,7 @@ class MainActivity: ComponentActivity() {
             startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(entry.pageUrl)))
            } catch (e: Exception) { status = "Could not open model page" }
           }) { Text("View model downloads") }
+          TextButton(enabled = !busy && !importing, onClick = { downloadFilename = ""; showModels = false; downloadEntry = entry }) { Text("Download into app") }
          }
         }
         items(models) { model ->
