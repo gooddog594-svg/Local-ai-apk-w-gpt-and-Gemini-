@@ -82,6 +82,20 @@ class MainActivity: ComponentActivity() {
     var models by remember { mutableStateOf(emptyList<java.io.File>()) }
     var showModels by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
+    var attachmentBusy by remember { mutableStateOf(false) }
+    val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+     if (uri != null) {
+      attachmentBusy = true
+      scope.launch {
+       try {
+        val attachment = withContext(Dispatchers.IO) { AttachmentStore(applicationContext).import(uri) }
+        status = "Saved privately: ${attachment.displayName}. AI attachment reading is not enabled yet."
+       } catch (e: CancellationException) { throw e }
+       catch (e: Exception) { status = "Attachment import failed: ${e.message}" }
+       finally { attachmentBusy = false }
+      }
+     }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
      if (uri != null) {
       importing = true
@@ -134,6 +148,7 @@ class MainActivity: ComponentActivity() {
       }) { Text("Configure $provider") }
       Text(if (provider == "Local") "Local inference is not connected yet." else "Online mode sends your saved conversation to the selected provider.")
       LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(messages) { (body, source) -> Card { Column(Modifier.padding(12.dp)) { Text(if (source.startsWith("AI:")) source.removePrefix("AI:") else "You · $source", style = MaterialTheme.typography.labelMedium); Text(body) } } } }
+      TextButton(enabled = !busy && !attachmentBusy && !importing, onClick = { attachmentPicker.launch(arrayOf("*/*")) }) { Text(if (attachmentBusy) "Saving file…" else "Import screenshot or file") }
       OutlinedTextField(value = draft, onValueChange = { draft = it; prefs.edit().putString("draft",it).apply() }, modifier = Modifier.fillMaxWidth(), label = { Text("Message draft") }, enabled = !busy)
       val send: () -> Unit = { val body = draft; val source = provider; busy = true; sendJob = scope.launch { try { withContext(Dispatchers.IO) { store.save(body,source) }; messages = messages + (body to source); draft = ""; prefs.edit().remove("draft").apply(); status = "Message saved locally"
        if (source != "Local") {
