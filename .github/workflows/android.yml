@@ -40,7 +40,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Build, lint and run unit tests
-        run: gradle :app:assembleDebug :app:lintDebug :app:testDebugUnitTest -PenableNative=${{ matrix.native }} --stacktrace
+        run: gradle :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :app:testDebugUnitTest -PenableNative=${{ matrix.native }} --stacktrace
       - name: Verify APK contents
         env:
           NATIVE: ${{ matrix.native }}
