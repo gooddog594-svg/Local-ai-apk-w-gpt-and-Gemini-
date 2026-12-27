@@ -339,6 +339,7 @@ class MainActivity: ComponentActivity() {
       confirmButton = { TextButton(onClick = { showModels = false }) { Text("Close") } })
     }
 
+    var showChatControls by remember { mutableStateOf(false) }
     val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     LaunchedEffect(messages.size, keyboardVisible) {
@@ -389,7 +390,12 @@ class MainActivity: ComponentActivity() {
        contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
        item {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-         Text("Local AI w GPT and Gemini", style = MaterialTheme.typography.titleLarge)
+         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          TextButton(onClick = { showChatControls = !showChatControls }) { Text(if (showChatControls) "Hide menu" else "☰ Menu") }
+          Text(provider, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+          TextButton(onClick = { showModels = true }) { Text("Models") }
+         }
+         if (showChatControls) {
          Text("RAM: %.1f GiB available / %.1f GiB".format(liveBudget.availableBytes / 1073741824.0, memory.totalMem / 1073741824.0),
           style = MaterialTheme.typography.bodySmall)
          if (liveBudget.lowMemory) Text("Android reports low memory.", color = MaterialTheme.colorScheme.error)
@@ -437,6 +443,7 @@ class MainActivity: ComponentActivity() {
           }
           TextButton(onClick = { showAttachments = true }) { Text("Files: ${attachments.size}") }
          }
+         }
         }
        }
        items(messages) { (body, source) ->
@@ -463,6 +470,7 @@ class MainActivity: ComponentActivity() {
       val canSend = draft.isNotBlank() && !busy && !importing &&
        (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory))
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+       TextButton(enabled = !busy && !attachmentBusy && !importing, onClick = { attachmentPicker.launch(arrayOf("*/*")) }) { Text("+", style = MaterialTheme.typography.titleLarge) }
        OutlinedTextField(value = draft, onValueChange = { draft = it; prefs.edit().putString("draft", it).apply() },
         modifier = Modifier.weight(1f), placeholder = { Text("Ask anything") }, shape = RoundedCornerShape(28.dp), enabled = !busy, minLines = 1, maxLines = 3)
        if (busy && sendJob?.isActive == true) {
