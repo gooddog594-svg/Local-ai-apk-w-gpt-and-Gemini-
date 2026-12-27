@@ -225,6 +225,8 @@ class MainActivity: ComponentActivity() {
       },
       confirmButton = { TextButton(onClick = { showModels = false }) { Text("Close") } })
     }
+    val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(messages.size) { if (messages.isNotEmpty()) chatListState.scrollToItem(messages.lastIndex) }
     Surface(Modifier.fillMaxSize()) {
      Column(Modifier.safeDrawingPadding().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
       Text("Local AI w GPT and Gemini", style = MaterialTheme.typography.headlineSmall)
@@ -249,7 +251,7 @@ class MainActivity: ComponentActivity() {
        selectedModel == null -> "Import and select a compatible instruct GGUF to chat offline."
        else -> "Offline · ${selectedModel.name} · model loads on each request"
       })
-      LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(messages) { (body, source) -> Card { Column(Modifier.padding(12.dp)) { Text(if (source.startsWith("AI:")) source.removePrefix("AI:") else "You · $source", style = MaterialTheme.typography.labelMedium); Text(body) } } } }
+      LazyColumn(Modifier.weight(1f), state = chatListState, verticalArrangement = Arrangement.spacedBy(8.dp)) { items(messages) { (body, source) -> Card { Column(Modifier.padding(12.dp)) { Text(if (source.startsWith("AI:")) source.removePrefix("AI:") else "You · $source", style = MaterialTheme.typography.labelMedium); Text(body) } } } }
       TextButton(enabled = !busy && !attachmentBusy && !importing, onClick = { attachmentPicker.launch(arrayOf("*/*")) }) { Text(if (attachmentBusy) "Saving file…" else "Import screenshot or file") }
       TextButton(onClick = { showAttachments = true }) { Text("Saved files: ${attachments.size}") }
       selectedAttachment?.let { image ->
