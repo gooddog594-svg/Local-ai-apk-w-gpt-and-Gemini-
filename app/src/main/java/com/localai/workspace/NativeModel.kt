@@ -5,6 +5,7 @@ import java.io.File
 class NativeModel : AutoCloseable {
     private var handle = 0L
     private var context = 0L
+    private var activeOptions: InferenceOptions? = null
     private external fun createContext(handle: Long, tokens: Int, threads: Int): Long
     private external fun freeContext(context: Long)
     private external fun open(path: String): Long
@@ -36,13 +37,17 @@ class NativeModel : AutoCloseable {
         try {
             context = createContext(handle, options.contextTokens, options.threads)
             check(context != 0L) { "Unable to allocate inference context" }
+            activeOptions = options
         } catch (e: Throwable) {
             close()
             throw e
         }
     }
 
+    @Synchronized fun configuration(): InferenceOptions? = activeOptions
+
     @Synchronized override fun close() {
+        activeOptions = null
         if (context != 0L) {
             freeContext(context)
             context = 0L
