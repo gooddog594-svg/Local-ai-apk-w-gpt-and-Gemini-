@@ -8,6 +8,16 @@ import java.util.UUID
 
 class AttachmentStore(private val context: Context) {
     private val directory = File(context.filesDir, "attachments")
+    fun list(): List<ChatAttachment> = directory.listFiles()
+        .orEmpty().filter { it.name.endsWith(".json") }.mapNotNull { metadata ->
+            try {
+                val json = org.json.JSONObject(metadata.readText())
+                val id = metadata.name.removeSuffix(".json")
+                val file = File(directory, id)
+                if (!file.isFile) null else ChatAttachment(json.getString("name"), json.getString("mime"), file.absolutePath)
+            } catch (_: Exception) { null }
+        }
+
     fun import(uri: Uri): ChatAttachment {
         require(uri.scheme == "content") { "Choose a file using the Android file picker" }
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create attachment directory" }
@@ -36,6 +46,18 @@ class AttachmentStore(private val context: Context) {
                 }
             }
             check(partial.renameTo(destination)) { "Cannot save attachment" }
+            val metadata = File(directory, "$id.json")
+            val temporaryMetadata = File(directory, "$id.json.partial")
+            try {
+                temporaryMetadata.outputStream().use {
+                    it.write(org.json.JSONObject().put("name", name).put("mime", mime).toString().toByteArray(Charsets.UTF_8))
+                    it.fd.sync()
+                }
+                check(temporaryMetadata.renameTo(metadata)) { "Cannot save attachment metadata" }
+            } catch (e: Exception) {
+                destination.delete()
+                throw e
+            } finally { temporaryMetadata.delete() }
             return ChatAttachment(name, mime, destination.absolutePath)
         } finally {
             partial.delete()
