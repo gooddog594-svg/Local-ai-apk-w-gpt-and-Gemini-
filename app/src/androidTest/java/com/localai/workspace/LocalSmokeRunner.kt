@@ -21,13 +21,15 @@ class LocalSmokeRunner : Instrumentation() {
             val model = File(dir, modelName).canonicalFile
             require(model.parentFile == dir && model.isFile) { "Import the GGUF into app storage first" }
             NativeModel().use { engine ->
-                engine.loadAdaptive(model, targetContext)
+                val start = android.os.SystemClock.elapsedRealtime()
+                val options = engine.loadAdaptive(model, targetContext)
+                val loaded = android.os.SystemClock.elapsedRealtime()
                 val first = InferenceMessage(InferenceMessage.Role.USER, "Say hello in one short sentence.")
                 val reply = engine.generate(listOf(first))
                 check(reply.isNotBlank())
                 val followUp = engine.generate(listOf(first, InferenceMessage(InferenceMessage.Role.ASSISTANT, reply), InferenceMessage(InferenceMessage.Role.USER, "Say goodbye.")))
                 check(followUp.isNotBlank())
-                result.putString("stream", "Local generation and second-turn context smoke test passed.\n")
+                result.putString("stream", "Local generation and second-turn context smoke test passed.\nLoad: ${loaded - start} ms; generation: ${android.os.SystemClock.elapsedRealtime() - loaded} ms; context: ${options.contextTokens}; threads: ${options.threads}\n")
             }
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
