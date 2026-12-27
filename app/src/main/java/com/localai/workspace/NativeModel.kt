@@ -10,6 +10,18 @@ class NativeModel : AutoCloseable {
     private external fun open(path: String): Long
     private external fun release(handle: Long)
 
+    @Synchronized fun loadAdaptive(file: File, androidContext: android.content.Context): InferenceOptions {
+        require(file.isFile && file.canRead()) { "Model file is unavailable" }
+        close()
+        val budget = MemoryMonitor.snapshot(androidContext)
+        val options = LocalModelPlanner.choose(file.length(), budget, Runtime.getRuntime().availableProcessors())
+            ?: throw IllegalStateException("Insufficient available RAM for this model")
+        load(file, options)
+        return options
+    }
+
+    @Synchronized fun isLoaded(): Boolean = handle != 0L && context != 0L
+
     @Synchronized fun load(file: File, options: InferenceOptions = InferenceOptions()) {
         require(file.isFile && file.canRead()) { "Model file is unavailable" }
         file.inputStream().use { ModelHeader.read(it) }
