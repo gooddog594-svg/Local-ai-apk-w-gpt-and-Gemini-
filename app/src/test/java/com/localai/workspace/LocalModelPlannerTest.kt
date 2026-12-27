@@ -19,4 +19,10 @@ class LocalModelPlannerTest {
     @Test fun oversizedModelRejected() {
         assertNull(LocalModelPlanner.choose(Long.MAX_VALUE, MemoryBudget(4096*mib, 768*mib, false), 8))
     }
+    @Test fun largerContextRequiresMoreMemory() {
+        val small = LocalModelPlanner.estimatedBytes(1024L * 1024, 256)
+        val large = LocalModelPlanner.estimatedBytes(1024L * 1024, 2048)
+        assertTrue(large > small)
+        assertEquals((2048L - 256) * 512 * 1024, large - small)
+    }
 }
