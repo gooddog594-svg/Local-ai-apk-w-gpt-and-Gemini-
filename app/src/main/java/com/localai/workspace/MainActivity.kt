@@ -45,14 +45,15 @@ class MainActivity: ComponentActivity() {
     var busy by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
     val library = remember { ModelLibrary(applicationContext) }
-    var modelCount by remember { mutableIntStateOf(0) }
+    var models by remember { mutableStateOf(emptyList<java.io.File>()) }
+    var showModels by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
      if (uri != null) {
       importing = true
       scope.launch {
        try {
-        modelCount = withContext(Dispatchers.IO) { library.importModel(uri); library.list().size }
+        models = withContext(Dispatchers.IO) { library.importModel(uri); library.list() }
         status = "Model imported successfully"
        } catch (e: CancellationException) { throw e }
        catch (e: Exception) { status = "Import failed: ${e.message ?: "Unknown error"}" }
@@ -60,8 +61,27 @@ class MainActivity: ComponentActivity() {
       }
      }
     }
-    LaunchedEffect(Unit) { modelCount = withContext(Dispatchers.IO) { library.list().size } }
+    LaunchedEffect(Unit) { models = withContext(Dispatchers.IO) { library.list() } }
     LaunchedEffect(Unit) { try { messages = withContext(Dispatchers.IO) { store.load() }; status = "Saved workspace loaded" } catch(e: Exception) { status = "Could not load: ${e.message}" } finally { busy = false } }
+    if (showModels) {
+     AlertDialog(onDismissRequest = { showModels = false },
+      title = { Text("Local models") },
+      text = {
+       LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (models.isEmpty()) item { Text("No models imported yet.") }
+        items(models) { model ->
+         val size = model.length()
+         val budget = MemoryMonitor.snapshot(applicationContext)
+         Column {
+          Text(model.name)
+          Text("%.2f GiB · %s".format(size / 1073741824.0,
+           if (budget.fits(size)) "Weights may fit in RAM" else "Limited available RAM"))
+         }
+        }
+       }
+      },
+      confirmButton = { TextButton(onClick = { showModels = false }) { Text("Close") } })
+    }
     Surface(Modifier.fillMaxSize()) {
      Column(Modifier.safeDrawingPadding().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
       Text("Local AI w GPT and Gemini", style = MaterialTheme.typography.headlineSmall)
@@ -71,7 +91,7 @@ class MainActivity: ComponentActivity() {
        Button(enabled = !importing && !busy, onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) }) {
         Text(if (importing) "Importing…" else "Import GGUF")
        }
-       Text("Models: $modelCount")
+       TextButton(onClick = { showModels = true }) { Text("Models: ${models.size}") }
       }
       Text("Development preview: AI inference is not connected yet. Messages are saved locally.")
       LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(messages) { (body, source) -> Card { Column(Modifier.padding(12.dp)) { Text("You · $source", style = MaterialTheme.typography.labelMedium); Text(body) } } } }
