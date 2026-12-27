@@ -84,6 +84,13 @@ class MainActivity: ComponentActivity() {
     val library = remember { ModelLibrary(applicationContext) }
     var models by remember { mutableStateOf(emptyList<java.io.File>()) }
     var showModels by remember { mutableStateOf(false) }
+    var liveBudget by remember { mutableStateOf(MemoryMonitor.snapshot(applicationContext)) }
+    LaunchedEffect(Unit) {
+     while (true) {
+      liveBudget = withContext(Dispatchers.IO) { MemoryMonitor.snapshot(applicationContext) }
+      kotlinx.coroutines.delay(3000)
+     }
+    }
     var importing by remember { mutableStateOf(false) }
     var attachmentBusy by remember { mutableStateOf(false) }
     val attachmentStore = remember { AttachmentStore(applicationContext) }
@@ -168,7 +175,7 @@ class MainActivity: ComponentActivity() {
         if (models.isEmpty()) item { Text("No models imported yet.") }
         items(models) { model ->
          val size = model.length()
-         val budget = MemoryMonitor.snapshot(applicationContext)
+         val budget = liveBudget
          val plan = LocalModelPlanner.choose(size.coerceAtLeast(1L), budget, Runtime.getRuntime().availableProcessors())
          Column {
           Text(model.name)
@@ -185,7 +192,8 @@ class MainActivity: ComponentActivity() {
     Surface(Modifier.fillMaxSize()) {
      Column(Modifier.safeDrawingPadding().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
       Text("Local AI w GPT and Gemini", style = MaterialTheme.typography.headlineSmall)
-      Text("Device RAM: %.1f GiB".format(memory.totalMem / 1073741824.0))
+      Text("Device RAM: %.1f GiB · Available: %.1f GiB".format(memory.totalMem / 1073741824.0, liveBudget.availableBytes / 1073741824.0))
+      if (liveBudget.lowMemory) Text("Android reports low memory. Avoid loading large models.", color = MaterialTheme.colorScheme.error)
       Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Local", "Gemini", "OpenAI").forEach { name -> FilterChip(enabled = !busy, selected = provider == name, onClick = { provider = name; if (name == "Local" || (name == "OpenAI" && selectedAttachment?.mimeType == "application/pdf")) selectedAttachment = null; prefs.edit().putString("provider",name).apply() }, label = { Text(name) }) } }
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
        Button(enabled = !importing && !busy, onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) }) {
