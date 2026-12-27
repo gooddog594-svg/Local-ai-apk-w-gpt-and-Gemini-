@@ -1,0 +1,55 @@
+name: Milestone release
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Milestone tag (v0.1.0 etc.)'
+        required: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
+      - run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Local-AI-w-GPT-and-Gemini.apk
+          sha256sum Local-AI-w-GPT-and-Gemini.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: milestone-apk
+          path: |
+            Local-AI-w-GPT-and-Gemini.apk
+            SHA256SUMS.txt
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: milestone-apk
+      - name: Publish verified build preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version || github.ref_name }}
+          TARGET: ${{ github.sha }}
+        run: |
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          sha256sum -c SHA256SUMS.txt
+          gh release create "$VERSION" Local-AI-w-GPT-and-Gemini.apk SHA256SUMS.txt --target "$TARGET" --prerelease --title "$VERSION Android preview" --notes "Debug APK passed CI compilation, lint and configured unit-test tasks. Physical device testing and AI feature completeness are not implied."
