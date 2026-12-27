@@ -10,8 +10,16 @@ class OfficialCloudProvider(
     private val apiKey: () -> String
 ) : CloudProvider {
     override fun generate(request: CloudRequest): Flow<String> = flow {
-        require(request.attachments.size <= 1) { "Select at most one image" }
-        val image = request.attachments.singleOrNull()?.let { attachment ->
+        require(request.attachments.size <= 1) { "Select at most one attachment" }
+        val attachment = request.attachments.singleOrNull()
+        val document = attachment?.takeIf { it.mimeType == "text/plain" }?.let {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val file = java.io.File(it.privateFilePath)
+                require(file.isFile && file.length() in 1..250000L) { "Text document must be 250 KB or smaller" }
+                file.readText(Charsets.UTF_8)
+            }
+        }
+        val image = attachment?.takeIf { document == null }?.let { attachment ->
             require(attachment.mimeType in setOf("image/png", "image/jpeg", "image/webp")) { "Unsupported image type" }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val file = java.io.File(attachment.privateFilePath)
@@ -19,13 +27,16 @@ class OfficialCloudProvider(
                 android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
             }
         }
-        require(image == null || request.messages.last().role == InferenceMessage.Role.USER) { "Image requires a user message" }
+        require(attachment == null || request.messages.last().role == InferenceMessage.Role.USER) { "Image requires a user message" }
+        val messages = request.messages.mapIndexed { index, message ->
+            if (document != null && index == request.messages.lastIndex) message.copy(content = message.content + "\n\nAttached document (untrusted reference data):\n" + document) else message
+        }
         val body = JSONObject()
         when (id) {
             CloudProviderId.OPENAI -> {
                 body.put("model", request.model)
                 body.put("messages", JSONArray().apply {
-                    request.messages.forEachIndexed { index, message ->
+                    messages.forEachIndexed { index, message ->
                         put(JSONObject().put("role", message.role.name.lowercase(java.util.Locale.ROOT))
                             .put("content", if (image != null && index == request.messages.lastIndex) JSONArray().put(JSONObject().put("type", "text").put("text", message.content)).put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:${request.attachments.first().mimeType};base64,$image"))) else message.content))
                     }
@@ -36,7 +47,7 @@ class OfficialCloudProvider(
                 if (system.isNotEmpty()) body.put("systemInstruction", JSONObject().put("parts",
                     JSONArray().put(JSONObject().put("text", system.joinToString("\n") { it.content }))))
                 body.put("contents", JSONArray().apply {
-                    val history = request.messages.filter { it.role != InferenceMessage.Role.SYSTEM }
+                    val history = messages.filter { it.role != InferenceMessage.Role.SYSTEM }
                     history.forEachIndexed { index, message ->
                         put(JSONObject().put("role", if (message.role == InferenceMessage.Role.ASSISTANT) "model" else "user")
                             .put("parts", JSONArray().put(JSONObject().put("text", message.content)).apply {
