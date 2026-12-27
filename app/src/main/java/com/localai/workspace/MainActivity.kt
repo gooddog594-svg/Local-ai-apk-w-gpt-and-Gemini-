@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 
 class ChatStore(context: Context): SQLiteOpenHelper(context, "workspace.db", null, 1) {
  override fun onCreate(db: SQLiteDatabase) { db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY, body TEXT NOT NULL, provider TEXT NOT NULL)") }
@@ -129,10 +130,27 @@ class MainActivity: ComponentActivity() {
        modelDraft = prefs.getString("model_${settingsProvider.name}", "") ?: ""
        keyDraft = ""; settings = true
       }) { Text("Configure $provider") }
-      Text("Development preview: AI inference is not connected yet. Messages are saved locally.")
-      LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(messages) { (body, source) -> Card { Column(Modifier.padding(12.dp)) { Text("You · $source", style = MaterialTheme.typography.labelMedium); Text(body) } } } }
+      Text(if (provider == "Local") "Local inference is not connected yet." else "Online mode sends your saved conversation to the selected provider.")
+      LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(messages) { (body, source) -> Card { Column(Modifier.padding(12.dp)) { Text(if (source.startsWith("AI:")) source.removePrefix("AI:") else "You · $source", style = MaterialTheme.typography.labelMedium); Text(body) } } } }
       OutlinedTextField(value = draft, onValueChange = { draft = it; prefs.edit().putString("draft",it).apply() }, modifier = Modifier.fillMaxWidth(), label = { Text("Message draft") }, enabled = !busy)
-      Button(enabled = draft.isNotBlank() && !busy, onClick = { val body = draft; val source = provider; busy = true; scope.launch { try { withContext(Dispatchers.IO) { store.save(body,source) }; messages = messages + (body to source); draft = ""; prefs.edit().remove("draft").apply(); status = "Message saved locally" } catch(e: Exception) { status = "Save failed: ${e.message}" } finally { busy = false } } }) { Text("Save message") }
+      Button(enabled = draft.isNotBlank() && !busy, onClick = { val body = draft; val source = provider; busy = true; scope.launch { try { withContext(Dispatchers.IO) { store.save(body,source) }; messages = messages + (body to source); draft = ""; prefs.edit().remove("draft").apply(); status = "Message saved locally"
+       if (source != "Local") {
+        val selected = if (source == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
+        val model = prefs.getString("model_${selected.name}", "") ?: ""
+        val key = withContext(Dispatchers.IO) { keyStore.read(selected) }
+        check(!key.isNullOrBlank() && model.isNotBlank()) { "Configure API key and model first" }
+        val history = messages.map { (text, origin) ->
+         InferenceMessage(if (origin.startsWith("AI:")) InferenceMessage.Role.ASSISTANT else InferenceMessage.Role.USER, text)
+        }
+        status = "Waiting for $source…"
+        val answer = StringBuilder()
+        OfficialCloudProvider(selected) { key }.generate(CloudRequest(model, history)).collect { answer.append(it) }
+        val response = answer.toString()
+        withContext(Dispatchers.IO) { store.save(response, "AI:$source") }
+        messages = messages + (response to "AI:$source")
+        status = "Response saved locally"
+       }
+       } catch(e: CancellationException) { throw e } catch(e: Exception) { status = "Save failed: ${e.message}" } finally { busy = false } } }) { Text(if (provider == "Local") "Save message" else "Send online") }
       Text(status, style = MaterialTheme.typography.bodySmall)
      }
     }
