@@ -120,7 +120,7 @@ class MainActivity: ComponentActivity() {
         Column {
          Text(attachment.displayName)
          Text(attachment.mimeType, style = MaterialTheme.typography.bodySmall)
-         if (attachment.mimeType in setOf("image/png", "image/jpeg", "image/webp")) TextButton(enabled = !busy, onClick = { selectedImage = attachment; showAttachments = false }) { Text("Attach to next online message") }
+         if (attachment.mimeType in setOf("image/png", "image/jpeg", "image/webp", "text/plain")) TextButton(enabled = !busy, onClick = { selectedImage = attachment; showAttachments = false }) { Text("Attach to next online message") }
          TextButton(onClick = { showAttachments = false; deleteAttachment = attachment }) { Text("Delete saved copy") }
         }
        }
