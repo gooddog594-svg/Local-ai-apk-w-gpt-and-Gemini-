@@ -31,9 +31,9 @@ class ModelLibrary(private val context: Context) {
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create model directory" }
         val id = UUID.randomUUID().toString()
         val partial = File(directory, "$id.partial")
-        val original = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        val original = runCatching { context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
-        }
+        } }.getOrNull()
         val label = original.orEmpty().substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80).trim('.', '_').ifBlank { "model" }
         val destination = File(directory, "$label-$id.gguf")
         try {
@@ -46,6 +46,7 @@ class ModelLibrary(private val context: Context) {
                 FileOutputStream(partial).use { output ->
                     val buffer = ByteArray(256 * 1024)
                     while (true) {
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException("Model import cancelled")
                         val count = input.read(buffer)
                         if (count < 0) break
                         check(directory.usableSpace > count + 128L * 1024 * 1024) {
