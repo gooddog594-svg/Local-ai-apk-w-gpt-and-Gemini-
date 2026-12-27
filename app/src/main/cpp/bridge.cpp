@@ -28,8 +28,9 @@ Java_com_localai_workspace_NativeModel_createContext(JNIEnv *, jobject, jlong ha
     if (!handle || tokens < 256 || tokens > 32768 || threads < 1 || threads > 8) return 0;
     auto params = llama_context_default_params();
     params.n_ctx = static_cast<uint32_t>(tokens);
-    params.n_batch = 128;
-    params.n_ubatch = 128;
+    params.n_batch = static_cast<uint32_t>(tokens < 128 ? tokens : 128);
+    params.n_ubatch = params.n_batch;
+    params.n_seq_max = 1;
     params.n_threads = threads;
     params.n_threads_batch = threads;
     return reinterpret_cast<jlong>(llama_init_from_model(reinterpret_cast<llama_model *>(handle), params));
