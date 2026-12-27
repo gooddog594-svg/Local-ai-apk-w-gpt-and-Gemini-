@@ -84,6 +84,7 @@ class MainActivity: ComponentActivity() {
     val library = remember { ModelLibrary(applicationContext) }
     var models by remember { mutableStateOf(emptyList<java.io.File>()) }
     var showModels by remember { mutableStateOf(false) }
+    var removeModel by remember { mutableStateOf<java.io.File?>(null) }
     var liveBudget by remember { mutableStateOf(MemoryMonitor.snapshot(applicationContext)) }
     LaunchedEffect(Unit) {
      while (true) {
@@ -92,6 +93,18 @@ class MainActivity: ComponentActivity() {
      }
     }
     var importing by remember { mutableStateOf(false) }
+    removeModel?.let { model ->
+     AlertDialog(onDismissRequest = { removeModel = null }, title = { Text("Delete imported model?") },
+      text = { Text("Remove ${model.name} from app storage? Your original file is unaffected.") },
+      confirmButton = { TextButton(onClick = { removeModel = null; importing = true; scope.launch {
+       try { models = withContext(Dispatchers.IO) { library.remove(model); library.list() }; status = "Model deleted" }
+       catch (e: CancellationException) { throw e }
+       catch (e: Exception) { status = "Model deletion failed: ${e.message}" }
+       finally { importing = false }
+      } }) { Text("Delete") } },
+      dismissButton = { TextButton(onClick = { removeModel = null }) { Text("Cancel") } })
+    }
+
     var attachmentBusy by remember { mutableStateOf(false) }
     val attachmentStore = remember { AttachmentStore(applicationContext) }
     var attachments by remember { mutableStateOf(emptyList<ChatAttachment>()) }
@@ -183,6 +196,7 @@ class MainActivity: ComponentActivity() {
            if (plan != null) "Estimated to fit" else "Insufficient available RAM"))
           if (plan != null) Text("Suggested context: ${plan.contextTokens} tokens · ${plan.threads} CPU threads", style = MaterialTheme.typography.bodySmall)
           Text("Estimate only; native generation is not yet enabled.", style = MaterialTheme.typography.bodySmall)
+          TextButton(enabled = !busy && !importing, onClick = { showModels = false; removeModel = model }) { Text("Delete imported model") }
          }
         }
        }
