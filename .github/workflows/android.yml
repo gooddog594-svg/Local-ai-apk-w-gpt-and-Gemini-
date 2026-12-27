@@ -64,6 +64,12 @@ jobs:
             ${{ matrix.apk }}
             SHA256SUMS-${{ matrix.variant }}.txt
       - uses: actions/upload-artifact@v4
+        if: matrix.native == 'true'
+        with:
+          name: Device-smoke-test-arm64
+          path: app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Reports-${{ matrix.variant }}
