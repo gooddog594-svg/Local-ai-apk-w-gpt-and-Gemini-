@@ -18,3 +18,14 @@ Cancellation is checked between prompt batches and generated tokens, so a model 
 - Switch to an online provider only with explicit confirmation; confirm the shared chat is retained.
 
 Do not describe the native engine as device-tested until these checks actually pass.
+
+## Run the device smoke test
+
+Download the ARM64 app and Device-smoke-test-arm64 artifacts from the **same** successful Actions run (matching debug signing keys). Install both with adb install. Import a compatible small instruct GGUF in the app, then enable airplane mode on the phone. Find the imported filename with:
+
+```sh
+adb shell run-as com.localai.workspace ls files/models
+adb shell am instrument -w -e model YOUR_IMPORTED_FILENAME.gguf com.localai.workspace.test/com.localai.workspace.LocalSmokeRunner
+```
+
+The runner reports two nonempty generations, model load time, combined generation time, context size and thread count. This is a smoke test, not a semantic accuracy or memory benchmark. A successful result does not replace the manual checklist. Do not uninstall an existing app just to resolve a signing mismatch without first backing up important data.
