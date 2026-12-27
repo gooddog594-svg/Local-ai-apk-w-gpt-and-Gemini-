@@ -25,9 +25,9 @@ GitHub Actions builds both variants and checks APK contents before publishing a 
 
 ## Current limitations
 
-- Native engine targets the pinned llama.cpp b6000 commit; compatible model architecture and chat template required.
+- Native engine targets the pinned llama.cpp b8185 commit, including Qwen3.5 text architectures; compatible model architecture and chat template required.
 - Physical-device inference, speed, memory usage and airplane-mode checks remain to be verified.
-- Model import from local storage is supported; an online model browser, plugin runtime and Windows support remain future work.
+- Model import and curated model downloads are supported, including Qwen3.5 0.8B Q4_K_M and Qwen2.5. A broader model browser, plugin runtime and Windows support remain future work.
 - Screenshots and files can be stored privately and attached to supported online requests. Offline image and PDF inference are not implemented.
 
 See [native integration notes](app/src/main/cpp/README.md) for manual validation.

@@ -2,8 +2,8 @@
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dest="$root/app/src/main/cpp/llama.cpp"
-# llama.cpp b6000, immutable upstream commit. Update only with JNI API review.
-revision=4762ad7316dcdec20016ab5985fb46a27902204d
+# llama.cpp b8185, immutable upstream commit. Update only with JNI API review.
+revision=2afcdb9777b1bac79fa4bfe284b9bf23085b0469
 if [[ -e "$dest" ]]; then
   [[ -d "$dest/.git" && "$(git -C "$dest" rev-parse HEAD)" == "$revision" ]] || {
     echo "Existing llama.cpp directory is not at the required revision: $revision" >&2

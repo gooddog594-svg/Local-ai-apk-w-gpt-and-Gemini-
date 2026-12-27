@@ -1,6 +1,8 @@
 # Native inference preview
 
-The ARM64 preview links llama.cpp at upstream commit `4762ad7316dcdec20016ab5985fb46a27902204d` (b6000). Run `bash scripts/fetch-llama.sh` from the repository root to obtain that exact source, then build with `-PenableNative=true`. CMake disables the network and GPU backends; no weights are bundled.
+The ARM64 preview links llama.cpp at upstream commit `2afcdb9777b1bac79fa4bfe284b9bf23085b0469` (b8185). Run `bash scripts/fetch-llama.sh` from the repository root to obtain that exact source, then build with `-PenableNative=true`. CMake disables the network and GPU backends; no weights are bundled.
+
+Qwen3.5 (qwen35 and qwen35moe) is supported for text chat with a direct-answer ChatML prompt for the standard Qwen3.5 template. Vision and tools are not enabled. If model or context creation fails, native loader diagnostics are surfaced in the app and Android logcat (`LocalAI` tag).
 
 The JNI bridge opens a GGUF with mmap enabled and mlock disabled, creates a bounded single-sequence CPU context, applies the model's chat template, tokenizes the conversation, and samples at most the configured number of output tokens. The oldest turns are dropped when needed to fit the actual token budget. The latest user turn is not truncated. UTF-8 bytes are transferred rather than JNI modified UTF-8 strings.
 
@@ -29,3 +31,7 @@ adb shell am instrument -w -e model YOUR_IMPORTED_FILENAME.gguf com.localai.work
 ```
 
 The runner reports two nonempty generations, model load time, combined generation time, context size and thread count. This is a smoke test, not a semantic accuracy or memory benchmark. A successful result does not replace the manual checklist. Do not uninstall an existing app just to resolve a signing mismatch without first backing up important data.
+
+## CI host regression test
+
+The Android build workflow also compiles this JNI bridge on Linux CPU and uses SHA-256 verified Qwen3.5 0.8B and Qwen2.5 0.5B Q4_K_M weights. It checks rejection of a missing model and two nonblank generations per model. The release job waits for that smoke test as well as both APK builds. This does not verify Android-specific runtime behavior, semantic answer quality or offline image inference.

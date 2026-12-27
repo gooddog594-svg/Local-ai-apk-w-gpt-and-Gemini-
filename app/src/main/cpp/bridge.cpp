@@ -2,12 +2,76 @@
 #include <llama.h>
 #include <mutex>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <exception>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
+
+namespace {
+void fail(JNIEnv *env, const char *message);
+
+// Capture bounded loader diagnostics on the calling thread; never capture prompts.
+struct LoadDiagnostics {
+    char details[1024] = {};
+    size_t length = 0;
+    void add(const char *text) noexcept {
+        if (!text) return;
+        for (const unsigned char *p = reinterpret_cast<const unsigned char *>(text);
+             *p && length + 1 < sizeof(details); ++p) {
+            details[length++] = (*p >= 32 && *p <= 126) || *p == '\n' ? static_cast<char>(*p) : ' ';
+        }
+        details[length] = '\0';
+    }
+    void report(JNIEnv *env, const char *summary) const {
+        char message[1200];
+        std::snprintf(message, sizeof(message), "%s%s%s", summary, length ? ": " : "", details);
+        fail(env, message);
+    }
+};
+thread_local LoadDiagnostics *active_diagnostics = nullptr;
+class CaptureLoadErrors {
+    LoadDiagnostics *previous;
+public:
+    explicit CaptureLoadErrors(LoadDiagnostics &diagnostics) : previous(active_diagnostics) {
+        active_diagnostics = &diagnostics;
+    }
+    ~CaptureLoadErrors() { active_diagnostics = previous; }
+};
+void native_log(enum ggml_log_level level, const char *text, void *) {
+    if (!text || level != GGML_LOG_LEVEL_ERROR) return;
+    if (active_diagnostics) active_diagnostics->add(text);
+#ifdef __ANDROID__
+    __android_log_write(ANDROID_LOG_ERROR, "LocalAI", text);
+#else
+    std::fputs(text, stderr);
+#endif
+}
+}
 
 static std::once_flag backend_once;
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_localai_workspace_NativeModel_open(JNIEnv *env, jobject, jstring path) {
-    if (!path) return 0;
-    std::call_once(backend_once, [] { llama_backend_init(); });
+    if (!path) {
+        fail(env, "Model path missing");
+        return 0;
+    }
+    LoadDiagnostics diagnostics;
+    CaptureLoadErrors capture(diagnostics);
+    try {
+        std::call_once(backend_once, [] {
+            llama_log_set(native_log, nullptr);
+            llama_backend_init();
+        });
+    } catch (const std::exception &error) {
+        diagnostics.add(error.what());
+        diagnostics.report(env, "Cannot initialize native engine");
+        return 0;
+    } catch (...) {
+        diagnostics.report(env, "Cannot initialize native engine");
+        return 0;
+    }
     const char *name = env->GetStringUTFChars(path, nullptr);
     if (!name) return 0;
     auto params = llama_model_default_params();
@@ -17,10 +81,13 @@ Java_com_localai_workspace_NativeModel_open(JNIEnv *env, jobject, jstring path) 
     llama_model *model = nullptr;
     try {
         model = llama_model_load_from_file(name, params);
+    } catch (const std::exception &error) {
+        diagnostics.add(error.what());
     } catch (...) {
-        // Never propagate a C++ exception through JNI.
+        diagnostics.add("Unexpected C++ loader exception");
     }
     env->ReleaseStringUTFChars(path, name);
+    if (!model) diagnostics.report(env, "Cannot load GGUF with llama.cpp b8185");
     return reinterpret_cast<jlong>(model);
 }
 extern "C" JNIEXPORT void JNICALL
@@ -29,7 +96,7 @@ Java_com_localai_workspace_NativeModel_release(JNIEnv *, jobject, jlong handle) 
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_com_localai_workspace_NativeModel_createContext(JNIEnv *, jobject, jlong handle, jint tokens, jint threads) {
+Java_com_localai_workspace_NativeModel_createContext(JNIEnv *env, jobject, jlong handle, jint tokens, jint threads) {
     if (!handle || tokens < 256 || tokens > 32768 || threads < 1 || threads > 8) return 0;
     auto params = llama_context_default_params();
     params.n_ctx = static_cast<uint32_t>(tokens);
@@ -38,11 +105,18 @@ Java_com_localai_workspace_NativeModel_createContext(JNIEnv *, jobject, jlong ha
     params.n_seq_max = 1;
     params.n_threads = threads;
     params.n_threads_batch = threads;
+    LoadDiagnostics diagnostics;
+    CaptureLoadErrors capture(diagnostics);
+    llama_context *ctx = nullptr;
     try {
-        return reinterpret_cast<jlong>(llama_init_from_model(reinterpret_cast<llama_model *>(handle), params));
+        ctx = llama_init_from_model(reinterpret_cast<llama_model *>(handle), params);
+    } catch (const std::exception &error) {
+        diagnostics.add(error.what());
     } catch (...) {
-        return 0;
+        diagnostics.add("Unexpected C++ context exception");
     }
+    if (!ctx) diagnostics.report(env, "Unable to allocate inference context");
+    return reinterpret_cast<jlong>(ctx);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_localai_workspace_NativeModel_freeContext(JNIEnv *, jobject, jlong context) {
@@ -108,6 +182,17 @@ Java_com_localai_workspace_NativeModel_generateNative(
         const char *chatTemplate = llama_model_chat_template(model, nullptr);
         if (!chatTemplate)
             throw std::runtime_error("Model has no chat template; import a compatible instruct GGUF");
+        // The simple template formatter is not a full Jinja interpreter.
+        // Qwen3.5 text chat uses an empty thinking block for direct answers.
+        char architecture[64] = {};
+        llama_model_meta_val_str(model, "general.architecture", architecture, sizeof(architecture));
+        const bool qwen35 = std::strcmp(architecture, "qwen35") == 0 ||
+                            std::strcmp(architecture, "qwen35moe") == 0;
+        const bool qwen35TextTemplate = qwen35 &&
+                std::strstr(chatTemplate, "<|im_start|>") &&
+                std::strstr(chatTemplate, "<|im_end|>") &&
+                std::strstr(chatTemplate, "<think>");
+        const char *format = qwen35TextTemplate ? "chatml" : chatTemplate;
         const auto *vocab = llama_model_get_vocab(model);
         std::vector<jint> roles(count);
         env->GetIntArrayRegion(roleArray, 0, count, roles.data());
@@ -143,17 +228,19 @@ Java_com_localai_workspace_NativeModel_generateNative(
         // A leading system message (when present) is retained.
         while (true) {
             interrupt.check();
-            auto needed = llama_chat_apply_template(chatTemplate, messages.data(), messages.size(), true, nullptr, 0);
+            auto needed = llama_chat_apply_template(format, messages.data(), messages.size(), true, nullptr, 0);
             if (needed <= 0 || needed > 1048576)
                 throw std::runtime_error("Unsupported or oversized model chat template");
             std::vector<char> prompt(needed + 1);
-            auto size = llama_chat_apply_template(chatTemplate, messages.data(), messages.size(), true, prompt.data(), prompt.size());
+            auto size = llama_chat_apply_template(format, messages.data(), messages.size(), true, prompt.data(), prompt.size());
             if (size < 0 || size > needed) throw std::runtime_error("Unable to format model chat");
-            auto tokenCount = llama_tokenize(vocab, prompt.data(), size, nullptr, 0, true, true);
+            std::string formatted(prompt.data(), size);
+            if (qwen35TextTemplate) formatted += "<think>\n\n</think>\n\n";
+            auto tokenCount = llama_tokenize(vocab, formatted.data(), formatted.size(), nullptr, 0, true, true);
             if (tokenCount >= 0) throw std::runtime_error("Unable to tokenize conversation");
             if (-static_cast<int64_t>(tokenCount) <= promptLimit) {
                 tokens.resize(-tokenCount);
-                auto actual = llama_tokenize(vocab, prompt.data(), size, tokens.data(), tokens.size(), true, true);
+                auto actual = llama_tokenize(vocab, formatted.data(), formatted.size(), tokens.data(), tokens.size(), true, true);
                 if (actual <= 0 || actual > static_cast<int>(tokens.size()))
                     throw std::runtime_error("Unable to tokenize conversation");
                 tokens.resize(actual);

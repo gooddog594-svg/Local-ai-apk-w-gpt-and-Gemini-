@@ -1,0 +1,60 @@
+package com.localai.workspace;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+
+// Host-side fixture for the identical JNI names used by the Android class.
+public final class NativeModel {
+    private native long open(String path);
+    private native void release(long model);
+    private native long createContext(long model, int tokens, int threads);
+    private native void freeContext(long context);
+    private native byte[] generateNative(long model, long context, int[] roles,
+                                         byte[][] bodies, int maxOutput, int contextLimit);
+
+    private static byte[] bytes(String text) { return text.getBytes(StandardCharsets.UTF_8); }
+
+    private String generate(long model, long ctx, int[] roles, String... content) {
+        byte[][] bodies = new byte[content.length][];
+        for (int i = 0; i < content.length; i++) bodies[i] = bytes(content[i]);
+        byte[] result = generateNative(model, ctx, roles, bodies, 64, 512);
+        if (result == null) throw new AssertionError("Null output");
+        String reply = new String(result, StandardCharsets.UTF_8);
+        if (reply.isBlank()) throw new AssertionError("Empty model response");
+        return reply;
+    }
+
+    private void smoke(String path) {
+        long model = open(path);
+        if (model == 0) throw new AssertionError("Model failed to load: " + path);
+        long ctx = 0;
+        try {
+            ctx = createContext(model, 512, 2);
+            if (ctx == 0) throw new AssertionError("Context failed");
+            String first = generate(model, ctx, new int[]{1}, "Reply briefly with the word hello.");
+            String next = generate(model, ctx, new int[]{1, 2, 1},
+                "Reply briefly with the word hello.", first, "Now say goodbye.");
+            System.out.println("PASS " + Path.of(path).getFileName()
+                + ": both turns returned nonblank text (" + first.length() + ", " + next.length() + " chars)");
+        } finally {
+            if (ctx != 0) freeContext(ctx);
+            release(model);
+        }
+    }
+
+    public static void main(String[] args) {
+        if (args.length != 3) throw new IllegalArgumentException("Expected lib and two model paths");
+        System.load(args[0]);
+        NativeModel test = new NativeModel();
+        try {
+            long model = test.open(args[1] + ".missing");
+            if (model != 0) test.release(model);
+            throw new AssertionError("Missing model did not report loader diagnostics");
+        } catch (IllegalStateException expected) {
+            if (!expected.getMessage().contains("Cannot load GGUF"))
+                throw new AssertionError("Missing actionable diagnostics", expected);
+        }
+        test.smoke(args[1]);
+        test.smoke(args[2]);
+    }
+}

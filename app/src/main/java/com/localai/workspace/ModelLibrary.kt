@@ -29,11 +29,19 @@ class ModelLibrary(private val context: Context) {
     // Call from an IO dispatcher. Never load the entire model into RAM.
     @Synchronized fun importModel(uri: Uri): File {
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create model directory" }
-        val original = runCatching { context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0) else null
-        } }.getOrNull()
+        val metadata = runCatching {
+            context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME,
+                android.provider.OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val nameColumn = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                val sizeColumn = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                val name = if (nameColumn >= 0 && !cursor.isNull(nameColumn)) cursor.getString(nameColumn) else ""
+                val size = if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) cursor.getLong(sizeColumn).takeIf { it > 0 } else null
+                name to size
+            }
+        }.getOrNull()
         val source = context.contentResolver.openInputStream(uri) ?: error("Cannot open selected model")
-        return source.use { importStream(it, original.orEmpty()) }
+        return source.use { importStream(it, metadata?.first.orEmpty(), metadata?.second) }
     }
 
     @Synchronized fun importStream(source: java.io.InputStream, original: String, expectedBytes: Long? = null, progress: (Long) -> Unit = {}): File {
