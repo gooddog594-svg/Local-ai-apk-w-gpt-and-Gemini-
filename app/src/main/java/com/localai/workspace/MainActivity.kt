@@ -12,6 +12,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
@@ -47,7 +50,7 @@ class MainActivity: ComponentActivity() {
   val prefs = getSharedPreferences("workspace", MODE_PRIVATE)
   val memory = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
   setContent {
-   MaterialTheme(colorScheme = if(isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+   MaterialTheme(colorScheme = if(isSystemInDarkTheme()) darkColorScheme(background = Color.Black, surface = Color.Black, surfaceVariant = Color(0xFF303030), primary = Color(0xFFF1F1F1), onPrimary = Color.Black, onSurface = Color(0xFFF1F1F1)) else lightColorScheme(background = Color.White, surface = Color.White, surfaceVariant = Color(0xFFF0F0F0), primary = Color(0xFF252525), onPrimary = Color.White, onSurface = Color(0xFF202020))) {
     var provider by remember { mutableStateOf(prefs.getString("provider","Local") ?: "Local") }
     var draft by remember { mutableStateOf(prefs.getString("draft", "") ?: "") }
     var messages by remember { mutableStateOf(emptyList<Pair<String,String>>()) }
@@ -437,10 +440,15 @@ class MainActivity: ComponentActivity() {
         }
        }
        items(messages) { (body, source) ->
-        Card(Modifier.fillMaxWidth()) {
-         Column(Modifier.padding(12.dp)) {
-          Text(if (source.startsWith("AI:")) source.removePrefix("AI:") else "You · $source", style = MaterialTheme.typography.labelMedium)
-          Text(body)
+        val assistant = source.startsWith("AI:")
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = if (assistant) Alignment.Start else Alignment.End) {
+         if (assistant) {
+          Text(source.removePrefix("AI:"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          SelectionContainer { Text(body, modifier = Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodyLarge) }
+         } else {
+          Surface(modifier = Modifier.fillMaxWidth(0.80f), shape = RoundedCornerShape(24.dp), color = Color(0xFF151568), contentColor = Color.White) {
+           SelectionContainer { Text(body, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyLarge) }
+          }
          }
         }
        }
@@ -456,7 +464,7 @@ class MainActivity: ComponentActivity() {
        (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory))
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
        OutlinedTextField(value = draft, onValueChange = { draft = it; prefs.edit().putString("draft", it).apply() },
-        modifier = Modifier.weight(1f), label = { Text("Message") }, enabled = !busy, minLines = 1, maxLines = 3)
+        modifier = Modifier.weight(1f), placeholder = { Text("Ask anything") }, shape = RoundedCornerShape(28.dp), enabled = !busy, minLines = 1, maxLines = 3)
        if (busy && sendJob?.isActive == true) {
         TextButton(onClick = { sendJob?.cancel() }) { Text("Cancel") }
        } else {
