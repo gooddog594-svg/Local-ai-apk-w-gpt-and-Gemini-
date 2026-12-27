@@ -28,6 +28,14 @@ class PromptBudgetTest {
             PromptBudget.forLocalChat(listOf(assistant))
         }
     }
+    @Test fun invalidHistoricalMessagesAreSkipped() {
+        assertEquals(listOf(msg("new")), PromptBudget.forLocalChat(listOf(msg(" "), msg("bad\u0000"), msg("new"))))
+    }
+    @Test fun nullInLatestMessageRejected() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PromptBudget.forLocalChat(listOf(msg("bad\u0000")))
+        }
+    }
     @Test fun emptyHistory() {
         assertTrue(PromptBudget.recent(emptyList(), 4).isEmpty())
     }
