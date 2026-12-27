@@ -22,3 +22,19 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_localai_workspace_NativeModel_release(JNIEnv *, jobject, jlong handle) {
     if (handle) llama_model_free(reinterpret_cast<llama_model *>(handle));
 }
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_localai_workspace_NativeModel_createContext(JNIEnv *, jobject, jlong handle, jint tokens, jint threads) {
+    if (!handle || tokens < 256 || tokens > 32768 || threads < 1 || threads > 8) return 0;
+    auto params = llama_context_default_params();
+    params.n_ctx = static_cast<uint32_t>(tokens);
+    params.n_batch = 128;
+    params.n_ubatch = 128;
+    params.n_threads = threads;
+    params.n_threads_batch = threads;
+    return reinterpret_cast<jlong>(llama_init_from_model(reinterpret_cast<llama_model *>(handle), params));
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_localai_workspace_NativeModel_freeContext(JNIEnv *, jobject, jlong context) {
+    if (context) llama_free(reinterpret_cast<llama_context *>(context));
+}
