@@ -86,6 +86,23 @@ class MainActivity: ComponentActivity() {
     val attachmentStore = remember { AttachmentStore(applicationContext) }
     var attachments by remember { mutableStateOf(emptyList<ChatAttachment>()) }
     var showAttachments by remember { mutableStateOf(false) }
+    var deleteAttachment by remember { mutableStateOf<ChatAttachment?>(null) }
+    deleteAttachment?.let { selected ->
+     AlertDialog(onDismissRequest = { deleteAttachment = null },
+      title = { Text("Delete saved file?") },
+      text = { Text(selected.displayName + " will be removed from private app storage.") },
+      confirmButton = { TextButton(onClick = {
+       deleteAttachment = null
+       scope.launch {
+        try {
+         attachments = withContext(Dispatchers.IO) { attachmentStore.remove(selected); attachmentStore.list() }
+         status = "Saved file deleted"
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { status = "Could not delete saved file" }
+       }
+      }) { Text("Delete") } },
+      dismissButton = { TextButton(onClick = { deleteAttachment = null }) { Text("Cancel") } })
+    }
     LaunchedEffect(Unit) {
      try { attachments = withContext(Dispatchers.IO) { attachmentStore.list() } }
      catch (e: CancellationException) { throw e }
@@ -101,6 +118,7 @@ class MainActivity: ComponentActivity() {
         Column {
          Text(attachment.displayName)
          Text(attachment.mimeType, style = MaterialTheme.typography.bodySmall)
+         TextButton(onClick = { showAttachments = false; deleteAttachment = attachment }) { Text("Delete saved copy") }
         }
        }
       }
