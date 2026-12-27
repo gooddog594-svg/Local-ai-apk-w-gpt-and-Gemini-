@@ -68,6 +68,7 @@ class ModelLibrary(private val context: Context) {
                     output.fd.sync()
                 }
             }
+            if (Thread.currentThread().isInterrupted) throw InterruptedException("Model import cancelled")
             check(partial.renameTo(destination)) { "Cannot finalize model import" }
             return destination
         } finally {
