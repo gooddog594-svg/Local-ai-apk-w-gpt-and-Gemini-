@@ -45,6 +45,8 @@ class MainActivity: ComponentActivity() {
     var status by remember { mutableStateOf("Loading saved messages…") }
     var busy by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
+    var sendJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var confirmOnline by remember { mutableStateOf(false) }
     val keyStore = remember { ApiKeyStore(applicationContext) }
     var settings by remember { mutableStateOf(false) }
     var keyDraft by remember { mutableStateOf("") }
@@ -133,7 +135,7 @@ class MainActivity: ComponentActivity() {
       Text(if (provider == "Local") "Local inference is not connected yet." else "Online mode sends your saved conversation to the selected provider.")
       LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(messages) { (body, source) -> Card { Column(Modifier.padding(12.dp)) { Text(if (source.startsWith("AI:")) source.removePrefix("AI:") else "You · $source", style = MaterialTheme.typography.labelMedium); Text(body) } } } }
       OutlinedTextField(value = draft, onValueChange = { draft = it; prefs.edit().putString("draft",it).apply() }, modifier = Modifier.fillMaxWidth(), label = { Text("Message draft") }, enabled = !busy)
-      Button(enabled = draft.isNotBlank() && !busy, onClick = { val body = draft; val source = provider; busy = true; scope.launch { try { withContext(Dispatchers.IO) { store.save(body,source) }; messages = messages + (body to source); draft = ""; prefs.edit().remove("draft").apply(); status = "Message saved locally"
+      val send: () -> Unit = { val body = draft; val source = provider; busy = true; sendJob = scope.launch { try { withContext(Dispatchers.IO) { store.save(body,source) }; messages = messages + (body to source); draft = ""; prefs.edit().remove("draft").apply(); status = "Message saved locally"
        if (source != "Local") {
         val selected = if (source == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
         val model = prefs.getString("model_${selected.name}", "") ?: ""
@@ -150,7 +152,10 @@ class MainActivity: ComponentActivity() {
         messages = messages + (response to "AI:$source")
         status = "Response saved locally"
        }
-       } catch(e: CancellationException) { throw e } catch(e: Exception) { status = "Save failed: ${e.message}" } finally { busy = false } } }) { Text(if (provider == "Local") "Save message" else "Send online") }
+       } catch(e: CancellationException) { status = "Request cancelled"; throw e } catch(e: Exception) { status = "Request failed: ${e.message}" } finally { busy = false } } }
+      Button(enabled = draft.isNotBlank() && !busy, onClick = { if (provider == "Local") send() else confirmOnline = true }) { Text(if (provider == "Local") "Save message" else "Send online") }
+      if (busy && sendJob?.isActive == true) TextButton(onClick = { sendJob?.cancel() }) { Text("Cancel request") }
+      if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") }, text = { Text("Your saved chat and new message will be sent to $provider. API charges may apply.") }, confirmButton = { TextButton(onClick = { confirmOnline = false; send() }) { Text("Send") } }, dismissButton = { TextButton(onClick = { confirmOnline = false }) { Text("Cancel") } })
       Text(status, style = MaterialTheme.typography.bodySmall)
      }
     }
