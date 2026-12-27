@@ -1,0 +1,47 @@
+package com.localai.workspace
+
+import android.content.Context
+import android.net.Uri
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+
+class ModelLibrary(private val context: Context) {
+    private val directory = File(context.filesDir, "models")
+    fun list(): List<File> = directory.listFiles()
+        ?.filter { it.isFile && it.extension == "gguf" }
+        ?.sortedBy { it.name } ?: emptyList()
+
+    // Call from an IO dispatcher. Never load the entire model into RAM.
+    fun importModel(uri: Uri): File {
+        check(directory.isDirectory || directory.mkdirs()) { "Cannot create model directory" }
+        val id = UUID.randomUUID().toString()
+        val partial = File(directory, "$id.partial")
+        val destination = File(directory, "$id.gguf")
+        try {
+            val source = context.contentResolver.openInputStream(uri)
+                ?: error("Cannot open selected model")
+            source.buffered().use { input ->
+                input.mark(24)
+                ModelHeader.read(input)
+                input.reset()
+                FileOutputStream(partial).use { output ->
+                    val buffer = ByteArray(256 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        check(directory.usableSpace > count + 128L * 1024 * 1024) {
+                            "Insufficient storage space"
+                        }
+                        output.write(buffer, 0, count)
+                    }
+                    output.fd.sync()
+                }
+            }
+            check(partial.renameTo(destination)) { "Cannot finalize model import" }
+            return destination
+        } finally {
+            partial.delete()
+        }
+    }
+}
