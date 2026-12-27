@@ -169,10 +169,13 @@ class MainActivity: ComponentActivity() {
         items(models) { model ->
          val size = model.length()
          val budget = MemoryMonitor.snapshot(applicationContext)
+         val plan = LocalModelPlanner.choose(size.coerceAtLeast(1L), budget, Runtime.getRuntime().availableProcessors())
          Column {
           Text(model.name)
           Text("%.2f GiB · %s".format(size / 1073741824.0,
-           if (budget.fits(size)) "Weights may fit in RAM" else "Limited available RAM"))
+           if (plan != null) "Estimated to fit" else "Insufficient available RAM"))
+          if (plan != null) Text("Suggested context: ${plan.contextTokens} tokens · ${plan.threads} CPU threads", style = MaterialTheme.typography.bodySmall)
+          Text("Estimate only; native generation is not yet enabled.", style = MaterialTheme.typography.bodySmall)
          }
         }
        }
