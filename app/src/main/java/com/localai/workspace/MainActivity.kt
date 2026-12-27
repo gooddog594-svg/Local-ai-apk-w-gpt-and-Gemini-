@@ -266,6 +266,7 @@ class MainActivity: ComponentActivity() {
         val history = messages.map { (text, origin) ->
          InferenceMessage(if (origin.startsWith("AI:")) InferenceMessage.Role.ASSISTANT else InferenceMessage.Role.USER, text)
         }
+        PromptBudget.forLocalChat(history)
         status = "Loading model and generating offline…"
         val response = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
          NativeModel().use { engine ->
