@@ -1,23 +1,20 @@
-# Native inference integration
+# Native inference preview
 
-The JNI bridge is experimental and not yet included in the Android APK.
+The ARM64 preview links llama.cpp at upstream commit `4762ad7316dcdec20016ab5985fb46a27902204d` (b6000). Run `bash scripts/fetch-llama.sh` from the repository root to obtain that exact source, then build with `-PenableNative=true`. CMake disables the network and GPU backends; no weights are bundled.
 
-## Build prerequisites
-- Android NDK and CMake 3.22.1.
-- ARM64 Android ABI (arm64-v8a).
-- A reviewed llama.cpp checkout pinned to an immutable commit in this directory.
-- Verify the bridge against the pinned llama.h API before enabling externalNativeBuild.
+The JNI bridge opens a GGUF with mmap enabled and mlock disabled, creates a bounded single-sequence CPU context, applies the model's chat template, tokenizes the conversation, and samples at most the configured number of output tokens. The oldest turns are dropped when needed to fit the actual token budget. The latest user turn is not truncated. UTF-8 bytes are transferred rather than JNI modified UTF-8 strings.
 
-## Acceptance criteria
-1. Build and package liblocalai.so for arm64-v8a.
-2. Load a compatible GGUF with mmap enabled and mlock disabled.
-3. Create a bounded context, tokenize the prompt, decode and sample tokens.
-4. Stop at end-of-generation, output limit or cancellation.
-5. Free sampler, context and model resources in reverse order.
-6. Test airplane-mode generation and repeated load/unload on a real Android device.
-7. Report native failures to the UI without claiming successful inference.
+Cancellation is checked between prompt batches and generated tokens, so a model load or active decode batch may take time to finish. Samplers, contexts and models are freed after each request. Generation is intentionally non-streaming in this milestone.
 
-No model weights are bundled. Users import compatible models separately.
+## Manual validation checklist (not yet performed)
 
-## Opt-in build
-With a reviewed pinned source checkout in place and NDK 27.2.12479018 installed, run `gradle :app:assembleDebug -PenableNative=true`. The default build remains cloud-only. Native compilation and device tests are required before release.
+- Install the ARM64 preview APK on a real Android device (e.g. Pixel 8a).
+- Import a small, compatible decoder-only instruct GGUF with a supported chat template.
+- Select Local mode, enable airplane mode, send a short prompt, and verify a meaningful reply.
+- Send a follow-up question; confirm prior chat context is used and both replies survive app restart.
+- Cancel during generation; confirm no incomplete reply is saved and the next send works.
+- Test non-ASCII text (accented characters and emoji), an oversized prompt, and a model with insufficient RAM.
+- Remove a selected model, then confirm local send is disabled until a different model is selected.
+- Switch to an online provider only with explicit confirmation; confirm the shared chat is retained.
+
+Do not describe the native engine as device-tested until these checks actually pass.

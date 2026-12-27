@@ -14,7 +14,12 @@ Java_com_localai_workspace_NativeModel_open(JNIEnv *env, jobject, jstring path) 
     params.use_mmap = true;
     params.use_mlock = false;
     params.n_gpu_layers = 0;
-    auto *model = llama_model_load_from_file(name, params);
+    llama_model *model = nullptr;
+    try {
+        model = llama_model_load_from_file(name, params);
+    } catch (...) {
+        // Never propagate a C++ exception through JNI.
+    }
     env->ReleaseStringUTFChars(path, name);
     return reinterpret_cast<jlong>(model);
 }
@@ -33,9 +38,179 @@ Java_com_localai_workspace_NativeModel_createContext(JNIEnv *, jobject, jlong ha
     params.n_seq_max = 1;
     params.n_threads = threads;
     params.n_threads_batch = threads;
-    return reinterpret_cast<jlong>(llama_init_from_model(reinterpret_cast<llama_model *>(handle), params));
+    try {
+        return reinterpret_cast<jlong>(llama_init_from_model(reinterpret_cast<llama_model *>(handle), params));
+    } catch (...) {
+        return 0;
+    }
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_localai_workspace_NativeModel_freeContext(JNIEnv *, jobject, jlong context) {
     if (context) llama_free(reinterpret_cast<llama_context *>(context));
+}
+
+#include <algorithm>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+void fail(JNIEnv *env, const char *message) {
+    if (!env->ExceptionCheck()) {
+        auto cls = env->FindClass("java/lang/IllegalStateException");
+        if (cls) env->ThrowNew(cls, message);
+    }
+}
+
+// Called only on the Java thread owning this JNIEnv. runInterruptible interrupts
+// that thread on cancellation. Poll between prompt batches and sampled tokens.
+class InterruptCheck {
+    JNIEnv *env;
+    jobject thread;
+    jmethodID interrupted;
+public:
+    explicit InterruptCheck(JNIEnv *e) : env(e), thread(nullptr), interrupted(nullptr) {
+        auto cls = env->FindClass("java/lang/Thread");
+        if (!cls) throw std::runtime_error("Cannot find worker thread");
+        auto current = env->GetStaticMethodID(cls, "currentThread", "()Ljava/lang/Thread;");
+        interrupted = env->GetMethodID(cls, "isInterrupted", "()Z");
+        if (!current || !interrupted) throw std::runtime_error("Cannot observe worker cancellation");
+        thread = env->CallStaticObjectMethod(cls, current);
+        env->DeleteLocalRef(cls);
+        if (!thread || env->ExceptionCheck()) throw std::runtime_error("Cannot obtain worker thread");
+    }
+    ~InterruptCheck() { env->DeleteLocalRef(thread); }
+    void check() const {
+        if (env->CallBooleanMethod(thread, interrupted) || env->ExceptionCheck())
+            throw std::runtime_error("Generation cancelled");
+    }
+};
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_localai_workspace_NativeModel_generateNative(
+    JNIEnv *env, jobject, jlong modelHandle, jlong contextHandle,
+    jintArray roleArray, jobjectArray bodyArray, jint maxOutput, jint contextLimit) {
+    try {
+        if (!modelHandle || !contextHandle || !roleArray || !bodyArray ||
+            maxOutput < 1 || maxOutput > 2048 || contextLimit < 256 || contextLimit > 32768)
+            throw std::runtime_error("Invalid generation request");
+        const auto count = env->GetArrayLength(bodyArray);
+        if (count < 1 || count > 256 || env->GetArrayLength(roleArray) != count)
+            throw std::runtime_error("Invalid conversation history");
+        InterruptCheck interrupt(env);
+        interrupt.check();
+        auto *model = reinterpret_cast<llama_model *>(modelHandle);
+        auto *ctx = reinterpret_cast<llama_context *>(contextHandle);
+        if (llama_model_has_encoder(model) || !llama_model_has_decoder(model))
+            throw std::runtime_error("This model architecture is not supported for chat");
+        const char *chatTemplate = llama_model_chat_template(model, nullptr);
+        if (!chatTemplate)
+            throw std::runtime_error("Model has no chat template; import a compatible instruct GGUF");
+        const auto *vocab = llama_model_get_vocab(model);
+        std::vector<jint> roles(count);
+        env->GetIntArrayRegion(roleArray, 0, count, roles.data());
+        if (env->ExceptionCheck()) return nullptr;
+        std::vector<std::string> bodies(count);
+        std::vector<llama_chat_message> messages;
+        messages.reserve(count);
+        size_t totalBytes = 0;
+        const char *names[] = {"system", "user", "assistant"};
+        for (jsize i = 0; i < count; ++i) {
+            if (roles[i] < 0 || roles[i] > 2) throw std::runtime_error("Invalid message role");
+            auto bytes = static_cast<jbyteArray>(env->GetObjectArrayElement(bodyArray, i));
+            if (!bytes) throw std::runtime_error("Missing message content");
+            auto size = env->GetArrayLength(bytes);
+            totalBytes += size;
+            if (totalBytes > 262144) {
+                env->DeleteLocalRef(bytes);
+                throw std::runtime_error("Conversation exceeds local input limit");
+            }
+            bodies[i].resize(size);
+            if (size) env->GetByteArrayRegion(bytes, 0, size, reinterpret_cast<jbyte *>(bodies[i].data()));
+            env->DeleteLocalRef(bytes);
+            if (env->ExceptionCheck()) return nullptr;
+            if (bodies[i].find('\0') != std::string::npos)
+                throw std::runtime_error("Message contains an unsupported null character");
+            messages.push_back({names[roles[i]], bodies[i].c_str()});
+        }
+        if (roles.back() != 1) throw std::runtime_error("Last message must be from the user");
+        const auto capacity = std::min<int>(contextLimit, llama_n_ctx(ctx));
+        const auto promptLimit = capacity - maxOutput;
+        std::vector<llama_token> tokens;
+        // Drop oldest turns until the *actual tokenized template* plus output fits.
+        // A leading system message (when present) is retained.
+        while (true) {
+            interrupt.check();
+            auto needed = llama_chat_apply_template(chatTemplate, messages.data(), messages.size(), true, nullptr, 0);
+            if (needed <= 0 || needed > 1048576)
+                throw std::runtime_error("Unsupported or oversized model chat template");
+            std::vector<char> prompt(needed + 1);
+            auto size = llama_chat_apply_template(chatTemplate, messages.data(), messages.size(), true, prompt.data(), prompt.size());
+            if (size < 0 || size > needed) throw std::runtime_error("Unable to format model chat");
+            auto tokenCount = llama_tokenize(vocab, prompt.data(), size, nullptr, 0, true, true);
+            if (tokenCount >= 0) throw std::runtime_error("Unable to tokenize conversation");
+            if (-static_cast<int64_t>(tokenCount) <= promptLimit) {
+                tokens.resize(-tokenCount);
+                auto actual = llama_tokenize(vocab, prompt.data(), size, tokens.data(), tokens.size(), true, true);
+                if (actual <= 0 || actual > static_cast<int>(tokens.size()))
+                    throw std::runtime_error("Unable to tokenize conversation");
+                tokens.resize(actual);
+                break;
+            }
+            auto first = messages.begin();
+            if (std::string(first->role) == "system") ++first;
+            auto next = first + 1;
+            while (next != messages.end() && std::string(next->role) != "user") ++next;
+            if (next == messages.end()) throw std::runtime_error("Message is too long for this model context");
+            messages.erase(first, next);
+        }
+        auto memory = llama_get_memory(ctx);
+        if (!memory) throw std::runtime_error("Model context has no generation memory");
+        llama_memory_clear(memory, true);
+        auto sampler = std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)>(
+            llama_sampler_chain_init(llama_sampler_chain_default_params()), llama_sampler_free);
+        if (!sampler) throw std::runtime_error("Cannot allocate model sampler");
+        llama_sampler_chain_add(sampler.get(), llama_sampler_init_top_k(40));
+        llama_sampler_chain_add(sampler.get(), llama_sampler_init_temp(0.7f));
+        llama_sampler_chain_add(sampler.get(), llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+        const size_t batchSize = std::min<uint32_t>(llama_n_batch(ctx), 128);
+        if (!batchSize) throw std::runtime_error("Invalid model batch size");
+        for (size_t offset = 0; offset < tokens.size(); offset += batchSize) {
+            interrupt.check();
+            auto n = std::min(batchSize, tokens.size() - offset);
+            if (llama_decode(ctx, llama_batch_get_one(tokens.data() + offset, n)) != 0)
+                throw std::runtime_error("Prompt evaluation failed");
+        }
+        std::string output;
+        for (int i = 0; i < maxOutput; ++i) {
+            interrupt.check();
+            auto token = llama_sampler_sample(sampler.get(), ctx, -1);
+            if (llama_vocab_is_eog(vocab, token)) break;
+            std::vector<char> piece(256);
+            auto size = llama_token_to_piece(vocab, token, piece.data(), piece.size(), 0, false);
+            if (size < 0 && size > -65536) {
+                piece.resize(-size);
+                size = llama_token_to_piece(vocab, token, piece.data(), piece.size(), 0, false);
+            }
+            if (size < 0 || size > static_cast<int>(piece.size()))
+                throw std::runtime_error("Failed to decode output token");
+            output.append(piece.data(), size);
+            if (output.size() > 262144) throw std::runtime_error("Model output exceeds size limit");
+            if (i + 1 < maxOutput && llama_decode(ctx, llama_batch_get_one(&token, 1)) != 0)
+                throw std::runtime_error("Token generation failed");
+        }
+        interrupt.check();
+        auto result = env->NewByteArray(output.size());
+        if (result && !output.empty())
+            env->SetByteArrayRegion(result, 0, output.size(), reinterpret_cast<const jbyte *>(output.data()));
+        return result;
+    } catch (const std::exception &error) {
+        fail(env, error.what());
+        return nullptr;
+    } catch (...) {
+        fail(env, "Native generation failed");
+        return nullptr;
+    }
 }

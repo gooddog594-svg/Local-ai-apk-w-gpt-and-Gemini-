@@ -10,6 +10,28 @@ class NativeModel : AutoCloseable {
     private external fun freeContext(context: Long)
     private external fun open(path: String): Long
     private external fun release(handle: Long)
+    private external fun generateNative(
+        model: Long, context: Long, roles: IntArray, bodies: Array<ByteArray>,
+        maxOutput: Int, contextLimit: Int
+    ): ByteArray
+
+    @Synchronized fun generate(messages: List<InferenceMessage>): String {
+        val options = checkNotNull(activeOptions) { "No native model loaded" }
+        check(isLoaded()) { "No native model loaded" }
+        val prepared = PromptBudget.forLocalChat(messages)
+        val roles = prepared.map {
+            when (it.role) {
+                InferenceMessage.Role.SYSTEM -> 0
+                InferenceMessage.Role.USER -> 1
+                InferenceMessage.Role.ASSISTANT -> 2
+            }
+        }.toIntArray()
+        val bodies = prepared.map { it.content.toByteArray(Charsets.UTF_8) }.toTypedArray()
+        return generateNative(handle, context, roles, bodies, options.maxOutputTokens, options.contextTokens)
+            .toString(Charsets.UTF_8).also {
+                check(it.isNotBlank()) { "Model returned an empty response" }
+            }
+    }
 
     @Synchronized fun loadAdaptive(file: File, androidContext: android.content.Context): InferenceOptions {
         require(file.isFile && file.canRead()) { "Model file is unavailable" }

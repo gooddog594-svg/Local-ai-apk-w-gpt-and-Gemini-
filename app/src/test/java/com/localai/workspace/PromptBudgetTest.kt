@@ -10,6 +10,24 @@ class PromptBudgetTest {
     @Test fun oversizedLatestMessageRejected() {
         assertTrue(PromptBudget.recent(listOf(msg("long")), 2).isEmpty())
     }
+    @Test fun localChatRejectsTooLongLatestMessage() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PromptBudget.forLocalChat(listOf(msg("long")), 3)
+        }
+    }
+    @Test fun localChatDropsOrphanedAssistantMessage() {
+        val assistant = InferenceMessage(InferenceMessage.Role.ASSISTANT, "ok")
+        assertEquals(listOf(msg("new")), PromptBudget.forLocalChat(listOf(msg("older"), assistant, msg("new")), 5))
+    }
+    @Test fun localChatCombinesUnansweredUserTurns() {
+        assertEquals(listOf(msg("first\n\nsecond")), PromptBudget.forLocalChat(listOf(msg("first"), msg("second"))))
+    }
+    @Test fun localChatRequiresFinalUserMessage() {
+        val assistant = InferenceMessage(InferenceMessage.Role.ASSISTANT, "ok")
+        assertThrows(IllegalArgumentException::class.java) {
+            PromptBudget.forLocalChat(listOf(assistant))
+        }
+    }
     @Test fun emptyHistory() {
         assertTrue(PromptBudget.recent(emptyList(), 4).isEmpty())
     }

@@ -4,3 +4,7 @@ local.properties
 *.jks
 *.keystore
 .idea/
+
+app/src/main/cpp/llama.cpp/
+app/src/main/cpp/.llama-fetch.*/
+**/.cxx/

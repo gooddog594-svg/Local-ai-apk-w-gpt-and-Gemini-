@@ -8,6 +8,17 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: cloud
+            native: 'false'
+            apk: Local-AI-w-GPT-and-Gemini.apk
+          - variant: native-arm64
+            native: 'true'
+            apk: Local-AI-w-GPT-and-Gemini-arm64.apk
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -15,29 +26,49 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Install Android SDK packages
+        env:
+          NATIVE: ${{ matrix.native }}
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           test -x "$SDKMANAGER"
           "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0'
+          if [ "$NATIVE" = 'true' ]; then
+            "$SDKMANAGER" 'ndk;27.2.12479018' 'cmake;3.22.1'
+            bash scripts/fetch-llama.sh
+          fi
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build and test with bounded retries
+      - name: Build, lint and run unit tests
+        run: gradle :app:assembleDebug :app:lintDebug :app:testDebugUnitTest -PenableNative=${{ matrix.native }} --stacktrace
+      - name: Verify APK contents
+        env:
+          NATIVE: ${{ matrix.native }}
+          APK: ${{ matrix.apk }}
         run: |
-          for attempt in 1 2 3; do
-            if gradle :app:assembleDebug :app:lintDebug :app:testDebugUnitTest --stacktrace; then exit 0; fi
-            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 30)); fi
-          done
-          exit 1
-      - run: |
-          cp app/build/outputs/apk/debug/app-debug.apk Local-AI-w-GPT-and-Gemini.apk
-          sha256sum Local-AI-w-GPT-and-Gemini.apk > SHA256SUMS.txt
+          cp app/build/outputs/apk/debug/app-debug.apk "$APK"
+          python3 - "$APK" "$NATIVE" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              entries = apk.namelist()
+              native = "lib/arm64-v8a/liblocalai.so" in entries
+              assert native == (sys.argv[2] == "true"), "Unexpected local inference library packaging"
+              if native:
+                  assert all(p.startswith("lib/arm64-v8a/") for p in entries if p.startswith("lib/") and p.endswith(".so"))
+          PY
+          sha256sum "$APK" > "SHA256SUMS-${{ matrix.variant }}.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: Android-debug
+          name: Android-${{ matrix.variant }}
           path: |
-            Local-AI-w-GPT-and-Gemini.apk
-            SHA256SUMS.txt
+            ${{ matrix.apk }}
+            SHA256SUMS-${{ matrix.variant }}.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Reports-${{ matrix.variant }}
+          path: app/build/reports/
+          if-no-files-found: ignore
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
@@ -47,15 +78,17 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Android-debug
+          pattern: Android-*
+          merge-multiple: true
       - name: Publish verified milestone preview
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TARGET_SHA: ${{ github.sha }}
         run: |
-          sha256sum -c SHA256SUMS.txt
-          if gh release view v0.2.0-preview --repo "$GH_REPO" >/dev/null 2>&1; then
+          sha256sum -c SHA256SUMS-cloud.txt
+          sha256sum -c SHA256SUMS-native-arm64.txt
+          if gh release view v0.3.0-preview --repo "$GH_REPO" >/dev/null 2>&1; then
             exit 0
           fi
-          gh release create v0.2.0-preview Local-AI-w-GPT-and-Gemini.apk SHA256SUMS.txt --target "$TARGET_SHA" --prerelease --title "v0.2.0 Cloud Chat Preview" --notes "Verified debug build, lint and unit tests. OpenAI and Gemini chat require valid API credentials and live testing. Native offline inference is unfinished."
+          gh release create v0.3.0-preview Local-AI-w-GPT-and-Gemini.apk Local-AI-w-GPT-and-Gemini-arm64.apk SHA256SUMS-cloud.txt SHA256SUMS-native-arm64.txt --target "$TARGET_SHA" --prerelease --title "v0.3.0 Offline Inference Preview" --notes "Both debug APK variants passed compilation, lint, unit tests and packaging checks. ARM64 includes the local llama.cpp engine. No model weights bundled; use a compatible instruct GGUF. Physical-device generation, speed, memory and airplane-mode tests are still required. Cloud API usage may incur charges."

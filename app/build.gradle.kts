@@ -3,14 +3,15 @@ val nativeEnabled = providers.gradleProperty("enableNative").orNull == "true"
 android {
  namespace = "com.localai.workspace"
  compileSdk = 35
- defaultConfig { applicationId = "com.localai.workspace"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "0.1.0" }
+ defaultConfig { applicationId = "com.localai.workspace"; minSdk = 26; targetSdk = 35; versionCode = 3; versionName = "0.3.0-preview" }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
- buildFeatures { compose = true }
+ buildFeatures { compose = true; buildConfig = true }
+ defaultConfig { buildConfigField("boolean", "NATIVE_ENABLED", nativeEnabled.toString()) }
  if (nativeEnabled) {
   ndkVersion = "27.2.12479018"
   defaultConfig {
    ndk { abiFilters.add("arm64-v8a") }
-   externalNativeBuild { cmake { arguments.add("-DANDROID_STL=c++_shared") } }
+   externalNativeBuild { cmake { arguments.addAll(listOf("-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")) } }
   }
   externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
  }

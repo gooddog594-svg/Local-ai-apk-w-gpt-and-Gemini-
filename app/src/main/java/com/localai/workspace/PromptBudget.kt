@@ -1,6 +1,28 @@
 package com.localai.workspace
 
 object PromptBudget {
+    // Transport guard only; native llama.cpp then checks actual token count.
+    // Preserve the last user message without silently truncating it.
+    fun forLocalChat(messages: List<InferenceMessage>, maxChars: Int = 65536): List<InferenceMessage> {
+        require(messages.lastOrNull()?.role == InferenceMessage.Role.USER) { "A user message is required" }
+        require(messages.last().content.isNotBlank()) { "Message is empty" }
+        require(messages.last().content.length <= maxChars) { "Message is too long for local chat" }
+        require(messages.last().content.none { it == '\u0000' }) { "Message contains an unsupported null character" }
+        val bounded = recent(messages.takeLast(256), maxChars)
+        val turns = mutableListOf<InferenceMessage>()
+        for (message in bounded.dropWhile { it.role == InferenceMessage.Role.ASSISTANT }) {
+            // A cancelled/failed request can leave adjacent user messages.
+            // Merge those rather than producing an invalid alternating-role template.
+            val previous = turns.lastOrNull()
+            if (previous?.role == message.role) {
+                turns[turns.lastIndex] = previous.copy(content = previous.content + "\n\n" + message.content)
+            } else {
+                turns.add(message)
+            }
+        }
+        return turns
+    }
+
     // Character budget is a preliminary guard, not a tokenizer.
     fun recent(messages: List<InferenceMessage>, maxChars: Int): List<InferenceMessage> {
         require(maxChars > 0)

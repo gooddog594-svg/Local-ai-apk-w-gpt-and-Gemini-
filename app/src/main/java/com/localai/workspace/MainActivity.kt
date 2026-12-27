@@ -83,6 +83,8 @@ class MainActivity: ComponentActivity() {
     }
     val library = remember { ModelLibrary(applicationContext) }
     var models by remember { mutableStateOf(emptyList<java.io.File>()) }
+    var selectedModelName by remember { mutableStateOf(prefs.getString("local_model", null)) }
+    val selectedModel = models.firstOrNull { it.name == selectedModelName }
     var showModels by remember { mutableStateOf(false) }
     var removeModel by remember { mutableStateOf<java.io.File?>(null) }
     var liveBudget by remember { mutableStateOf(MemoryMonitor.snapshot(applicationContext)) }
@@ -97,7 +99,12 @@ class MainActivity: ComponentActivity() {
      AlertDialog(onDismissRequest = { removeModel = null }, title = { Text("Delete imported model?") },
       text = { Text("Remove ${model.name} from app storage? Your original file is unaffected.") },
       confirmButton = { TextButton(onClick = { removeModel = null; importing = true; scope.launch {
-       try { models = withContext(Dispatchers.IO) { library.remove(model); library.list() }; status = "Model deleted" }
+       try { models = withContext(Dispatchers.IO) { library.remove(model); library.list() }
+        if (selectedModelName == model.name) {
+         selectedModelName = null
+         prefs.edit().remove("local_model").apply()
+        }
+        status = "Model deleted" }
        catch (e: CancellationException) { throw e }
        catch (e: Exception) { status = "Model deletion failed: ${e.message}" }
        finally { importing = false }
@@ -170,8 +177,11 @@ class MainActivity: ComponentActivity() {
       importing = true
       scope.launch {
        try {
-        models = withContext(Dispatchers.IO) { library.importModel(uri); library.list() }
-        status = "Model imported successfully"
+        val imported = withContext(Dispatchers.IO) { library.importModel(uri) }
+        models = withContext(Dispatchers.IO) { library.list() }
+        selectedModelName = imported.name
+        prefs.edit().putString("local_model", imported.name).apply()
+        status = "Model imported and selected"
        } catch (e: CancellationException) { throw e }
        catch (e: Exception) { status = "Import failed: ${e.message ?: "Unknown error"}" }
        finally { importing = false }
@@ -201,7 +211,12 @@ class MainActivity: ComponentActivity() {
           Text("%.2f GiB · %s".format(size / 1073741824.0,
            if (plan != null) "Estimated to fit" else "Insufficient available RAM"))
           if (plan != null) Text("Suggested context: ${plan.contextTokens} tokens · ${plan.threads} CPU threads", style = MaterialTheme.typography.bodySmall)
-          Text("Estimate only; native generation is not yet enabled.", style = MaterialTheme.typography.bodySmall)
+          Text("RAM estimate only; actual requirements depend on the model.", style = MaterialTheme.typography.bodySmall)
+          TextButton(enabled = !busy && !importing && plan != null, onClick = {
+           selectedModelName = model.name
+           prefs.edit().putString("local_model", model.name).apply()
+           showModels = false
+          }) { Text(if (selectedModelName == model.name) "Selected" else "Select for local chat") }
           TextButton(enabled = !busy && !importing, onClick = { showModels = false; removeModel = model }) { Text("Delete imported model") }
          }
         }
@@ -226,7 +241,12 @@ class MainActivity: ComponentActivity() {
        modelDraft = prefs.getString("model_${settingsProvider.name}", "") ?: ""
        keyDraft = ""; settings = true
       }) { Text("Configure $provider") }
-      Text(if (provider == "Local") "Local inference is not connected yet." else "Online mode sends your saved conversation to the selected provider.")
+      Text(when {
+       provider != "Local" -> "Online mode sends your saved conversation to the selected provider."
+       !BuildConfig.NATIVE_ENABLED -> "This APK does not include the local engine. Use the ARM64 native preview."
+       selectedModel == null -> "Import and select a compatible instruct GGUF to chat offline."
+       else -> "Offline · ${selectedModel.name} · model loads on each request"
+      })
       LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(messages) { (body, source) -> Card { Column(Modifier.padding(12.dp)) { Text(if (source.startsWith("AI:")) source.removePrefix("AI:") else "You · $source", style = MaterialTheme.typography.labelMedium); Text(body) } } } }
       TextButton(enabled = !busy && !attachmentBusy && !importing, onClick = { attachmentPicker.launch(arrayOf("*/*")) }) { Text(if (attachmentBusy) "Saving file…" else "Import screenshot or file") }
       TextButton(onClick = { showAttachments = true }) { Text("Saved files: ${attachments.size}") }
@@ -234,8 +254,25 @@ class MainActivity: ComponentActivity() {
        Row { Text("Attached: ${image.displayName} · ${java.io.File(image.privateFilePath).length() / 1000} KB", modifier = Modifier.weight(1f)); TextButton(enabled = !busy, onClick = { selectedAttachment = null }) { Text("Remove") } }
       }
       OutlinedTextField(value = draft, onValueChange = { draft = it; prefs.edit().putString("draft",it).apply() }, modifier = Modifier.fillMaxWidth(), label = { Text("Message draft") }, enabled = !busy)
-      val send: () -> Unit = { val body = draft; val source = provider; val image = selectedAttachment; busy = true; sendJob = scope.launch { try { withContext(Dispatchers.IO) { store.save(body,source) }; messages = messages + (body to source); draft = ""; prefs.edit().remove("draft").apply(); status = "Message saved locally"
-       if (source != "Local") {
+      val send: () -> Unit = { val body = draft; val source = provider; val image = selectedAttachment; val localFile = selectedModel; busy = true; sendJob = scope.launch { try { withContext(Dispatchers.IO) { store.save(body,source) }; messages = messages + (body to source); draft = ""; prefs.edit().remove("draft").apply(); status = "Message saved locally"
+       if (source == "Local") {
+        check(BuildConfig.NATIVE_ENABLED) { "Local engine not included in this APK" }
+        checkNotNull(localFile) { "Select an imported GGUF first" }
+        val history = messages.map { (text, origin) ->
+         InferenceMessage(if (origin.startsWith("AI:")) InferenceMessage.Role.ASSISTANT else InferenceMessage.Role.USER, text)
+        }
+        status = "Loading model and generating offline…"
+        val response = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+         NativeModel().use { engine ->
+          engine.loadAdaptive(localFile, applicationContext)
+          if (Thread.currentThread().isInterrupted) throw InterruptedException("Local request cancelled")
+          engine.generate(history)
+         }
+        }
+        withContext(Dispatchers.IO) { store.save(response, "AI:Local") }
+        messages = messages + (response to "AI:Local")
+        status = "Offline response saved locally"
+       } else {
         val selected = if (source == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
         val model = prefs.getString("model_${selected.name}", "") ?: ""
         val key = withContext(Dispatchers.IO) { keyStore.read(selected) }
@@ -253,7 +290,7 @@ class MainActivity: ComponentActivity() {
         status = "Response saved locally"
        }
        } catch(e: CancellationException) { status = "Request cancelled"; throw e } catch(e: Exception) { status = "Request failed: ${e.message}" } finally { busy = false } } }
-      Button(enabled = draft.isNotBlank() && !busy, onClick = { if (provider == "Local") send() else confirmOnline = true }) { Text(if (provider == "Local") "Save message" else "Send online") }
+      Button(enabled = draft.isNotBlank() && !busy && !importing && (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory)), onClick = { if (provider == "Local") send() else confirmOnline = true }) { Text(if (provider == "Local") "Send offline" else "Send online") }
       if (busy && sendJob?.isActive == true) TextButton(onClick = { sendJob?.cancel() }) { Text("Cancel request") }
       if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") }, text = { Text("Your saved chat, new message and any selected attachment will be sent to $provider. API charges may apply.") }, confirmButton = { TextButton(onClick = { confirmOnline = false; send() }) { Text("Send") } }, dismissButton = { TextButton(onClick = { confirmOnline = false }) { Text("Cancel") } })
       Text(status, style = MaterialTheme.typography.bodySmall)
