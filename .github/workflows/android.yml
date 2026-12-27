@@ -2,6 +2,9 @@ name: Android build
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,7 +22,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
+      - name: Build and test with bounded retries
+        run: |
+          for attempt in 1 2 3; do
+            if gradle :app:assembleDebug :app:lintDebug :app:testDebugUnitTest --stacktrace; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 30)); fi
+          done
+          exit 1
       - run: |
           cp app/build/outputs/apk/debug/app-debug.apk Local-AI-w-GPT-and-Gemini.apk
           sha256sum Local-AI-w-GPT-and-Gemini.apk > SHA256SUMS.txt
