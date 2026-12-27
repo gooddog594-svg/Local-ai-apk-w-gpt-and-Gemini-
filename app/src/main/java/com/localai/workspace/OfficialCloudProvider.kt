@@ -15,7 +15,7 @@ class OfficialCloudProvider(
             require(attachment.mimeType in setOf("image/png", "image/jpeg", "image/webp")) { "Unsupported image type" }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val file = java.io.File(attachment.privateFilePath)
-                require(file.isFile && file.length() in 1..1000000L) { "Image must be under 1 MB" }
+                require(file.isFile && file.length() in 1..2500000L) { "Image must be 2.5 MB or smaller" }
                 android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
             }
         }
