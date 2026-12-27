@@ -15,7 +15,14 @@ object PromptBudget {
             // Merge those rather than producing an invalid alternating-role template.
             val previous = turns.lastOrNull()
             if (previous?.role == message.role) {
-                turns[turns.lastIndex] = previous.copy(content = previous.content + "\n\n" + message.content)
+                // Keep the newest request intact if merging would exceed the transport budget.
+                val merged = previous.content + "\n\n" + message.content
+                val otherChars = turns.dropLast(1).sumOf { it.content.length }
+                turns[turns.lastIndex] = if (merged.length <= maxChars - otherChars) {
+                    previous.copy(content = merged)
+                } else {
+                    message
+                }
             } else {
                 turns.add(message)
             }
