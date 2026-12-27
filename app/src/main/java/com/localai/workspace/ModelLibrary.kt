@@ -29,22 +29,29 @@ class ModelLibrary(private val context: Context) {
     // Call from an IO dispatcher. Never load the entire model into RAM.
     @Synchronized fun importModel(uri: Uri): File {
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create model directory" }
-        val id = UUID.randomUUID().toString()
-        val partial = File(directory, "$id.partial")
         val original = runCatching { context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } }.getOrNull()
+        val source = context.contentResolver.openInputStream(uri) ?: error("Cannot open selected model")
+        return source.use { importStream(it, original.orEmpty()) }
+    }
+
+    @Synchronized fun importStream(source: java.io.InputStream, original: String, expectedBytes: Long? = null, progress: (Long) -> Unit = {}): File {
+        check(directory.isDirectory || directory.mkdirs()) { "Cannot create model directory" }
+        require(expectedBytes == null || expectedBytes > 0) { "Invalid model size" }
+        if (expectedBytes != null) check(expectedBytes <= directory.usableSpace - 128L * 1024 * 1024) { "Insufficient storage space" }
+        val id = UUID.randomUUID().toString()
+        val partial = File(directory, "$id.partial")
         val label = original.orEmpty().substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80).trim('.', '_').ifBlank { "model" }
         val destination = File(directory, "$label-$id.gguf")
         try {
-            val source = context.contentResolver.openInputStream(uri)
-                ?: error("Cannot open selected model")
             source.buffered().use { input ->
                 input.mark(24)
                 ModelHeader.read(input)
                 input.reset()
                 FileOutputStream(partial).use { output ->
                     val buffer = ByteArray(256 * 1024)
+                    var written = 0L
                     while (true) {
                         if (Thread.currentThread().isInterrupted) throw InterruptedException("Model import cancelled")
                         val count = input.read(buffer)
@@ -52,8 +59,12 @@ class ModelLibrary(private val context: Context) {
                         check(directory.usableSpace > count + 128L * 1024 * 1024) {
                             "Insufficient storage space"
                         }
+                        written += count
+                        check(expectedBytes == null || written <= expectedBytes) { "Download exceeds expected size" }
                         output.write(buffer, 0, count)
+                        progress(written)
                     }
+                    check(expectedBytes == null || written == expectedBytes) { "Incomplete model download" }
                     output.fd.sync()
                 }
             }
