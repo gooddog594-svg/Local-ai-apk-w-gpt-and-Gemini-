@@ -50,7 +50,8 @@ class MainActivity: ComponentActivity() {
     val keyStore = remember { ApiKeyStore(applicationContext) }
     var settings by remember { mutableStateOf(false) }
     var confirmRemoveKey by remember { mutableStateOf(false) }
-    if (confirmRemoveKey) AlertDialog(onDismissRequest = { confirmRemoveKey = false }, title = { Text("Remove saved API key?") }, text = { Text("This removes the key from this device, not from your provider account.") }, confirmButton = { TextButton(onClick = { confirmRemoveKey = false; val target = if (provider == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI; busy = true; scope.launch { try { withContext(Dispatchers.IO) { keyStore.remove(target) }; status = "API key removed" } catch (e: CancellationException) { throw e } catch (e: Exception) { status = "Could not remove API key" } finally { busy = false } } }) { Text("Remove") } }, dismissButton = { TextButton(onClick = { confirmRemoveKey = false }) { Text("Cancel") } })
+    var removeKeyTarget by remember { mutableStateOf(CloudProviderId.GEMINI) }
+    if (confirmRemoveKey) AlertDialog(onDismissRequest = { confirmRemoveKey = false }, title = { Text("Remove saved API key?") }, text = { Text("This removes the key from this device, not from your provider account.") }, confirmButton = { TextButton(onClick = { confirmRemoveKey = false; val target = removeKeyTarget; busy = true; scope.launch { try { withContext(Dispatchers.IO) { keyStore.remove(target) }; status = "API key removed" } catch (e: CancellationException) { throw e } catch (e: Exception) { status = "Could not remove API key" } finally { busy = false } } }) { Text("Remove") } }, dismissButton = { TextButton(onClick = { confirmRemoveKey = false }) { Text("Cancel") } })
     var keyDraft by remember { mutableStateOf("") }
     var modelDraft by remember { mutableStateOf("") }
     var settingsProvider by remember { mutableStateOf(CloudProviderId.GEMINI) }
@@ -62,7 +63,7 @@ class MainActivity: ComponentActivity() {
        OutlinedTextField(value = keyDraft, onValueChange = { keyDraft = it }, label = { Text("New API key (optional)") },
         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
        Text("API usage may incur charges. Keys are encrypted on this device.")
-       TextButton(onClick = { settings = false; keyDraft = ""; confirmRemoveKey = true }) { Text("Remove saved API key") }
+       TextButton(onClick = { removeKeyTarget = settingsProvider; settings = false; keyDraft = ""; confirmRemoveKey = true }) { Text("Remove saved API key") }
       } },
       confirmButton = { TextButton(enabled = modelDraft.isNotBlank(), onClick = {
        val key = keyDraft; val model = modelDraft.trim(); val selected = settingsProvider
