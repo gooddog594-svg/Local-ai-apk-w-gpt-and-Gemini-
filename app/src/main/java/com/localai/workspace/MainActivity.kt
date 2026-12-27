@@ -204,6 +204,18 @@ class MainActivity: ComponentActivity() {
        LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Storage used: %.2f GiB".format(models.sumOf { it.length() } / 1073741824.0)) }
         if (models.isEmpty()) item { Text("No models imported yet.") }
+        item { Text("Browse starter models (opens your browser)") }
+        items(ModelCatalog.entries) { entry ->
+         Column {
+          Text(entry.name)
+          Text(entry.description, style = MaterialTheme.typography.bodySmall)
+          TextButton(onClick = {
+           try {
+            startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(entry.pageUrl)))
+           } catch (e: Exception) { status = "Could not open model page" }
+          }) { Text("View model downloads") }
+         }
+        }
         items(models) { model ->
          val size = model.length()
          val budget = liveBudget
