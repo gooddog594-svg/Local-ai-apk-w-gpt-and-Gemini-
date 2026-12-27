@@ -7,6 +7,9 @@ import android.database.sqlite.SQLiteOpenHelper
 import android.app.ActivityManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,12 +44,35 @@ class MainActivity: ComponentActivity() {
     var status by remember { mutableStateOf("Loading saved messages…") }
     var busy by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
+    val library = remember { ModelLibrary(applicationContext) }
+    var modelCount by remember { mutableIntStateOf(0) }
+    var importing by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+     if (uri != null) {
+      importing = true
+      scope.launch {
+       try {
+        modelCount = withContext(Dispatchers.IO) { library.importModel(uri); library.list().size }
+        status = "Model imported successfully"
+       } catch (e: CancellationException) { throw e }
+       catch (e: Exception) { status = "Import failed: ${e.message ?: "Unknown error"}" }
+       finally { importing = false }
+      }
+     }
+    }
+    LaunchedEffect(Unit) { modelCount = withContext(Dispatchers.IO) { library.list().size } }
     LaunchedEffect(Unit) { try { messages = withContext(Dispatchers.IO) { store.load() }; status = "Saved workspace loaded" } catch(e: Exception) { status = "Could not load: ${e.message}" } finally { busy = false } }
     Surface(Modifier.fillMaxSize()) {
      Column(Modifier.safeDrawingPadding().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
       Text("Local AI w GPT and Gemini", style = MaterialTheme.typography.headlineSmall)
       Text("Device RAM: %.1f GiB".format(memory.totalMem / 1073741824.0))
       Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Local", "Gemini", "OpenAI").forEach { name -> FilterChip(selected = provider == name, onClick = { provider = name; prefs.edit().putString("provider",name).apply() }, label = { Text(name) }) } }
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+       Button(enabled = !importing && !busy, onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) }) {
+        Text(if (importing) "Importing…" else "Import GGUF")
+       }
+       Text("Models: $modelCount")
+      }
       Text("Development preview: AI inference is not connected yet. Messages are saved locally.")
       LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(messages) { (body, source) -> Card { Column(Modifier.padding(12.dp)) { Text("You · $source", style = MaterialTheme.typography.labelMedium); Text(body) } } } }
       OutlinedTextField(value = draft, onValueChange = { draft = it; prefs.edit().putString("draft",it).apply() }, modifier = Modifier.fillMaxWidth(), label = { Text("Message draft") }, enabled = !busy)
