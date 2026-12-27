@@ -86,7 +86,7 @@ class MainActivity: ComponentActivity() {
     val attachmentStore = remember { AttachmentStore(applicationContext) }
     var attachments by remember { mutableStateOf(emptyList<ChatAttachment>()) }
     var showAttachments by remember { mutableStateOf(false) }
-    var selectedImage by remember { mutableStateOf<ChatAttachment?>(null) }
+    var selectedAttachment by remember { mutableStateOf<ChatAttachment?>(null) }
     var deleteAttachment by remember { mutableStateOf<ChatAttachment?>(null) }
     deleteAttachment?.let { selected ->
      AlertDialog(onDismissRequest = { deleteAttachment = null },
@@ -94,7 +94,7 @@ class MainActivity: ComponentActivity() {
       text = { Text(selected.displayName + " will be removed from private app storage.") },
       confirmButton = { TextButton(onClick = {
        deleteAttachment = null
-       if (selectedImage == selected) selectedImage = null
+       if (selectedAttachment == selected) selectedAttachment = null
        scope.launch {
         try {
          attachments = withContext(Dispatchers.IO) { attachmentStore.remove(selected); attachmentStore.list() }
@@ -120,8 +120,8 @@ class MainActivity: ComponentActivity() {
         Column {
          Text(attachment.displayName)
          Text(attachment.mimeType, style = MaterialTheme.typography.bodySmall)
-         if (attachment.mimeType in setOf("image/png", "image/jpeg", "image/webp", "text/plain", "application/pdf")) TextButton(enabled = !busy, onClick = { selectedImage = attachment; showAttachments = false }) { Text("Attach to next online message") }
-         TextButton(onClick = { showAttachments = false; deleteAttachment = attachment }) { Text("Delete saved copy") }
+         if (attachment.mimeType in setOf("image/png", "image/jpeg", "image/webp", "text/plain", "application/pdf")) TextButton(enabled = !busy && provider != "Local" && (attachment.mimeType != "application/pdf" || provider == "Gemini"), onClick = { selectedAttachment = attachment; showAttachments = false }) { Text("Attach to next online message") }
+         TextButton(enabled = !busy && !attachmentBusy, onClick = { showAttachments = false; deleteAttachment = attachment }) { Text("Delete saved copy") }
         }
        }
       }
@@ -135,7 +135,7 @@ class MainActivity: ComponentActivity() {
        try {
         val attachment = withContext(Dispatchers.IO) { attachmentStore.import(uri) }
         attachments = withContext(Dispatchers.IO) { attachmentStore.list() }
-        status = "Saved privately: ${attachment.displayName}. AI attachment reading is not enabled yet."
+        status = "Saved privately: ${attachment.displayName}. Open Saved files to attach it to an online message."
        } catch (e: CancellationException) { throw e }
        catch (e: Exception) { status = "Attachment import failed: ${e.message}" }
        finally { attachmentBusy = false }
@@ -180,7 +180,7 @@ class MainActivity: ComponentActivity() {
      Column(Modifier.safeDrawingPadding().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
       Text("Local AI w GPT and Gemini", style = MaterialTheme.typography.headlineSmall)
       Text("Device RAM: %.1f GiB".format(memory.totalMem / 1073741824.0))
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Local", "Gemini", "OpenAI").forEach { name -> FilterChip(selected = provider == name, onClick = { provider = name; prefs.edit().putString("provider",name).apply() }, label = { Text(name) }) } }
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Local", "Gemini", "OpenAI").forEach { name -> FilterChip(selected = provider == name, onClick = { provider = name; if (name == "Local" || (name == "OpenAI" && selectedAttachment?.mimeType == "application/pdf")) selectedAttachment = null; prefs.edit().putString("provider",name).apply() }, label = { Text(name) }) } }
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
        Button(enabled = !importing && !busy, onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) }) {
         Text(if (importing) "Importing…" else "Import GGUF")
@@ -196,11 +196,11 @@ class MainActivity: ComponentActivity() {
       LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(messages) { (body, source) -> Card { Column(Modifier.padding(12.dp)) { Text(if (source.startsWith("AI:")) source.removePrefix("AI:") else "You · $source", style = MaterialTheme.typography.labelMedium); Text(body) } } } }
       TextButton(enabled = !busy && !attachmentBusy && !importing, onClick = { attachmentPicker.launch(arrayOf("*/*")) }) { Text(if (attachmentBusy) "Saving file…" else "Import screenshot or file") }
       TextButton(onClick = { showAttachments = true }) { Text("Saved files: ${attachments.size}") }
-      selectedImage?.let { image ->
-       Row { Text("Attached: ${image.displayName}", modifier = Modifier.weight(1f)); TextButton(enabled = !busy, onClick = { selectedImage = null }) { Text("Remove") } }
+      selectedAttachment?.let { image ->
+       Row { Text("Attached: ${image.displayName} · ${java.io.File(image.privateFilePath).length() / 1000} KB", modifier = Modifier.weight(1f)); TextButton(enabled = !busy, onClick = { selectedAttachment = null }) { Text("Remove") } }
       }
       OutlinedTextField(value = draft, onValueChange = { draft = it; prefs.edit().putString("draft",it).apply() }, modifier = Modifier.fillMaxWidth(), label = { Text("Message draft") }, enabled = !busy)
-      val send: () -> Unit = { val body = draft; val source = provider; val image = selectedImage; busy = true; sendJob = scope.launch { try { withContext(Dispatchers.IO) { store.save(body,source) }; messages = messages + (body to source); draft = ""; prefs.edit().remove("draft").apply(); status = "Message saved locally"
+      val send: () -> Unit = { val body = draft; val source = provider; val image = selectedAttachment; busy = true; sendJob = scope.launch { try { withContext(Dispatchers.IO) { store.save(body,source) }; messages = messages + (body to source); draft = ""; prefs.edit().remove("draft").apply(); status = "Message saved locally"
        if (source != "Local") {
         val selected = if (source == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
         val model = prefs.getString("model_${selected.name}", "") ?: ""
@@ -215,13 +215,13 @@ class MainActivity: ComponentActivity() {
         val response = answer.toString()
         withContext(Dispatchers.IO) { store.save(response, "AI:$source") }
         messages = messages + (response to "AI:$source")
-        selectedImage = null
+        selectedAttachment = null
         status = "Response saved locally"
        }
        } catch(e: CancellationException) { status = "Request cancelled"; throw e } catch(e: Exception) { status = "Request failed: ${e.message}" } finally { busy = false } } }
       Button(enabled = draft.isNotBlank() && !busy, onClick = { if (provider == "Local") send() else confirmOnline = true }) { Text(if (provider == "Local") "Save message" else "Send online") }
       if (busy && sendJob?.isActive == true) TextButton(onClick = { sendJob?.cancel() }) { Text("Cancel request") }
-      if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") }, text = { Text("Your saved chat, new message and any selected image will be sent to $provider. API charges may apply.") }, confirmButton = { TextButton(onClick = { confirmOnline = false; send() }) { Text("Send") } }, dismissButton = { TextButton(onClick = { confirmOnline = false }) { Text("Cancel") } })
+      if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") }, text = { Text("Your saved chat, new message and any selected attachment will be sent to $provider. API charges may apply.") }, confirmButton = { TextButton(onClick = { confirmOnline = false; send() }) { Text("Send") } }, dismissButton = { TextButton(onClick = { confirmOnline = false }) { Text("Cancel") } })
       Text(status, style = MaterialTheme.typography.bodySmall)
      }
     }
