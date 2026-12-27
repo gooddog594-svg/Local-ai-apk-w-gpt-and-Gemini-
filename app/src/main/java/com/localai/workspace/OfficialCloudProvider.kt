@@ -20,10 +20,10 @@ class OfficialCloudProvider(
             }
         }
         val image = attachment?.takeIf { document == null }?.let { attachment ->
-            require(attachment.mimeType in setOf("image/png", "image/jpeg", "image/webp")) { "Unsupported image type" }
+            require(attachment.mimeType in setOf("image/png", "image/jpeg", "image/webp") || (id == CloudProviderId.GEMINI && attachment.mimeType == "application/pdf")) { "Use Gemini for PDF documents; unsupported attachment type for this provider" }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val file = java.io.File(attachment.privateFilePath)
-                require(file.isFile && file.length() in 1..2500000L) { "Image must be 2.5 MB or smaller" }
+                require(file.isFile && file.length() in 1..2500000L) { "Image or PDF must be 2.5 MB or smaller" }
                 android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
             }
         }
