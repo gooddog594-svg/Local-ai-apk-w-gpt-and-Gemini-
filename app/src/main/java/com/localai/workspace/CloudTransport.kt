@@ -28,7 +28,7 @@ internal object CloudTransport {
                     CloudProviderId.GEMINI -> connection.setRequestProperty("x-goog-api-key", key)
                 }
                 val bytes = body.toString().toByteArray(Charsets.UTF_8)
-                require(bytes.size <= 2 * 1024 * 1024) { "Request too large" }
+                require(bytes.size <= 5 * 1024 * 1024) { "Request too large" }
                 connection.setFixedLengthStreamingMode(bytes.size)
                 connection.outputStream.use { it.write(bytes) }
                 val status = connection.responseCode
