@@ -18,6 +18,7 @@ class NativeModel : AutoCloseable {
     @Synchronized fun generate(messages: List<InferenceMessage>): String {
         val options = checkNotNull(activeOptions) { "No native model loaded" }
         check(isLoaded()) { "No native model loaded" }
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("Generation cancelled")
         val prepared = PromptBudget.forLocalChat(messages)
         val roles = prepared.map {
             when (it.role) {
@@ -40,6 +41,10 @@ class NativeModel : AutoCloseable {
         val options = LocalModelPlanner.choose(file.length(), budget, Runtime.getRuntime().availableProcessors())
             ?: throw IllegalStateException("Insufficient available RAM for this model")
         load(file, options)
+        if (Thread.currentThread().isInterrupted) {
+            close()
+            throw InterruptedException("Model loading cancelled")
+        }
         return options
     }
 
