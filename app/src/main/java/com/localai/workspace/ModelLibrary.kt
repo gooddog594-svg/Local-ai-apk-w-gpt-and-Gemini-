@@ -12,14 +12,22 @@ class ModelLibrary(private val context: Context) {
         ?.filter { it.isFile && it.extension == "gguf" }
         ?.sortedBy { it.name } ?: emptyList()
 
-    fun remove(model: File) {
+    @Synchronized fun remove(model: File) {
         val file = model.canonicalFile
         require(file.parentFile == directory.canonicalFile && file.extension == "gguf") { "Invalid model location" }
         check(!file.exists() || file.delete()) { "Cannot delete model" }
     }
 
+    @Synchronized fun recoverInterruptedImports(): Int {
+        return directory.listFiles()?.count { file ->
+            file.isFile && file.extension == "partial" &&
+                runCatching { UUID.fromString(file.nameWithoutExtension) }.isSuccess &&
+                file.delete()
+        } ?: 0
+    }
+
     // Call from an IO dispatcher. Never load the entire model into RAM.
-    fun importModel(uri: Uri): File {
+    @Synchronized fun importModel(uri: Uri): File {
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create model directory" }
         val id = UUID.randomUUID().toString()
         val partial = File(directory, "$id.partial")
