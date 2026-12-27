@@ -18,3 +18,6 @@ The JNI bridge is experimental and not yet included in the Android APK.
 7. Report native failures to the UI without claiming successful inference.
 
 No model weights are bundled. Users import compatible models separately.
+
+## Opt-in build
+With a reviewed pinned source checkout in place and NDK 27.2.12479018 installed, run `gradle :app:assembleDebug -PenableNative=true`. The default build remains cloud-only. Native compilation and device tests are required before release.
