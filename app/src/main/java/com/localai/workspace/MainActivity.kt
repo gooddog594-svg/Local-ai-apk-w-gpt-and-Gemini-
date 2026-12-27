@@ -204,7 +204,7 @@ class MainActivity: ComponentActivity() {
      AlertDialog(onDismissRequest = { downloadEntry = null },
       title = { Text("Download " + entry.name) },
       text = { Column {
-       Text("Copy the exact GGUF filename from the publisher's model page. Downloads may use significant mobile data; Wi-Fi is recommended.")
+       Text("A suggested Q4 filename is filled in. If unavailable, check the publisher's model page. Downloads may use significant mobile data; Wi-Fi is recommended.")
        OutlinedTextField(value = downloadFilename, onValueChange = { downloadFilename = it }, label = { Text("GGUF filename") }, singleLine = true)
       } },
       confirmButton = { TextButton(enabled = !busy && !importing && downloadFilename.matches(Regex("[A-Za-z0-9._-]+\\.gguf")), onClick = {
@@ -218,11 +218,16 @@ class MainActivity: ComponentActivity() {
         try {
          val imported = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
           var lastPercent = -1
+          val started = android.os.SystemClock.elapsedRealtime()
           ModelDownloader(library).download(entry.repository, filename) { received, total ->
            val percent = (received.toDouble() / total * 100).toInt().coerceIn(0, 100)
            if (percent != lastPercent) {
             lastPercent = percent
-            runOnUiThread { if (importing && downloadPercent != null) { downloadPercent = percent; status = "Downloading model: $percent%" } }
+            val elapsed = (android.os.SystemClock.elapsedRealtime() - started).coerceAtLeast(1L) / 1000.0
+            val rate = received / elapsed
+            val eta = if (rate > 0) ((total - received) / rate).toLong().coerceAtLeast(0) else 0L
+            val detail = "%.1f / %.1f MiB · %.2f MiB/s · ~%ds left".format(received / 1048576.0, total / 1048576.0, rate / 1048576.0, eta)
+            runOnUiThread { if (importing && downloadPercent != null) { downloadPercent = percent; status = detail } }
            }
           }
          }
@@ -254,7 +259,7 @@ class MainActivity: ComponentActivity() {
             startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(entry.pageUrl)))
            } catch (e: Exception) { status = "Could not open model page" }
           }) { Text("View model downloads") }
-          TextButton(enabled = !busy && !importing, onClick = { downloadFilename = ""; showModels = false; downloadEntry = entry }) { Text("Download into app") }
+          TextButton(enabled = !busy && !importing, onClick = { downloadFilename = entry.suggestedFilename; showModels = false; downloadEntry = entry }) { Text("Download into app") }
          }
         }
         items(models) { model ->
