@@ -49,6 +49,8 @@ class MainActivity: ComponentActivity() {
     var confirmOnline by remember { mutableStateOf(false) }
     val keyStore = remember { ApiKeyStore(applicationContext) }
     var settings by remember { mutableStateOf(false) }
+    var confirmRemoveKey by remember { mutableStateOf(false) }
+    if (confirmRemoveKey) AlertDialog(onDismissRequest = { confirmRemoveKey = false }, title = { Text("Remove saved API key?") }, text = { Text("This removes the key from this device, not from your provider account.") }, confirmButton = { TextButton(onClick = { confirmRemoveKey = false; val target = if (provider == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI; busy = true; scope.launch { try { withContext(Dispatchers.IO) { keyStore.remove(target) }; status = "API key removed" } catch (e: CancellationException) { throw e } catch (e: Exception) { status = "Could not remove API key" } finally { busy = false } } }) { Text("Remove") } }, dismissButton = { TextButton(onClick = { confirmRemoveKey = false }) { Text("Cancel") } })
     var keyDraft by remember { mutableStateOf("") }
     var modelDraft by remember { mutableStateOf("") }
     var settingsProvider by remember { mutableStateOf(CloudProviderId.GEMINI) }
@@ -60,6 +62,7 @@ class MainActivity: ComponentActivity() {
        OutlinedTextField(value = keyDraft, onValueChange = { keyDraft = it }, label = { Text("New API key (optional)") },
         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
        Text("API usage may incur charges. Keys are encrypted on this device.")
+       TextButton(onClick = { settings = false; keyDraft = ""; confirmRemoveKey = true }) { Text("Remove saved API key") }
       } },
       confirmButton = { TextButton(enabled = modelDraft.isNotBlank(), onClick = {
        val key = keyDraft; val model = modelDraft.trim(); val selected = settingsProvider
@@ -180,7 +183,7 @@ class MainActivity: ComponentActivity() {
      Column(Modifier.safeDrawingPadding().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
       Text("Local AI w GPT and Gemini", style = MaterialTheme.typography.headlineSmall)
       Text("Device RAM: %.1f GiB".format(memory.totalMem / 1073741824.0))
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Local", "Gemini", "OpenAI").forEach { name -> FilterChip(selected = provider == name, onClick = { provider = name; if (name == "Local" || (name == "OpenAI" && selectedAttachment?.mimeType == "application/pdf")) selectedAttachment = null; prefs.edit().putString("provider",name).apply() }, label = { Text(name) }) } }
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Local", "Gemini", "OpenAI").forEach { name -> FilterChip(enabled = !busy, selected = provider == name, onClick = { provider = name; if (name == "Local" || (name == "OpenAI" && selectedAttachment?.mimeType == "application/pdf")) selectedAttachment = null; prefs.edit().putString("provider",name).apply() }, label = { Text(name) }) } }
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
        Button(enabled = !importing && !busy, onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) }) {
         Text(if (importing) "Importing…" else "Import GGUF")
