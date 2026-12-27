@@ -75,7 +75,13 @@ class MainActivity: ComponentActivity() {
        OutlinedTextField(value = modelDraft, onValueChange = { modelDraft = it }, label = { Text("API model ID") })
        OutlinedTextField(value = keyDraft, onValueChange = { keyDraft = it }, label = { Text("New API key (optional)") },
         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
-       Text("API usage may incur charges. Keys are encrypted on this device.")
+       Text("Connect using an eligible developer account. Consumer subscriptions do not automatically include API access. API usage may incur charges. Keys are encrypted on this device.")
+       TextButton(onClick = {
+        val url = if (settingsProvider == CloudProviderId.GEMINI) "https://ai.google.dev/gemini-api/docs/api-key" else "https://platform.openai.com/docs/overview"
+        try {
+         startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        } catch (_: Exception) { status = "Could not open provider setup page" }
+       }) { Text("Open official account setup guide") }
        TextButton(onClick = { removeKeyTarget = settingsProvider; settings = false; keyDraft = ""; confirmRemoveKey = true }) { Text("Remove saved API key") }
       } },
       confirmButton = { TextButton(enabled = modelDraft.isNotBlank(), onClick = {
