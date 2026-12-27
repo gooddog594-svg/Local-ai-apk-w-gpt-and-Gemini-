@@ -86,6 +86,7 @@ class MainActivity: ComponentActivity() {
     val attachmentStore = remember { AttachmentStore(applicationContext) }
     var attachments by remember { mutableStateOf(emptyList<ChatAttachment>()) }
     var showAttachments by remember { mutableStateOf(false) }
+    var selectedImage by remember { mutableStateOf<ChatAttachment?>(null) }
     var deleteAttachment by remember { mutableStateOf<ChatAttachment?>(null) }
     deleteAttachment?.let { selected ->
      AlertDialog(onDismissRequest = { deleteAttachment = null },
@@ -93,6 +94,7 @@ class MainActivity: ComponentActivity() {
       text = { Text(selected.displayName + " will be removed from private app storage.") },
       confirmButton = { TextButton(onClick = {
        deleteAttachment = null
+       if (selectedImage == selected) selectedImage = null
        scope.launch {
         try {
          attachments = withContext(Dispatchers.IO) { attachmentStore.remove(selected); attachmentStore.list() }
@@ -118,6 +120,7 @@ class MainActivity: ComponentActivity() {
         Column {
          Text(attachment.displayName)
          Text(attachment.mimeType, style = MaterialTheme.typography.bodySmall)
+         if (attachment.mimeType in setOf("image/png", "image/jpeg", "image/webp")) TextButton(enabled = !busy, onClick = { selectedImage = attachment; showAttachments = false }) { Text("Attach to next online message") }
          TextButton(onClick = { showAttachments = false; deleteAttachment = attachment }) { Text("Delete saved copy") }
         }
        }
@@ -193,8 +196,11 @@ class MainActivity: ComponentActivity() {
       LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(messages) { (body, source) -> Card { Column(Modifier.padding(12.dp)) { Text(if (source.startsWith("AI:")) source.removePrefix("AI:") else "You · $source", style = MaterialTheme.typography.labelMedium); Text(body) } } } }
       TextButton(enabled = !busy && !attachmentBusy && !importing, onClick = { attachmentPicker.launch(arrayOf("*/*")) }) { Text(if (attachmentBusy) "Saving file…" else "Import screenshot or file") }
       TextButton(onClick = { showAttachments = true }) { Text("Saved files: ${attachments.size}") }
+      selectedImage?.let { image ->
+       Row { Text("Attached: ${image.displayName}", modifier = Modifier.weight(1f)); TextButton(enabled = !busy, onClick = { selectedImage = null }) { Text("Remove") } }
+      }
       OutlinedTextField(value = draft, onValueChange = { draft = it; prefs.edit().putString("draft",it).apply() }, modifier = Modifier.fillMaxWidth(), label = { Text("Message draft") }, enabled = !busy)
-      val send: () -> Unit = { val body = draft; val source = provider; busy = true; sendJob = scope.launch { try { withContext(Dispatchers.IO) { store.save(body,source) }; messages = messages + (body to source); draft = ""; prefs.edit().remove("draft").apply(); status = "Message saved locally"
+      val send: () -> Unit = { val body = draft; val source = provider; val image = selectedImage; busy = true; sendJob = scope.launch { try { withContext(Dispatchers.IO) { store.save(body,source) }; messages = messages + (body to source); draft = ""; prefs.edit().remove("draft").apply(); status = "Message saved locally"
        if (source != "Local") {
         val selected = if (source == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
         val model = prefs.getString("model_${selected.name}", "") ?: ""
@@ -205,16 +211,17 @@ class MainActivity: ComponentActivity() {
         }
         status = "Waiting for $source…"
         val answer = StringBuilder()
-        OfficialCloudProvider(selected) { key }.generate(CloudRequest(model, history)).collect { answer.append(it) }
+        OfficialCloudProvider(selected) { key }.generate(CloudRequest(model, history, listOfNotNull(image))).collect { answer.append(it) }
         val response = answer.toString()
         withContext(Dispatchers.IO) { store.save(response, "AI:$source") }
         messages = messages + (response to "AI:$source")
+        selectedImage = null
         status = "Response saved locally"
        }
        } catch(e: CancellationException) { status = "Request cancelled"; throw e } catch(e: Exception) { status = "Request failed: ${e.message}" } finally { busy = false } } }
       Button(enabled = draft.isNotBlank() && !busy, onClick = { if (provider == "Local") send() else confirmOnline = true }) { Text(if (provider == "Local") "Save message" else "Send online") }
       if (busy && sendJob?.isActive == true) TextButton(onClick = { sendJob?.cancel() }) { Text("Cancel request") }
-      if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") }, text = { Text("Your saved chat and new message will be sent to $provider. API charges may apply.") }, confirmButton = { TextButton(onClick = { confirmOnline = false; send() }) { Text("Send") } }, dismissButton = { TextButton(onClick = { confirmOnline = false }) { Text("Cancel") } })
+      if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") }, text = { Text("Your saved chat, new message and any selected image will be sent to $provider. API charges may apply.") }, confirmButton = { TextButton(onClick = { confirmOnline = false; send() }) { Text("Send") } }, dismissButton = { TextButton(onClick = { confirmOnline = false }) { Text("Cancel") } })
       Text(status, style = MaterialTheme.typography.bodySmall)
      }
     }
