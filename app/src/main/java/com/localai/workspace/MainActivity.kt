@@ -199,6 +199,7 @@ class MainActivity: ComponentActivity() {
     LaunchedEffect(Unit) { try { messages = withContext(Dispatchers.IO) { store.load() }; status = "Saved workspace loaded" } catch(e: Exception) { status = "Could not load: ${e.message}" } finally { busy = false } }
     var downloadEntry by remember { mutableStateOf<CatalogModel?>(null) }
     var downloadFilename by remember { mutableStateOf("") }
+    var downloadPercent by remember { mutableStateOf<Int?>(null) }
     downloadEntry?.let { entry ->
      AlertDialog(onDismissRequest = { downloadEntry = null },
       title = { Text("Download " + entry.name) },
@@ -211,6 +212,7 @@ class MainActivity: ComponentActivity() {
        downloadEntry = null
        showModels = false
        importing = true
+       downloadPercent = 0
        status = "Connecting to model server…"
        importJob = scope.launch {
         try {
@@ -220,7 +222,7 @@ class MainActivity: ComponentActivity() {
            val percent = (received.toDouble() / total * 100).toInt().coerceIn(0, 100)
            if (percent != lastPercent) {
             lastPercent = percent
-            runOnUiThread { status = "Downloading model: $percent%" }
+            runOnUiThread { if (importing && downloadPercent != null) { downloadPercent = percent; status = "Downloading model: $percent%" } }
            }
           }
          }
@@ -230,7 +232,7 @@ class MainActivity: ComponentActivity() {
          status = "Model downloaded and selected"
         } catch (e: CancellationException) { status = "Download cancelled"; throw e }
         catch (e: Exception) { status = "Download failed: ${e.message ?: "Unknown error"}" }
-        finally { importing = false }
+        finally { importing = false; downloadPercent = null }
        }
       }) { Text("Download") } },
       dismissButton = { TextButton(onClick = { downloadEntry = null }) { Text("Cancel") } })
@@ -290,7 +292,7 @@ class MainActivity: ComponentActivity() {
         Text(if (importing) "Importing…" else "Import GGUF")
        }
        TextButton(onClick = { showModels = true }) { Text("Models: ${models.size}") }
-       if (importing && importJob?.isActive == true) TextButton(onClick = { importJob?.cancel() }) { Text("Cancel import") }
+       if (importing && importJob?.isActive == true) TextButton(onClick = { importJob?.cancel() }) { Text(if (downloadPercent != null) "Cancel download" else "Cancel import") }
       }
       if (provider != "Local") TextButton(enabled = !busy, onClick = {
        settingsProvider = if (provider == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
@@ -350,6 +352,10 @@ class MainActivity: ComponentActivity() {
       Button(enabled = draft.isNotBlank() && !busy && !importing && (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory)), onClick = { if (provider == "Local") send() else confirmOnline = true }) { Text(if (provider == "Local") "Send offline" else "Send online") }
       if (busy && sendJob?.isActive == true) TextButton(onClick = { sendJob?.cancel() }) { Text("Cancel request") }
       if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") }, text = { Text("Your saved chat, new message and any selected attachment will be sent to $provider. API charges may apply.") }, confirmButton = { TextButton(onClick = { confirmOnline = false; send() }) { Text("Send") } }, dismissButton = { TextButton(onClick = { confirmOnline = false }) { Text("Cancel") } })
+      downloadPercent?.let { percent ->
+       LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+       Text("Model download: $percent%", style = MaterialTheme.typography.bodySmall)
+      }
       Text(status, style = MaterialTheme.typography.bodySmall)
      }
     }
