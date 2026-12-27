@@ -94,7 +94,7 @@ jobs:
         run: |
           sha256sum -c SHA256SUMS-cloud.txt
           sha256sum -c SHA256SUMS-native-arm64.txt
-          if gh release view v0.3.0-preview --repo "$GH_REPO" >/dev/null 2>&1; then
+          if gh release view v0.4.0-preview --repo "$GH_REPO" >/dev/null 2>&1; then
             exit 0
           fi
-          gh release create v0.3.0-preview Local-AI-w-GPT-and-Gemini.apk Local-AI-w-GPT-and-Gemini-arm64.apk SHA256SUMS-cloud.txt SHA256SUMS-native-arm64.txt --target "$TARGET_SHA" --prerelease --title "v0.3.0 Offline Inference Preview" --notes "Both debug APK variants passed compilation, lint, unit tests and packaging checks. ARM64 includes the local llama.cpp engine. No model weights bundled; use a compatible instruct GGUF. Physical-device generation, speed, memory and airplane-mode tests are still required. Cloud API usage may incur charges."
+          gh release create v0.4.0-preview Local-AI-w-GPT-and-Gemini.apk Local-AI-w-GPT-and-Gemini-arm64.apk SHA256SUMS-cloud.txt SHA256SUMS-native-arm64.txt --target "$TARGET_SHA" --prerelease --title "v0.4.0 Model Download and Offline Testing Preview" --notes "Both debug APK variants passed compilation, lint, unit tests and packaging checks. ARM64 includes the local llama.cpp engine. No model weights bundled; download a starter GGUF in the app or import one. Live model downloads have not yet been verified. Physical-device generation, speed, memory and airplane-mode tests are still required. Cloud API usage may incur charges."
