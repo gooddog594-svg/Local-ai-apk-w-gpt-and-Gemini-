@@ -95,6 +95,7 @@ class MainActivity: ComponentActivity() {
      }
     }
     var importing by remember { mutableStateOf(false) }
+    var importJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     removeModel?.let { model ->
      AlertDialog(onDismissRequest = { removeModel = null }, title = { Text("Delete imported model?") },
       text = { Text("Remove ${model.name} from app storage? Your original file is unaffected.") },
@@ -175,9 +176,9 @@ class MainActivity: ComponentActivity() {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
      if (uri != null) {
       importing = true
-      scope.launch {
+      importJob = scope.launch {
        try {
-        val imported = withContext(Dispatchers.IO) { library.importModel(uri) }
+        val imported = kotlinx.coroutines.runInterruptible(Dispatchers.IO) { library.importModel(uri) }
         models = withContext(Dispatchers.IO) { library.list() }
         selectedModelName = imported.name
         prefs.edit().putString("local_model", imported.name).apply()
@@ -235,6 +236,7 @@ class MainActivity: ComponentActivity() {
         Text(if (importing) "Importing…" else "Import GGUF")
        }
        TextButton(onClick = { showModels = true }) { Text("Models: ${models.size}") }
+       if (importing && importJob?.isActive == true) TextButton(onClick = { importJob?.cancel() }) { Text("Cancel import") }
       }
       if (provider != "Local") TextButton(enabled = !busy, onClick = {
        settingsProvider = if (provider == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
