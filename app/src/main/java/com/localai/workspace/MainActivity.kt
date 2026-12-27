@@ -44,6 +44,37 @@ class MainActivity: ComponentActivity() {
     var status by remember { mutableStateOf("Loading saved messages…") }
     var busy by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
+    val keyStore = remember { ApiKeyStore(applicationContext) }
+    var settings by remember { mutableStateOf(false) }
+    var keyDraft by remember { mutableStateOf("") }
+    var modelDraft by remember { mutableStateOf("") }
+    var settingsProvider by remember { mutableStateOf(CloudProviderId.GEMINI) }
+    if (settings) {
+     AlertDialog(onDismissRequest = { settings = false; keyDraft = "" },
+      title = { Text("${settingsProvider.name} settings") },
+      text = { Column {
+       OutlinedTextField(value = modelDraft, onValueChange = { modelDraft = it }, label = { Text("API model ID") })
+       OutlinedTextField(value = keyDraft, onValueChange = { keyDraft = it }, label = { Text("New API key (optional)") },
+        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+       Text("API usage may incur charges. Keys are encrypted on this device.")
+      } },
+      confirmButton = { TextButton(enabled = modelDraft.isNotBlank(), onClick = {
+       val key = keyDraft; val model = modelDraft.trim(); val selected = settingsProvider
+       settings = false; keyDraft = ""; busy = true
+       scope.launch {
+        try {
+         withContext(Dispatchers.IO) {
+          if (key.isNotBlank()) keyStore.save(selected, key)
+          check(prefs.edit().putString("model_${selected.name}", model).commit())
+         }
+         status = "Provider settings saved"
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { status = "Could not save provider settings" }
+        finally { busy = false }
+       }
+      }) { Text("Save") } },
+      dismissButton = { TextButton(onClick = { settings = false; keyDraft = "" }) { Text("Cancel") } })
+    }
     val library = remember { ModelLibrary(applicationContext) }
     var models by remember { mutableStateOf(emptyList<java.io.File>()) }
     var showModels by remember { mutableStateOf(false) }
@@ -93,6 +124,11 @@ class MainActivity: ComponentActivity() {
        }
        TextButton(onClick = { showModels = true }) { Text("Models: ${models.size}") }
       }
+      if (provider != "Local") TextButton(enabled = !busy, onClick = {
+       settingsProvider = if (provider == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
+       modelDraft = prefs.getString("model_${settingsProvider.name}", "") ?: ""
+       keyDraft = ""; settings = true
+      }) { Text("Configure $provider") }
       Text("Development preview: AI inference is not connected yet. Messages are saved locally.")
       LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(messages) { (body, source) -> Card { Column(Modifier.padding(12.dp)) { Text("You · $source", style = MaterialTheme.typography.labelMedium); Text(body) } } } }
       OutlinedTextField(value = draft, onValueChange = { draft = it; prefs.edit().putString("draft",it).apply() }, modifier = Modifier.fillMaxWidth(), label = { Text("Message draft") }, enabled = !busy)
