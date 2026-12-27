@@ -161,6 +161,7 @@ Java_com_localai_workspace_NativeModel_generateNative(
             }
             auto first = messages.begin();
             if (std::string(first->role) == "system") ++first;
+            if (first == messages.end()) throw std::runtime_error("No user message in model context");
             auto next = first + 1;
             while (next != messages.end() && std::string(next->role) != "user") ++next;
             if (next == messages.end()) throw std::runtime_error("Message is too long for this model context");
@@ -172,9 +173,13 @@ Java_com_localai_workspace_NativeModel_generateNative(
         auto sampler = std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)>(
             llama_sampler_chain_init(llama_sampler_chain_default_params()), llama_sampler_free);
         if (!sampler) throw std::runtime_error("Cannot allocate model sampler");
-        llama_sampler_chain_add(sampler.get(), llama_sampler_init_top_k(40));
-        llama_sampler_chain_add(sampler.get(), llama_sampler_init_temp(0.7f));
-        llama_sampler_chain_add(sampler.get(), llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+        auto addSampler = [&](llama_sampler *part) {
+            if (!part) throw std::runtime_error("Cannot allocate sampling stage");
+            llama_sampler_chain_add(sampler.get(), part);
+        };
+        addSampler(llama_sampler_init_top_k(40));
+        addSampler(llama_sampler_init_temp(0.7f));
+        addSampler(llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
         const size_t batchSize = std::min<uint32_t>(llama_n_batch(ctx), 128);
         if (!batchSize) throw std::runtime_error("Invalid model batch size");
         for (size_t offset = 0; offset < tokens.size(); offset += batchSize) {
