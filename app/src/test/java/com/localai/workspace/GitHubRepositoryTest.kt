@@ -67,6 +67,13 @@ class GitHubRepositoryTest {
         assertEquals(1, calls)
     }
 
+    @Test fun onlyOneCompleteCodeFenceCanBeStaged() {
+        assertEquals("val x = 1\n", githubReplacementFromReply("Proposed:\n```kotlin\nval x = 1\n```"))
+        assertNull(githubReplacementFromReply("No code"))
+        assertNull(githubReplacementFromReply("```kt\nval x = 1"))
+        assertNull(githubReplacementFromReply("```kt\nx\n```\n```kt\ny\n```"))
+    }
+
     @Test fun binaryAndOversizedContentAreRejected() {
         assertThrows(IllegalArgumentException::class.java) { validateGitHubText("a\u0000b") }
         assertThrows(IllegalArgumentException::class.java) { validateGitHubText("x".repeat(GITHUB_FILE_LIMIT + 1)) }

@@ -161,3 +161,27 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
         return sha
     }
 }
+
+/** Accept one complete fenced code block only. Do not guess which block is a replacement. */
+internal fun githubReplacementFromReply(reply: String): String? {
+    val lines = reply.replace("\r\n", "\n").split('\n')
+    var opened = false
+    var completed = false
+    val content = mutableListOf<String>()
+    for (line in lines) {
+        if (line.trimStart().startsWith("```")) {
+            // Reject nested, multiple or malformed fences.
+            if (!line.startsWith("```") || line.startsWith("````")) return null
+            if (!opened && !completed) {
+                if (!line.removePrefix("```").matches(Regex("[A-Za-z0-9_+.#-]*"))) return null
+                opened = true
+            } else if (opened && line.trim() == "```") {
+                opened = false
+                completed = true
+            } else return null
+        } else if (opened) content.add(line)
+    }
+    if (opened || !completed || content.isEmpty()) return null
+    val replacement = content.joinToString("\n") + "\n"
+    return runCatching { validateGitHubText(replacement); replacement }.getOrNull()
+}

@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun GitHubPanel(onClose: () -> Unit, onAsk: (GitHubFile) -> Unit) {
+internal fun GitHubPanel(onClose: () -> Unit, onAsk: (GitHubFile) -> Unit, latestAssistantReply: String?) {
     val context = LocalContext.current.applicationContext
     val prefs = remember { context.getSharedPreferences("github_workspace", Context.MODE_PRIVATE) }
     val keys = remember { ApiKeyStore(context) }
@@ -27,7 +27,7 @@ internal fun GitHubPanel(onClose: () -> Unit, onAsk: (GitHubFile) -> Unit) {
     var repository by remember { mutableStateOf(prefs.getString("repository", "").orEmpty()) }
     var branch by remember { mutableStateOf(prefs.getString("branch", "main").orEmpty()) }
     var token by remember { mutableStateOf("") }
-    var path by remember { mutableStateOf("") }
+    var path by remember { mutableStateOf(prefs.getString("path", "").orEmpty()) }
     var directory by remember { mutableStateOf("") }
     var entries by remember { mutableStateOf(emptyList<GitHubEntry>()) }
     var file by remember { mutableStateOf<GitHubFile?>(null) }
@@ -37,6 +37,7 @@ internal fun GitHubPanel(onClose: () -> Unit, onAsk: (GitHubFile) -> Unit) {
     var status by remember { mutableStateOf("Reading saved GitHub settings…") }
     var confirmPush by remember { mutableStateOf(false) }
     var confirmClose by remember { mutableStateOf(false) }
+    var stageReplacement by remember { mutableStateOf<String?>(null) }
     val dirty = file?.let { it.sha == null || it.text != editor } ?: false
     val target = runCatching { GitHubTarget(repository.trim(), branch.trim()) }.getOrNull()
     fun api(credential: String) = GitHubRepository(GitHubHttpsTransport(credential.trim().takeIf { it.isNotEmpty() }))
@@ -73,6 +74,7 @@ internal fun GitHubPanel(onClose: () -> Unit, onAsk: (GitHubFile) -> Unit) {
             status = "Pulling file…"
             val result = withContext(Dispatchers.IO) { api(credential).pull(selected, selectedPath) }
             file = result; path = result.path; editor = result.text; commitMessage = ""
+            prefs.edit().putString("path", result.path).apply()
             rememberTarget(selected)
             status = "Pulled ${result.path} · ${result.sha?.take(8)}"
         }
@@ -98,6 +100,17 @@ internal fun GitHubPanel(onClose: () -> Unit, onAsk: (GitHubFile) -> Unit) {
         confirmButton = { TextButton(onClick = { confirmClose = false; onClose() }) { Text("Discard") } },
         dismissButton = { TextButton(onClick = { confirmClose = false }) { Text("Keep editing") } }
     )
+
+    stageReplacement?.let { proposed ->
+        AlertDialog(onDismissRequest = { stageReplacement = null },
+            title = { Text("Stage AI code as full file replacement?") },
+            text = { Text("This replaces only the editor content. It does not commit or upload anything. Review the entire replacement before pushing.") },
+            confirmButton = { TextButton(onClick = {
+                editor = proposed; stageReplacement = null; status = "AI replacement staged for review"
+            }) { Text("Stage replacement") } },
+            dismissButton = { TextButton(onClick = { stageReplacement = null }) { Text("Cancel") } }
+        )
+    }
 
     if (confirmPush) {
         val selected = file
@@ -182,6 +195,11 @@ internal fun GitHubPanel(onClose: () -> Unit, onAsk: (GitHubFile) -> Unit) {
                 file?.let { selected ->
                     Text("Editing ${selected.path}", style = MaterialTheme.typography.titleMedium)
                     TextButton(enabled = !dirty && !busy, onClick = { onAsk(selected) }) { Text("Ask AI about this file") }
+                    TextButton(enabled = !dirty && !busy && latestAssistantReply != null, onClick = {
+                        val proposed = latestAssistantReply?.let { githubReplacementFromReply(it) }
+                        if (proposed == null) status = "The latest AI reply must contain one complete fenced code block"
+                        else stageReplacement = proposed
+                    }) { Text("Stage latest AI code") }
                     OutlinedTextField(editor, { editor = it }, enabled = !busy, modifier = Modifier.fillMaxWidth(),
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         minLines = 4, maxLines = 12, label = { Text("File contents") })

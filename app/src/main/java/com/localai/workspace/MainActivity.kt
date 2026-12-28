@@ -381,7 +381,7 @@ class MainActivity: ComponentActivity() {
     }
 
     var showGitHub by remember { mutableStateOf(false) }
-    if (showGitHub) GitHubPanel(onClose = { showGitHub = false }, onAsk = { file ->
+    if (showGitHub) GitHubPanel(onClose = { showGitHub = false }, latestAssistantReply = messages.lastOrNull { it.second.startsWith("AI:") }?.first, onAsk = { file ->
      val excerpt = file.text.take(4000)
      val note = if (excerpt.length < file.text.length) "\n[File excerpt truncated]" else ""
      val question = draft.ifBlank { "Explain this code and suggest improvements." }
