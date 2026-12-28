@@ -480,7 +480,9 @@ class MainActivity: ComponentActivity() {
         }
        }
       }
-      HorizontalDivider()
+      if (busy && sendJob?.isActive == true) {
+       LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+      }
       selectedAttachment?.let { attachment ->
        Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Attached: ${attachment.displayName}", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -490,7 +492,14 @@ class MainActivity: ComponentActivity() {
       val canSend = draft.isNotBlank() && !busy && !importing &&
        (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory))
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-       TextButton(enabled = !busy && !attachmentBusy && !importing, onClick = { attachmentPicker.launch(arrayOf("*/*")) }) { Text("+", style = MaterialTheme.typography.titleLarge) }
+       var attachmentMenu by remember { mutableStateOf(false) }
+       Box {
+        TextButton(enabled = !busy && !attachmentBusy && !importing, onClick = { attachmentMenu = true }) { Text("+", style = MaterialTheme.typography.titleLarge) }
+        DropdownMenu(expanded = attachmentMenu, onDismissRequest = { attachmentMenu = false }) {
+         DropdownMenuItem(text = { Text("Import screenshot or file") }, onClick = { attachmentMenu = false; attachmentPicker.launch(arrayOf("*/*")) })
+         DropdownMenuItem(text = { Text("Saved files (${attachments.size})") }, onClick = { attachmentMenu = false; showAttachments = true })
+        }
+       }
        OutlinedTextField(value = draft, onValueChange = { draft = it; prefs.edit().putString("draft", it).apply() },
         modifier = Modifier.weight(1f), placeholder = { Text("Ask anything") }, shape = RoundedCornerShape(28.dp), enabled = !busy, minLines = 1, maxLines = 3)
        if (busy && sendJob?.isActive == true) {
