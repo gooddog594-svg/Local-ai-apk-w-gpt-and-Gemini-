@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vulkan-preview-${{ github.ref }}
+  group: vulkan-preview-${{ github.run_id }}
   cancel-in-progress: false
 jobs:
   android-vulkan:
@@ -26,6 +26,7 @@ jobs:
           sudo apt-get install -y glslc
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
           bash scripts/fetch-llama.sh
+          bash scripts/fetch-vulkan-headers.sh
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
