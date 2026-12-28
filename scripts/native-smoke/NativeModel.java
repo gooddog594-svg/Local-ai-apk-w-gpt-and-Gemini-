@@ -6,6 +6,7 @@ import java.nio.file.Path;
 // Host-side fixture for the identical JNI names used by the Android class.
 public final class NativeModel {
     private native long open(String path);
+    private native long openAccelerated(String path, int layers);
     private native void release(long model);
     private native long[] modelMemoryShape(long model);
     private native long createContext(long model, int tokens, int threads);
@@ -27,8 +28,8 @@ public final class NativeModel {
         return reply;
     }
 
-    private void smoke(String path) throws InterruptedException {
-        long model = open(path);
+    private void smoke(String path, boolean accelerated) throws InterruptedException {
+        long model = accelerated ? openAccelerated(path, 8) : open(path);
         if (model == 0) throw new AssertionError("Model failed to load: " + path);
         long ctx = 0;
         try {
@@ -68,7 +69,9 @@ public final class NativeModel {
     }
 
     public static void main(String[] args) throws InterruptedException {
-        if (args.length != 3) throw new IllegalArgumentException("Expected lib and two model paths");
+        if (args.length < 3 || args.length > 4 || (args.length == 4 && !args[3].equals("--vulkan")))
+            throw new IllegalArgumentException("Expected lib and two model paths, optionally --vulkan");
+        boolean vulkan = args.length == 4;
         System.load(args[0]);
         NativeModel test = new NativeModel();
         try {
@@ -79,7 +82,33 @@ public final class NativeModel {
             if (!expected.getMessage().contains("Cannot load GGUF"))
                 throw new AssertionError("Missing actionable diagnostics", expected);
         }
-        test.smoke(args[1]);
-        test.smoke(args[2]);
+        for (int layers : new int[]{-1, 0, 1025}) {
+            try {
+                long model = test.openAccelerated(args[1], layers);
+                if (model != 0) test.release(model);
+                throw new AssertionError("Invalid GPU layer count accepted: " + layers);
+            } catch (IllegalStateException expected) {
+                if (!expected.getMessage().contains("Invalid GPU layer count"))
+                    throw new AssertionError("Incorrect layer diagnostic", expected);
+            }
+        }
+        if (!vulkan) {
+            try {
+                long model = test.openAccelerated(args[1], 8);
+                if (model != 0) test.release(model);
+                throw new AssertionError("CPU-only bridge accepted GPU offload");
+            } catch (IllegalStateException expected) {
+                if (!expected.getMessage().contains("GPU offload unavailable"))
+                    throw new AssertionError("Incorrect GPU availability diagnostic", expected);
+            }
+            System.out.println("PASS invalid GPU layers and unsupported GPU rejection");
+        }
+        test.smoke(args[1], false);
+        test.smoke(args[2], false);
+        if (vulkan) {
+            System.out.println("Running additional Vulkan offload smoke (not a physical GPU benchmark)");
+            test.smoke(args[1], true);
+            test.smoke(args[2], true);
+        }
     }
 }
