@@ -53,8 +53,7 @@ void native_log(enum ggml_log_level level, const char *text, void *) {
 }
 
 static std::once_flag backend_once;
-extern "C" JNIEXPORT jlong JNICALL
-Java_com_localai_workspace_NativeModel_open(JNIEnv *env, jobject, jstring path) {
+static jlong open_model(JNIEnv *env, jstring path, jint gpu_layers) {
     if (!path) {
         fail(env, "Model path missing");
         return 0;
@@ -79,7 +78,7 @@ Java_com_localai_workspace_NativeModel_open(JNIEnv *env, jobject, jstring path) 
     auto params = llama_model_default_params();
     params.use_mmap = true;
     params.use_mlock = false;
-    params.n_gpu_layers = 0;
+    params.n_gpu_layers = gpu_layers;
     llama_model *model = nullptr;
     try {
         model = llama_model_load_from_file(name, params);
@@ -91,6 +90,18 @@ Java_com_localai_workspace_NativeModel_open(JNIEnv *env, jobject, jstring path) 
     env->ReleaseStringUTFChars(path, name);
     if (!model) diagnostics.report(env, "Cannot load GGUF with llama.cpp b8185");
     return reinterpret_cast<jlong>(model);
+}
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_localai_workspace_NativeModel_open(JNIEnv *env, jobject, jstring path) {
+    return open_model(env, path, 0);
+}
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_localai_workspace_NativeModel_openAccelerated(JNIEnv *env, jobject, jstring path, jint layers) {
+    if (layers < 1 || layers > 1024 || !llama_supports_gpu_offload()) {
+        fail(env, "GPU offload unavailable or invalid layer count");
+        return 0;
+    }
+    return open_model(env, path, layers);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_localai_workspace_NativeModel_release(JNIEnv *, jobject, jlong handle) {
