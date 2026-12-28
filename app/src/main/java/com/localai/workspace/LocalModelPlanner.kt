@@ -29,7 +29,7 @@ object LocalModelPlanner {
         require(modelBytes > 0 && cpuCount > 0)
         if (budget.lowMemory) return emptyList()
         val cap = minOf(profile.contextCap, shape?.trainingContext?.takeIf { it > 0 } ?: profile.contextCap) / 256 * 256
-        val sizes = (listOf(cap, 10240, 8192, 4096, 2048, 1024, 512, 256)).distinct().filter { it in 256..cap }.sortedDescending()
+        val sizes = (listOf(cap, 10240, 8192, 6144, 4096, 3072, 2048, 1536, 1024, 768, 512, 256)).distinct().filter { it in 256..cap }.sortedDescending()
         val perToken = shape?.usableBytesPerToken ?: UNKNOWN_BYTES_PER_TOKEN
         return sizes.mapNotNull { tokens ->
             val peak = try { estimate(modelBytes, tokens, perToken) } catch (_: ArithmeticException) { return@mapNotNull null }
