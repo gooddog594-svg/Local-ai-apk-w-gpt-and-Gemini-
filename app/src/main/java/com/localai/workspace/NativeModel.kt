@@ -60,15 +60,15 @@ class NativeModel : AutoCloseable {
             }
     }
 
-    @Synchronized fun loadAdaptive(file: File, androidContext: android.content.Context, profile: LocalMemoryProfile = LocalMemoryProfile.BALANCED): InferenceOptions {
+    @Synchronized fun loadAdaptive(file: File, androidContext: android.content.Context, profile: LocalMemoryProfile = LocalMemoryProfile.BALANCED, allowGpu: Boolean = false): InferenceOptions {
         require(file.isFile && file.canRead()) { "Model file is unavailable" }
         close()
         val before = MemoryMonitor.snapshot(androidContext)
         val cpus = Runtime.getRuntime().availableProcessors()
         check(LocalModelPlanner.choose(file.length(), before, cpus, profile) != null) { "Insufficient available RAM for this model" }
         val layers = GpuLoadPolicy.layers(
-            BuildConfig.VULKAN_ENABLED,
-            BuildConfig.VULKAN_ENABLED && HardwareCapabilities.detect(androidContext).vulkanAdvertised,
+            BuildConfig.VULKAN_ENABLED && allowGpu,
+            BuildConfig.VULKAN_ENABLED && allowGpu && HardwareCapabilities.detect(androidContext).vulkanAdvertised,
             file.length(), before, cpus, profile
         )
         if (layers > 0) {
