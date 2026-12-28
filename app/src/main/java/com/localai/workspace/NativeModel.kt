@@ -22,6 +22,8 @@ internal data class InferenceStats(val promptTokens: Long, val outputTokens: Lon
 class NativeModel : AutoCloseable {
     internal var lastStats: InferenceStats? = null
         private set
+    internal var backendDescription: String? = null
+        private set
     private var handle = 0L
     private var context = 0L
     private var activeOptions: InferenceOptions? = null
@@ -29,6 +31,7 @@ class NativeModel : AutoCloseable {
     private external fun modelMemoryShape(handle: Long): LongArray
     private external fun freeContext(context: Long)
     private external fun open(path: String): Long
+    private external fun openAccelerated(path: String, layers: Int): Long
     private external fun release(handle: Long)
     private external fun generateNative(
         model: Long, context: Long, roles: IntArray, bodies: Array<ByteArray>,
@@ -63,8 +66,39 @@ class NativeModel : AutoCloseable {
         val before = MemoryMonitor.snapshot(androidContext)
         val cpus = Runtime.getRuntime().availableProcessors()
         check(LocalModelPlanner.choose(file.length(), before, cpus, profile) != null) { "Insufficient available RAM for this model" }
-        openModel(file)
+        val layers = GpuLoadPolicy.layers(
+            BuildConfig.VULKAN_ENABLED,
+            BuildConfig.VULKAN_ENABLED && HardwareCapabilities.detect(androidContext).vulkanAdvertised,
+            file.length(), before, cpus, profile
+        )
+        if (layers > 0) {
+            try {
+                val options = loadAdaptiveAttempt(file, androidContext, profile, before, cpus, layers)
+                backendDescription = "Vulkan offload requested ($layers layers)"
+                return options
+            } catch (e: IllegalStateException) {
+                // Only retry a normal loader/context rejection, not Java OOM,
+                // native crashes, interrupted requests or arbitrary exceptions.
+                if (Thread.currentThread().isInterrupted) throw InterruptedException("Model loading cancelled")
+                val fresh = MemoryMonitor.snapshot(androidContext)
+                check(LocalModelPlanner.choose(file.length(), fresh, cpus, profile) != null) {
+                    "GPU loading failed and there is insufficient RAM for CPU fallback"
+                }
+                val options = loadAdaptiveAttempt(file, androidContext, profile, fresh, cpus, 0)
+                backendDescription = "CPU (GPU load rejected)"
+                return options
+            }
+        }
+        val options = loadAdaptiveAttempt(file, androidContext, profile, before, cpus, 0)
+        backendDescription = "CPU"
+        return options
+    }
+
+    private fun loadAdaptiveAttempt(file: File, androidContext: android.content.Context,
+        profile: LocalMemoryProfile, before: MemoryBudget, cpus: Int, gpuLayers: Int): InferenceOptions {
         try {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException("Model loading cancelled")
+            openModel(file, gpuLayers)
             val values = modelMemoryShape(handle)
             val shape = ModelMemoryShape(values.getOrElse(0) { 0 }.coerceIn(0, Int.MAX_VALUE.toLong()).toInt(), values.getOrElse(1) { 0 })
             val after = MemoryMonitor.snapshot(androidContext)
@@ -79,6 +113,7 @@ class NativeModel : AutoCloseable {
                     allocateContext(options)
                 } catch (e: IllegalStateException) {
                     // A normal native allocation rejection may permit a smaller context. Do not retry OOM or cancellation.
+                    if (gpuLayers > 0) throw e
                     failure = e
                     if (context != 0L) { freeContext(context); context = 0L }
                     if (MemoryMonitor.snapshot(androidContext).lowMemory) break
@@ -98,10 +133,10 @@ class NativeModel : AutoCloseable {
 
     @Synchronized fun load(file: File, options: InferenceOptions = InferenceOptions()) {
         openModel(file)
-        try { allocateContext(options) } catch (e: Throwable) { close(); throw e }
+        try { allocateContext(options); backendDescription = "CPU" } catch (e: Throwable) { close(); throw e }
     }
 
-    private fun openModel(file: File) {
+    private fun openModel(file: File, gpuLayers: Int = 0) {
         require(file.isFile && file.canRead()) { "Model file is unavailable" }
         file.inputStream().use { ModelHeader.read(it) }
         try {
@@ -110,7 +145,7 @@ class NativeModel : AutoCloseable {
             throw IllegalStateException("Native inference library is not included in this build", e)
         }
         close()
-        handle = open(file.absolutePath)
+        handle = if (gpuLayers > 0) openAccelerated(file.absolutePath, gpuLayers) else open(file.absolutePath)
         check(handle != 0L) { "Native model loading failed" }
     }
 
@@ -124,6 +159,7 @@ class NativeModel : AutoCloseable {
 
     @Synchronized override fun close() {
         activeOptions = null
+        backendDescription = null
         lastStats = null
         if (context != 0L) {
             freeContext(context)
