@@ -19,6 +19,13 @@ internal object McpProtocol {
         return request(id, "tools/list", params)
     }
 
+    /** Constructs a request only. The caller must obtain approval before sending it. */
+    fun callTool(id: Int, name: String, arguments: JSONObject): JSONObject {
+        require(name.isNotBlank() && name.length <= 128 && name.none { it.isISOControl() }) { "Invalid MCP tool name" }
+        require(arguments.toString().toByteArray(Charsets.UTF_8).size <= 64 * 1024) { "MCP arguments too large" }
+        return request(id, "tools/call", JSONObject().put("name", name).put("arguments", arguments))
+    }
+
     private fun request(id: Int, method: String, params: JSONObject): JSONObject {
         require(id > 0)
         return JSONObject().put("jsonrpc", "2.0").put("id", id)
