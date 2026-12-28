@@ -4,8 +4,12 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
 
-/** Read-only discovery. Optional in-memory bearer authentication; no redirects or tool execution. */
-internal class McpDiscovery(endpoint: String, private val bearerToken: String = "") {
+/** HTTPS discovery and explicitly reviewed read-only calls. No redirects or automatic retries. */
+internal class McpDiscovery(
+    endpoint: String,
+    private val bearerToken: String = "",
+    private val testExchange: ((JSONObject, Boolean) -> String)? = null
+) {
     init { require(bearerToken.length <= 8192 && bearerToken.all { it.code in 33..126 }) }
     private val url = URL(endpoint).also {
         require(it.protocol == "https" && it.host.isNotBlank())
@@ -15,6 +19,7 @@ internal class McpDiscovery(endpoint: String, private val bearerToken: String = 
     private var version: String? = null
 
     private fun post(body: JSONObject, notification: Boolean = false): String {
+        testExchange?.let { return it(body, notification) }
         val connection = url.openConnection() as HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
@@ -27,7 +32,9 @@ internal class McpDiscovery(endpoint: String, private val bearerToken: String = 
             connection.setRequestProperty("Accept", "application/json, text/event-stream")
             session?.let { connection.setRequestProperty("Mcp-Session-Id", it) }
             version?.let { connection.setRequestProperty("MCP-Protocol-Version", it) }
-            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val payload = body.toString().toByteArray(Charsets.UTF_8)
+            connection.setFixedLengthStreamingMode(payload.size)
+            connection.outputStream.use { it.write(payload) }
             val code = connection.responseCode
             if (notification) {
                 require(code == 202 || code == 204) { "MCP notification rejected" }
@@ -45,7 +52,9 @@ internal class McpDiscovery(endpoint: String, private val bearerToken: String = 
                 if (media == "text/event-stream") return@use readEventResponse(input, body.getInt("id"))
                 val output = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
+                val deadline = System.nanoTime() + 30_000_000_000L
                 while (true) {
+                    require(System.nanoTime() < deadline) { "MCP response deadline exceeded" }
                     val n = input.read(buffer)
                     if (n < 0) break
                     require(output.size() + n <= 1024 * 1024) { "MCP response too large" }
@@ -62,9 +71,9 @@ internal class McpDiscovery(endpoint: String, private val bearerToken: String = 
         val line = java.io.ByteArrayOutputStream()
         val data = StringBuilder()
         var count = 0
-        val deadline = android.os.SystemClock.elapsedRealtime() + 30000
+        val deadline = System.nanoTime() + 30_000_000_000L
         while (count < 1024 * 1024) {
-            require(android.os.SystemClock.elapsedRealtime() < deadline) { "MCP stream deadline exceeded" }
+            require(System.nanoTime() < deadline) { "MCP stream deadline exceeded" }
             val byte = stream.read()
             if (byte < 0) break
             count++
@@ -95,20 +104,36 @@ internal class McpDiscovery(endpoint: String, private val bearerToken: String = 
         val matches = (0 until entries.length()).map { entries.getJSONObject(it) }
             .filter { it.optString("name") == proposal.name }
         require(matches.size == 1) { "Tool is missing or ambiguous" }
-        val schema = matches.single().getJSONObject("inputSchema")
+        require(!discovered.has("nextCursor")) { "Complete discovery required for review" }
+        val tool = matches.single()
+        val schema = tool.getJSONObject("inputSchema")
+        val annotations = tool.optJSONObject("annotations") ?: JSONObject()
+        val description = tool.optString("description")
+        require(annotations.toString().toByteArray(Charsets.UTF_8).size <= 4096)
+        require(description.toByteArray(Charsets.UTF_8).size <= 8192)
         require(schema.toString().toByteArray(Charsets.UTF_8).size <= 16 * 1024)
         return JSONObject().put("endpoint", url.toExternalForm())
             .put("request", proposal.requestPreview(10))
-            .put("inputSchema", schema)
+            .put("inputSchema", JSONObject(schema.toString()))
+            .put("description", description)
+            .put("annotations", JSONObject(annotations.toString()))
     }
 
     /** Recheck reviewed metadata against a fresh session without executing any tool. */
     fun revalidateReview(proposal: McpAiProposal, reviewed: JSONObject): JSONObject {
         require(reviewed.getString("endpoint") == url.toExternalForm()) { "Server changed" }
         val current = prepareReview(proposal, discover())
-        require(current.getJSONObject("request").toString() == reviewed.getJSONObject("request").toString()) { "Request changed" }
-        require(current.getJSONObject("inputSchema").toString() == reviewed.getJSONObject("inputSchema").toString()) { "Tool schema changed; review again" }
+        require(McpReview.sameReview(reviewed, current)) { "Tool or request changed; review again" }
         return current
+    }
+
+    /** Only call after a fresh, explicit user confirmation of the exact review. */
+    fun executeReviewedReadOnly(proposal: McpAiProposal, reviewed: JSONObject): McpToolResult {
+        require(McpReview.isEligible(reviewed)) { "Tool does not meet read-only preview policy" }
+        val current = revalidateReview(proposal, reviewed)
+        require(McpReview.isEligible(current))
+        val response = McpProtocol.result(post(current.getJSONObject("request")), 10)
+        return McpToolResult.parse(proposal.name, response)
     }
 
     /** Returns up to eight pages; callers must display it as untrusted metadata. */

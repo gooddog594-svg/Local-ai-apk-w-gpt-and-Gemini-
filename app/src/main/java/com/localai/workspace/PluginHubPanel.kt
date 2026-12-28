@@ -71,6 +71,9 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
     var promptPreview by remember(discoveryResult, selectedTools) { mutableStateOf("") }
     var proposalText by remember(discoveryResult, selectedTools) { mutableStateOf("") }
     var reviewText by remember(discoveryResult, selectedTools, proposalText) { mutableStateOf("") }
+    var trustedApproval by remember(discoveryResult, selectedTools, proposalText, reviewText) { mutableStateOf(false) }
+    var toolResult by remember(discoveryResult, selectedTools, proposalText) { mutableStateOf<McpToolResult?>(null) }
+    var executing by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -100,7 +103,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
             }
         }
     }
-    AlertDialog(onDismissRequest = onClose, title = { Text("Plugin Hub preview") },
+    AlertDialog(onDismissRequest = { if (!executing) onClose() }, title = { Text("Plugin Hub preview") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Import or paste a plugin JSON manifest to inspect its identity and requested permissions. Nothing is installed or executed.")
@@ -130,7 +133,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                 }
                 HorizontalDivider()
                 Text("MCP server discovery", style = MaterialTheme.typography.titleMedium)
-                Text("Connect to a trusted HTTPS server. Only initialization and tool listing are sent; no chat or files are shared.")
+                Text("Connect to a trusted HTTPS server. Discovery only sends initialization and listing requests. Approved read-only calls send the exact reviewed arguments to the server.")
                 OutlinedTextField(value = endpoint, onValueChange = {
                     endpoint = it.take(2048)
                     bearerToken = ""
@@ -173,7 +176,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                         catch (_: Exception) { discoveryError = "Discovery failed. Check HTTPS endpoint and JSON MCP compatibility." }
                         finally { discoveryBusy = false }
                     }
-                }) { Text(if (discoveryBusy) "Connecting…" else "Discover tools") }
+                }) { Text(if (executing) "Running approved tool…" else if (discoveryBusy) "Connecting…" else "Discover tools") }
                 if (discoveryError.isNotEmpty()) Text(discoveryError, color = MaterialTheme.colorScheme.error)
                 discoveryResult?.let { result ->
                     val tools = result.getJSONArray("tools")
@@ -181,14 +184,14 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     for (i in 0 until tools.length()) {
                         val tool = tools.optJSONObject(i) ?: continue
                         Row {
-                            Checkbox(checked = i in selectedTools, enabled = i in selectedTools || selectedTools.size < 16,
+                            Checkbox(checked = i in selectedTools, enabled = !discoveryBusy && (i in selectedTools || selectedTools.size < 16),
                                 onCheckedChange = { checked -> selectedTools = if (checked) selectedTools + i else selectedTools - i })
                             Text(tool.optString("name").take(128))
                         }
                         Text(tool.optString("description").take(500), style = MaterialTheme.typography.bodySmall)
                     }
                     if (result.has("nextCursor")) Text("Discovery reached the page limit; more tools may exist.")
-                    Button(enabled = selectedTools.isNotEmpty(), onClick = {
+                    Button(enabled = !discoveryBusy && selectedTools.isNotEmpty(), onClick = {
                         try {
                             promptPreview = McpAiProposal.instruction(selectedTools.sorted().map { tools.getJSONObject(it) })
                             discoveryError = ""
@@ -197,15 +200,17 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     if (promptPreview.isNotEmpty()) {
                         Text("Review only. Nothing is sent to an AI provider.")
                         Text(promptPreview, style = MaterialTheme.typography.bodySmall)
-                        if (onPrepareChat != null) TextButton(onClick = { onPrepareChat(promptPreview) }) { Text("Add instructions to chat draft") }
+                        if (onPrepareChat != null) TextButton(enabled = !discoveryBusy, onClick = { onPrepareChat(promptPreview) }) { Text("Add instructions to chat draft") }
                     }
-                    OutlinedTextField(value = proposalText, onValueChange = { proposalText = it.take(65536) },
+                    OutlinedTextField(enabled = !discoveryBusy, value = proposalText, onValueChange = { proposalText = it.take(65536) },
                         label = { Text("Paste AI tool proposal") }, maxLines = 5)
-                    TextButton(enabled = selectedTools.isNotEmpty() && proposalText.isNotBlank(), onClick = {
+                    TextButton(enabled = !discoveryBusy && selectedTools.isNotEmpty() && proposalText.isNotBlank(), onClick = {
                         try {
                             val names = selectedTools.map { tools.getJSONObject(it).getString("name") }.toSet()
                             val proposal = McpAiProposal.fromReply(proposalText, names)
                                 ?: throw IllegalArgumentException("Invalid proposal")
+                            toolResult = null
+                            trustedApproval = false
                             reviewText = McpDiscovery(endpoint).prepareReview(proposal, result).toString(2)
                             discoveryError = ""
                         } catch (_: Exception) {
@@ -213,8 +218,61 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             discoveryError = "Invalid proposal or ambiguous tool. Check the selected tools."
                         }
                     }) { Text("Review tool request") }
-                    if (reviewText.isNotEmpty()) Text(reviewText, style = MaterialTheme.typography.bodySmall)
-                    Text("Review only. Tools cannot execute yet.")
+                    if (reviewText.isNotEmpty()) {
+                        Text("Exact request and server-declared metadata", style = MaterialTheme.typography.titleSmall)
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(reviewText, style = MaterialTheme.typography.bodySmall)
+                        }
+                        val eligible = runCatching { McpReview.isEligible(org.json.JSONObject(reviewText)) }.getOrDefault(false)
+                        if (eligible) {
+                            Text("Preview supports only server-declared read-only, non-destructive, closed-world tools. These hints are not a guarantee. Only approve a server and arguments you trust; do not send secrets.")
+                            Row {
+                                Checkbox(checked = trustedApproval, enabled = !discoveryBusy,
+                                    onCheckedChange = { trustedApproval = it })
+                                Text("I trust this server and approve exactly these arguments.")
+                            }
+                            Button(enabled = trustedApproval && !discoveryBusy, onClick = {
+                                val reviewed = org.json.JSONObject(reviewText)
+                                val names = selectedTools.map { tools.getJSONObject(it).getString("name") }.toSet()
+                                val proposal = McpAiProposal.fromReply(proposalText, names)
+                                if (proposal != null) {
+                                    val target = endpoint
+                                    val token = bearerToken
+                                    // Consume approval before dispatch. Never retry implicitly.
+                                    trustedApproval = false
+                                    reviewText = ""
+                                    toolResult = null
+                                    discoveryError = ""
+                                    discoveryBusy = true
+                                    executing = true
+                                    scope.launch {
+                                        try {
+                                            toolResult = withContext(Dispatchers.IO) {
+                                                McpDiscovery(target, token).executeReviewedReadOnly(proposal, reviewed)
+                                            }
+                                        } catch (e: CancellationException) { throw e }
+                                        catch (_: Exception) {
+                                            discoveryError = "Tool call not completed or result unavailable. The server may already have processed it. Review again before retrying."
+                                        } finally {
+                                            executing = false
+                                            discoveryBusy = false
+                                        }
+                                    }
+                                }
+                            }) { Text("Run approved read-only tool once") }
+                        } else Text("Execution disabled: this tool does not explicitly declare all three required safety hints.")
+                    }
+                    toolResult?.let { output ->
+                        Text(if (output.failed) "Tool reported an error" else "Tool result", style = MaterialTheme.typography.titleSmall)
+                        Text("Untrusted server output")
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(output.text.ifBlank { "(No text returned)" }, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (output.omitted) Text("Some content was omitted or truncated.")
+                        if (onPrepareChat != null) TextButton(enabled = !discoveryBusy, onClick = {
+                            onPrepareChat(output.chatDraft())
+                        }) { Text("Add result to chat draft") }
+                    }
                 }
                 HorizontalDivider()
                 Text("Saved plugin metadata (${saved.size}/32)")
@@ -224,5 +282,5 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     TextButton(enabled = storageReady && !saving, onClick = { changeSaved(entry.descriptor.id, null) }) { Text("Remove metadata") }
                 }
             }
-        }, confirmButton = { TextButton(onClick = onClose) { Text("Close") } })
+        }, confirmButton = { TextButton(enabled = !executing, onClick = onClose) { Text("Close") } })
 }
