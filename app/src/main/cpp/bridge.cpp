@@ -216,7 +216,9 @@ Java_com_localai_workspace_NativeModel_createContext(JNIEnv *env, jobject, jlong
     auto params = llama_context_default_params();
     params.n_ctx = static_cast<uint32_t>(tokens);
     params.n_batch = static_cast<uint32_t>(tokens < 128 ? tokens : 128);
-    params.n_ubatch = params.n_batch;
+    // Smaller physical microbatches reduce peak temporary compute buffers on mobile.
+    // Keep the logical batch unchanged so prompt processing remains compatible.
+    params.n_ubatch = params.n_batch < 64u ? params.n_batch : 64u;
     params.n_seq_max = 1;
     params.n_threads = threads;
     params.n_threads_batch = threads;
