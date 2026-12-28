@@ -63,6 +63,8 @@ internal fun GitHubPanel(
     var prDraft by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
     var searchResult by remember { mutableStateOf<GitHubPathSearch?>(null) }
+    var newBranch by remember { mutableStateOf("") }
+    var confirmBranch by remember { mutableStateOf(false) }
     var branchChoices by remember { mutableStateOf<List<GitHubBranchInfo>?>(null) }
     var activityTarget by remember { mutableStateOf<GitHubTarget?>(null) }
     var commits by remember { mutableStateOf<List<GitHubCommitInfo>?>(null) }
@@ -341,6 +343,26 @@ internal fun GitHubPanel(
         )
     }
 
+    if (confirmBranch) {
+        AlertDialog(onDismissRequest = { confirmBranch = false },
+            title = { Text("Create GitHub branch?") },
+            text = { Text("Create ${newBranch.trim()} from ${branch.trim()} in ${repository.trim()}?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmBranch = false
+                    val source = target
+                    val name = newBranch.trim()
+                    val credential = token
+                    if (source != null && !dirty && staged.isEmpty()) request {
+                        val result = withContext(Dispatchers.IO) { api(credential).createBranch(source, name) }
+                        branch = result.branch; reset(); rememberTarget(result); newBranch = ""
+                        status = "Created and selected ${result.branch}"
+                    }
+                }) { Text("Create branch") }
+            },
+            dismissButton = { TextButton(onClick = { confirmBranch = false }) { Text("Cancel") } })
+    }
+
     Dialog(onDismissRequest = { close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().padding(12.dp)) {
             Column(Modifier.heightIn(max = 720.dp).verticalScroll(rememberScrollState()).padding(16.dp),
@@ -375,6 +397,12 @@ internal fun GitHubPanel(
                         }
                     }) { Text("Find branches") }
                 }
+                OutlinedTextField(newBranch, { newBranch = it }, label = { Text("New branch name") },
+                    enabled = !busy && !dirty && staged.isEmpty(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                TextButton(enabled = !busy && !dirty && staged.isEmpty() && token.isNotBlank() &&
+                    target != null && newBranch.trim() != branch.trim() &&
+                    runCatching { GitHubTarget(repository.trim(), newBranch.trim()) }.isSuccess,
+                    onClick = { confirmBranch = true }) { Text("Create branch from selected branch") }
                 branchChoices?.let { choices ->
                     Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState())) {
                         if (choices.isEmpty()) Text("No branches found")
