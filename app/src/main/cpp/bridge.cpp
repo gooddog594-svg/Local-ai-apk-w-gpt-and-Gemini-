@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <llama.h>
 #include <mutex>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -165,7 +166,7 @@ public:
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_localai_workspace_NativeModel_generateNative(
     JNIEnv *env, jobject, jlong modelHandle, jlong contextHandle,
-    jintArray roleArray, jobjectArray bodyArray, jint maxOutput, jint contextLimit) {
+    jintArray roleArray, jobjectArray bodyArray, jint maxOutput, jint contextLimit, jlongArray metrics) {
     try {
         if (!modelHandle || !contextHandle || !roleArray || !bodyArray ||
             maxOutput < 1 || maxOutput > 2048 || contextLimit < 256 || contextLimit > 32768)
@@ -173,6 +174,10 @@ Java_com_localai_workspace_NativeModel_generateNative(
         const auto count = env->GetArrayLength(bodyArray);
         if (count < 1 || count > 256 || env->GetArrayLength(roleArray) != count)
             throw std::runtime_error("Invalid conversation history");
+        if (!metrics || env->GetArrayLength(metrics) != 6) throw std::runtime_error("Invalid metrics buffer");
+        using Clock = std::chrono::steady_clock;
+        const auto started = Clock::now();
+        auto micros = [](auto a, auto b) -> jlong { return std::chrono::duration_cast<std::chrono::microseconds>(b-a).count(); };
         InterruptCheck interrupt(env);
         interrupt.check();
         auto *model = reinterpret_cast<llama_model *>(modelHandle);
@@ -269,12 +274,16 @@ Java_com_localai_workspace_NativeModel_generateNative(
         addSampler(llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
         const size_t batchSize = std::min<uint32_t>(llama_n_batch(ctx), 128);
         if (!batchSize) throw std::runtime_error("Invalid model batch size");
+        const auto prefillStart = Clock::now();
         for (size_t offset = 0; offset < tokens.size(); offset += batchSize) {
             interrupt.check();
             auto n = std::min(batchSize, tokens.size() - offset);
             if (llama_decode(ctx, llama_batch_get_one(tokens.data() + offset, n)) != 0)
                 throw std::runtime_error("Prompt evaluation failed");
         }
+        const auto prefillEnd = Clock::now();
+        jlong firstToken = -1;
+        jlong generated = 0;
         std::string output;
         for (int i = 0; i < maxOutput; ++i) {
             interrupt.check();
@@ -288,12 +297,17 @@ Java_com_localai_workspace_NativeModel_generateNative(
             }
             if (size < 0 || size > static_cast<int>(piece.size()))
                 throw std::runtime_error("Failed to decode output token");
+            if (firstToken < 0) firstToken = micros(started, Clock::now());
+            ++generated;
             output.append(piece.data(), size);
             if (output.size() > 262144) throw std::runtime_error("Model output exceeds size limit");
             if (i + 1 < maxOutput && llama_decode(ctx, llama_batch_get_one(&token, 1)) != 0)
                 throw std::runtime_error("Token generation failed");
         }
         interrupt.check();
+        const jlong values[] = {static_cast<jlong>(tokens.size()), generated, capacity, micros(prefillStart, prefillEnd), micros(prefillEnd, Clock::now()), firstToken};
+        env->SetLongArrayRegion(metrics, 0, 6, values);
+        if (env->ExceptionCheck()) return nullptr;
         auto result = env->NewByteArray(output.size());
         if (result && !output.empty())
             env->SetByteArrayRegion(result, 0, output.size(), reinterpret_cast<const jbyte *>(output.data()));

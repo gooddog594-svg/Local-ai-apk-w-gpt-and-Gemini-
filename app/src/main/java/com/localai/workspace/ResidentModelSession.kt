@@ -3,12 +3,14 @@ package com.localai.workspace
 import java.io.File
 
 internal interface ResidentBackend : AutoCloseable {
+    val stats: InferenceStats? get() = null
     fun load(file: File)
     fun generate(history: List<InferenceMessage>): String
 }
 
 internal class AndroidResidentBackend(private val context: android.content.Context) : ResidentBackend {
     private val engine = NativeModel()
+    override val stats: InferenceStats? get() = engine.lastStats
     override fun load(file: File) { engine.loadAdaptive(file, context) }
     override fun generate(history: List<InferenceMessage>) = engine.generate(history)
     override fun close() { engine.close() }
@@ -21,6 +23,8 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
     private var backend: ResidentBackend? = null
     @Volatile var loadedPath: String? = null
         private set
+    @Volatile var lastStats: InferenceStats? = null
+        private set
     @Volatile var lastLoadMillis: Long? = null
         private set
     @Volatile private var closed = false
@@ -29,6 +33,7 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
     fun generate(file: File, history: List<InferenceMessage>): String {
         check(!closed) { "Local model session closed" }
         if (Thread.currentThread().isInterrupted) throw InterruptedException("Local request cancelled")
+        lastStats = null
         lastLoadMillis = null
         val path = file.absolutePath
         if (backend == null || loadedPath != path) {
@@ -50,6 +55,7 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
         try {
             val response = checkNotNull(backend).generate(history)
             if (Thread.currentThread().isInterrupted) throw InterruptedException("Local request cancelled")
+            lastStats = backend?.stats
             return response
         } catch (error: Throwable) {
             // After partial/failed native evaluation, discard the context rather

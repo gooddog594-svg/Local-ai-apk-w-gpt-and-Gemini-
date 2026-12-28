@@ -2,7 +2,15 @@ package com.localai.workspace
 
 import java.io.File
 
+internal data class InferenceStats(val promptTokens: Long, val outputTokens: Long, val contextCapacity: Long, val prefillUs: Long, val generationUs: Long, val firstTokenUs: Long) {
+    fun summary(): String = "Prefill: %.1f tok/s · Generation: %.1f tok/s · Context: %d/%d tokens · First token: %.3f s".format(
+        promptTokens * 1e6 / prefillUs.coerceAtLeast(1), outputTokens * 1e6 / generationUs.coerceAtLeast(1),
+        promptTokens + outputTokens, contextCapacity, firstTokenUs / 1e6)
+}
+
 class NativeModel : AutoCloseable {
+    internal var lastStats: InferenceStats? = null
+        private set
     private var handle = 0L
     private var context = 0L
     private var activeOptions: InferenceOptions? = null
@@ -12,7 +20,7 @@ class NativeModel : AutoCloseable {
     private external fun release(handle: Long)
     private external fun generateNative(
         model: Long, context: Long, roles: IntArray, bodies: Array<ByteArray>,
-        maxOutput: Int, contextLimit: Int
+        maxOutput: Int, contextLimit: Int, metrics: LongArray
     ): ByteArray
 
     @Synchronized fun generate(messages: List<InferenceMessage>): String {
@@ -28,9 +36,12 @@ class NativeModel : AutoCloseable {
             }
         }.toIntArray()
         val bodies = prepared.map { it.content.toByteArray(Charsets.UTF_8) }.toTypedArray()
-        return generateNative(handle, context, roles, bodies, options.maxOutputTokens, options.contextTokens)
+        lastStats = null
+        val metrics = LongArray(6)
+        return generateNative(handle, context, roles, bodies, options.maxOutputTokens, options.contextTokens, metrics)
             .toString(Charsets.UTF_8).also {
                 check(it.isNotBlank()) { "Model returned an empty response" }
+                lastStats = InferenceStats(metrics[0], metrics[1], metrics[2], metrics[3], metrics[4], metrics[5])
             }
     }
 

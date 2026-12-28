@@ -59,6 +59,7 @@ class MainActivity: ComponentActivity() {
     if (showStatus) AlertDialog(onDismissRequest = { showStatus = false }, title = { Text("Status") },
      text = { Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Text(status)
+      residentSession.lastStats?.let { Text(it.summary()) }
       HorizontalDivider()
       val power = getSystemService(android.os.PowerManager::class.java)
       val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) when (power.currentThermalStatus) {

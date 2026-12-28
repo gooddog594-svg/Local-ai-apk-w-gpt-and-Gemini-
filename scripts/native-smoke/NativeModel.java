@@ -10,14 +10,16 @@ public final class NativeModel {
     private native long createContext(long model, int tokens, int threads);
     private native void freeContext(long context);
     private native byte[] generateNative(long model, long context, int[] roles,
-                                         byte[][] bodies, int maxOutput, int contextLimit);
+                                         byte[][] bodies, int maxOutput, int contextLimit, long[] metrics);
 
     private static byte[] bytes(String text) { return text.getBytes(StandardCharsets.UTF_8); }
 
     private String generate(long model, long ctx, int[] roles, String... content) {
         byte[][] bodies = new byte[content.length][];
         for (int i = 0; i < content.length; i++) bodies[i] = bytes(content[i]);
-        byte[] result = generateNative(model, ctx, roles, bodies, 64, 512);
+        long[] metrics = new long[6];
+        byte[] result = generateNative(model, ctx, roles, bodies, 64, 512, metrics);
+        if (metrics[0] <= 0 || metrics[1] <= 0 || metrics[0] + metrics[1] > metrics[2] || metrics[2] != 512 || metrics[3] < 0 || metrics[4] < 0 || metrics[5] < metrics[3]) throw new AssertionError("Invalid inference metrics");
         if (result == null) throw new AssertionError("Null output");
         String reply = new String(result, StandardCharsets.UTF_8);
         if (reply.isBlank()) throw new AssertionError("Empty model response");
