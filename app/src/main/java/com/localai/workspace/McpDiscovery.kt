@@ -54,7 +54,7 @@ internal class McpDiscovery(endpoint: String) {
         } finally { connection.disconnect() }
     }
 
-    /** Returns the first page only; callers must display it as untrusted metadata. */
+    /** Returns up to eight pages; callers must display it as untrusted metadata. */
     fun discover(): JSONObject {
         session = null
         version = null
@@ -63,8 +63,18 @@ internal class McpDiscovery(endpoint: String) {
         version = "2025-03-26"
         require(initialized.getJSONObject("capabilities").has("tools")) { "Server does not advertise tools" }
         post(McpProtocol.initialized(), notification = true)
-        val result = McpProtocol.result(post(McpProtocol.listTools(2)), 2)
-        require(result.getJSONArray("tools").length() <= 256) { "Too many tools in response" }
-        return result
+        val tools = org.json.JSONArray()
+        val cursors = mutableSetOf<String>()
+        var cursor: String? = null
+        for (id in 2..9) {
+            val page = McpProtocol.result(post(McpProtocol.listTools(id, cursor)), id)
+            val entries = page.getJSONArray("tools")
+            require(tools.length() + entries.length() <= 256) { "Too many tools in response" }
+            for (i in 0 until entries.length()) tools.put(entries.getJSONObject(i))
+            cursor = if (page.has("nextCursor") && !page.isNull("nextCursor")) page.getString("nextCursor") else null
+            if (cursor == null) return JSONObject().put("tools", tools)
+            require(cursor.length in 1..4096 && cursors.add(cursor)) { "Invalid or repeated MCP cursor" }
+        }
+        return JSONObject().put("tools", tools).put("nextCursor", cursor)
     }
 }
