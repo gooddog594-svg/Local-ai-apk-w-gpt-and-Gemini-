@@ -60,9 +60,11 @@ class MainActivity: ComponentActivity() {
      text = { Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Text(status)
       var statsSnapshot by remember { mutableStateOf(residentSession.lastStats) }
+      var backendSnapshot by remember { mutableStateOf(residentSession.backendDescription) }
       LaunchedEffect(Unit) {
        while (true) {
         statsSnapshot = residentSession.lastStats
+        backendSnapshot = residentSession.backendDescription
         kotlinx.coroutines.delay(500)
        }
       }
@@ -100,10 +102,12 @@ class MainActivity: ComponentActivity() {
        }
       }
       val hardware = remember { HardwareCapabilities.detect(applicationContext) }
-      Text("Inference backend: ${hardware.activeBackend}")
+      Text("Inference backend: ${backendSnapshot ?: "No model loaded"}")
       Text("CPU threads available: ${hardware.cpuThreads}")
       Text("ARM64: ${if (hardware.arm64) "Yes" else "No"}")
-      Text("Vulkan hardware: ${if (hardware.vulkanAdvertised) "Detected (GPU inference not enabled)" else "Not advertised"}")
+      Text("Vulkan hardware: ${if (hardware.vulkanAdvertised) "Detected" else "Not advertised"}")
+      Text("Vulkan build: ${if (BuildConfig.VULKAN_ENABLED) "Experimental" else "Disabled"}")
+      if (backendSnapshot?.startsWith("Vulkan") == true) Text("Requested layers do not prove actual GPU execution.", style = MaterialTheme.typography.bodySmall)
       Text("Thermal status: $thermal")
       Text("Available system RAM: %.2f GiB".format(ram.availableBytes / 1073741824.0))
       Text("Device RAM: %.2f GiB".format(memory.totalMem / 1073741824.0))
