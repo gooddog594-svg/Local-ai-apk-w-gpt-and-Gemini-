@@ -37,9 +37,11 @@ jobs:
           python3 - <<'PY'
           import zipfile
           with zipfile.ZipFile("Local-AI-vulkan-experimental.apk") as apk:
-              assert "lib/arm64-v8a/liblocalai.so" in apk.namelist()
+              library = apk.read("lib/arm64-v8a/liblocalai.so")
+              with open("liblocalai-vulkan-check.so", "wb") as out:
+                  out.write(library)
           PY
-          readelf -d app/build/intermediates/merged_native_libs/debug/mergeDebugNativeLibs/out/lib/arm64-v8a/liblocalai.so | grep -F 'libvulkan.so'
+          readelf -d liblocalai-vulkan-check.so | grep -F 'libvulkan.so'
           sha256sum Local-AI-vulkan-experimental.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
