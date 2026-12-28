@@ -10,11 +10,12 @@ internal interface ResidentBackend : AutoCloseable {
 }
 
 internal class AndroidResidentBackend(private val context: android.content.Context,
-    private val profile: LocalMemoryProfile = LocalMemoryProfile.BALANCED) : ResidentBackend {
+    private val profile: LocalMemoryProfile = LocalMemoryProfile.BALANCED,
+    private val allowGpu: Boolean = false) : ResidentBackend {
     private val engine = NativeModel()
     override val stats: InferenceStats? get() = engine.lastStats
     override val backendDescription: String? get() = engine.backendDescription
-    override fun load(file: File) { engine.loadAdaptive(file, context, profile) }
+    override fun load(file: File) { engine.loadAdaptive(file, context, profile, allowGpu) }
     override fun generate(history: List<InferenceMessage>) = engine.generate(history)
     override fun close() { engine.close() }
 }
