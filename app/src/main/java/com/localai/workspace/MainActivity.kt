@@ -574,7 +574,8 @@ class MainActivity: ComponentActivity() {
         val model = prefs.getString("model_${selected.name}", "") ?: ""
         val key = withContext(Dispatchers.IO) { keyStore.read(selected) }
         check(!key.isNullOrBlank() && model.isNotBlank()) { "Configure API key and model first" }
-        val history = messages.map { (text, origin) ->
+        // Bound the online history allocation as well as the native history.
+        val history = messages.takeLast(256).map { (text, origin) ->
          InferenceMessage(if (origin.startsWith("AI:")) InferenceMessage.Role.ASSISTANT else InferenceMessage.Role.USER, text)
         }
         status = "Waiting for $source…"
@@ -588,7 +589,7 @@ class MainActivity: ComponentActivity() {
        }
        } catch(e: CancellationException) { status = "Request cancelled"; throw e } catch(e: Exception) { status = "Request failed: ${e.message}" } finally { residentPath = residentSession.loadedPath; busy = false } } }
     if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") },
-     text = { Text("Your saved chat, new message and any selected attachment will be sent to $provider. API charges may apply.") },
+     text = { Text("Up to the latest 256 chat messages, including your new message, and any selected attachment will be sent to $provider. API charges may apply.") },
      confirmButton = { TextButton(onClick = { confirmOnline = false; send() }) { Text("Send") } },
      dismissButton = { TextButton(onClick = { confirmOnline = false }) { Text("Cancel") } })
     Surface(Modifier.fillMaxSize()) {
