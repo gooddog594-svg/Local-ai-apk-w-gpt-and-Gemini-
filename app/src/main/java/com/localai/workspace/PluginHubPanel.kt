@@ -22,6 +22,39 @@ internal fun PluginHubPanel(onClose: () -> Unit) {
     var error by remember { mutableStateOf("") }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val savedPrefs = remember { context.getSharedPreferences("plugin_metadata", android.content.Context.MODE_PRIVATE) }
+    var saved by remember { mutableStateOf(emptyList<PluginManifest>()) }
+    var storageReady by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    fun readSaved(): List<PluginManifest> = savedPrefs.all.values.map {
+        PluginManifest.parse(it as String)
+    }.sortedBy { it.descriptor.displayName }
+    LaunchedEffect(Unit) {
+        try {
+            saved = withContext(Dispatchers.IO) { readSaved() }
+            storageReady = true
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { error = "Saved plugin metadata could not be restored." }
+    }
+    fun changeSaved(id: String, manifest: String?) {
+        saving = true
+        scope.launch {
+            try {
+                saved = withContext(Dispatchers.IO) {
+                    val edit = savedPrefs.edit()
+                    if (manifest == null) edit.remove(id) else {
+                        require(savedPrefs.contains(id) || savedPrefs.all.size < 32)
+                        require(PluginManifest.parse(manifest).descriptor.id == id)
+                        edit.putString(id, manifest)
+                    }
+                    check(edit.commit())
+                    readSaved()
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { error = "Could not save plugin metadata (maximum 32 entries)." }
+            finally { saving = false }
+        }
+    }
     var importing by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -74,6 +107,17 @@ internal fun PluginHubPanel(onClose: () -> Unit) {
                     Text(it.description)
                     Text("Requested permissions: " + it.descriptor.permissions.joinToString().ifEmpty { "None" })
                     Text("No permissions granted. Execution unavailable.")
+                    val id = it.descriptor.id
+                    Button(enabled = storageReady && !saving && !importing, onClick = { changeSaved(id, raw) }) {
+                        Text(if (saved.any { entry -> entry.descriptor.id == id }) "Replace saved metadata" else "Save metadata")
+                    }
+                }
+                HorizontalDivider()
+                Text("Saved plugin metadata (${saved.size}/32)")
+                saved.forEach { entry ->
+                    Text(entry.descriptor.displayName + " · " + entry.version)
+                    Text("Requested: " + entry.descriptor.permissions.joinToString().ifEmpty { "None" })
+                    TextButton(enabled = storageReady && !saving, onClick = { changeSaved(entry.descriptor.id, null) }) { Text("Remove metadata") }
                 }
             }
         }, confirmButton = { TextButton(onClick = onClose) { Text("Close") } })
