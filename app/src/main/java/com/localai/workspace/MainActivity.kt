@@ -77,7 +77,8 @@ class MainActivity: ComponentActivity() {
       } ?: Text("No completed local inference statistics available.")
       HorizontalDivider()
       val power = getSystemService(android.os.PowerManager::class.java)
-      val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) when (power.currentThermalStatus) {
+      var thermalStatus by remember { mutableStateOf(if (android.os.Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else -1) }
+      val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) when (thermalStatus) {
        0 -> "Normal"
        1 -> "Light"
        2 -> "Moderate"
@@ -94,11 +95,19 @@ class MainActivity: ComponentActivity() {
         val sample = withContext(Dispatchers.IO) { MemoryMonitor.snapshot(applicationContext) to android.os.Debug.getPss() }
         ram = sample.first
         pss = sample.second
+        if (android.os.Build.VERSION.SDK_INT >= 29) thermalStatus = power.currentThermalStatus
         kotlinx.coroutines.delay(2000)
        }
       }
       Text("Thermal status: $thermal")
       Text("Available system RAM: %.2f GiB".format(ram.availableBytes / 1073741824.0))
+      Text("Device RAM: %.2f GiB".format(memory.totalMem / 1073741824.0))
+      if (memory.totalMem > 0) {
+       val availableFraction = (ram.availableBytes.toDouble() / memory.totalMem).coerceIn(0.0, 1.0).toFloat()
+       LinearProgressIndicator(progress = { availableFraction }, modifier = Modifier.fillMaxWidth())
+       Text("%.0f%% of device RAM available".format(availableFraction * 100))
+      }
+      if (thermalStatus >= 3) Text("Device is hot. Consider unloading the local model and allowing the phone to cool.", color = MaterialTheme.colorScheme.error)
       Text("App memory (PSS): %.1f MiB".format(pss / 1024.0))
       Text("Local model: " + if (residentSession.loadedPath != null) "Loaded" else "Not loaded")
      } },
