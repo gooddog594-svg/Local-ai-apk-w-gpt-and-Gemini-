@@ -10,11 +10,11 @@ Cancellation is checked between prompt batches and generated tokens, so a model 
 
 ## Experimental Vulkan
 
-The optional developer build uses `gradle :app:assembleDebug -PenableVulkan=true` with the pinned NDK, native llama.cpp checkout and a host Vulkan shader compiler. Run `bash scripts/fetch-vulkan-headers.sh` first to fetch the pinned Khronos Vulkan-Hpp headers; the Android NDK loader is still used. The standard release remains CPU-only. The separate Experimental Vulkan preview workflow builds the experimental ARM64 APK, checks its Vulkan library linkage, and attempts generation using a software Vulkan driver on Linux. These tests do not prove Android GPU execution or a speedup.
+The optional developer build uses `gradle :app:assembleDebug -PenableVulkan=true` with the pinned NDK, native llama.cpp checkout and a host Vulkan shader compiler. Run `bash scripts/fetch-vulkan-headers.sh` first to fetch the pinned Khronos Vulkan-Hpp headers; the Android NDK loader is still used. The experimental build requires Android 9 (API 28) because the pinned native backend directly references a Vulkan 1.1 loader symbol introduced there. The standard release remains CPU-only and supports API 26+. The separate Experimental Vulkan preview workflow builds the experimental ARM64 APK, checks its Vulkan library linkage, and attempts generation using a software Vulkan driver on Linux. These tests do not prove Android GPU execution or a speedup.
 
 In the experimental APK, open Options → Local inference and enable “Try Vulkan when eligible”. This setting is off by default and applies only to the next load; manually unload if you want to switch backends. The Android loader attempts eight layers only when the experimental build and runtime preference are enabled, Android advertises Vulkan, the model is at most 1 GiB, Low RAM is not selected, and the estimated CPU plan leaves an additional 512 MiB of headroom. A normal load/context failure releases the failed model and recalculates available RAM before retrying CPU. Driver crashes and system OOM kills cannot be recovered by this in-process fallback. The pinned loader also requires a positive Vulkan device-buffer allocation report, excluding the Vulkan_Host buffer, before accepting a GPU load. This check depends on b8185's log format and must be revisited on upstream updates. It confirms allocated weights, not that every operation executes on GPU.
 
-Status shows the resident backend and requested layer cap. Compare median prefill and generation rates for the same model, prompt, context, and input on CPU and Vulkan, while monitoring RAM and thermal state. Keep both builds offline for local tests. Do not claim a GPU speedup, NPU support, or device compatibility without measurement.
+Status shows the resident backend and requested layer cap. When GPU opt-in is enabled but eligibility fails, the CPU status includes the specific policy reason. Compare median prefill and generation rates for the same model, prompt, context, and input on CPU and Vulkan, while monitoring RAM and thermal state. Keep both builds offline for local tests. Do not claim a GPU speedup, NPU support, or device compatibility without measurement.
 
 ## Manual validation checklist (not yet performed)
 
@@ -40,7 +40,14 @@ adb shell run-as com.localai.workspace ls files/models
 adb shell am instrument -w -e model YOUR_IMPORTED_FILENAME.gguf com.localai.workspace.test/com.localai.workspace.LocalSmokeRunner
 ```
 
-The runner reports two nonempty generations, model load time, combined generation time, context size and thread count. This is a smoke test, not a semantic accuracy or memory benchmark. A successful result does not replace the manual checklist. Do not uninstall an existing app just to resolve a signing mismatch without first backing up important data.
+For Vulkan testing, install the experimental APK and its matching Vulkan-device-smoke-test-arm64 test APK from the same successful workflow run. Use the same model on both backends:
+
+```sh
+adb shell am instrument -w -e model YOUR_IMPORTED_FILENAME.gguf -e backend cpu com.localai.workspace.test/com.localai.workspace.LocalSmokeRunner
+adb shell am instrument -w -e model YOUR_IMPORTED_FILENAME.gguf -e backend vulkan com.localai.workspace.test/com.localai.workspace.LocalSmokeRunner
+```
+
+The Vulkan run fails if it falls back to CPU or declines GPU allocation. The runner reports two nonempty generations, resident backend, model load time, combined generation time, per-turn prefill and generation speeds, first-token latency, context usage and thread count. This is a smoke test, not a semantic accuracy or memory benchmark. A successful result does not replace the manual checklist. Do not uninstall an existing app just to resolve a signing mismatch without first backing up important data.
 
 ## CI host regression test
 
