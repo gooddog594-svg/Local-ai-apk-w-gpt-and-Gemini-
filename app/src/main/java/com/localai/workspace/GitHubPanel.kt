@@ -50,6 +50,12 @@ internal fun GitHubPanel(
     var reviewBranch by remember { mutableStateOf("localai/review-" + System.currentTimeMillis()) }
     var reviewMessage by remember { mutableStateOf("") }
     var confirmReview by remember { mutableStateOf(false) }
+    var preflight by remember { mutableStateOf<GitHubPreflight?>(null) }
+    var checkedChanges by remember { mutableStateOf<List<GitHubStagedFile>>(emptyList()) }
+    var removedStage by remember { mutableStateOf<GitHubStagedFile?>(null) }
+    var rebaseCandidate by remember { mutableStateOf<GitHubRebaseCandidate?>(null) }
+    var rebaseText by remember { mutableStateOf("") }
+    var rebaseAcknowledged by remember { mutableStateOf(false) }
     var publishedReview by remember { mutableStateOf(savedReview) }
     var pullRequest by remember { mutableStateOf(savedPullRequest) }
     var prTitle by remember { mutableStateOf(savedReview?.let { "Review " + it.branch } ?: "") }
@@ -69,6 +75,7 @@ internal fun GitHubPanel(
     var jobs by remember { mutableStateOf<List<GitHubJobInfo>?>(null) }
     var confirmRetry by remember { mutableStateOf(false) }
     var confirmPr by remember { mutableStateOf(false) }
+    val currentCheck = preflight?.takeIf { checkedChanges == staged }
     val savedChange = file?.let { selected -> staged.firstOrNull { it.original.target == selected.target && it.original.path == selected.path } }
     val hasChanges = file?.let { it.sha == null || it.text != editor } ?: false
     val dirty = if (savedChange != null) editor != savedChange.replacement else hasChanges
@@ -114,7 +121,17 @@ internal fun GitHubPanel(
             file = saved?.original ?: result; path = result.path; editor = saved?.replacement ?: result.text; commitMessage = ""
             prefs.edit().putString("path", result.path).apply()
             rememberTarget(selected)
-            status = if (saved != null && saved.original.sha != result.sha) "Remote changed; staged original retained. Remove stage and pull again to rebase manually." else "Pulled ${result.path} · ${result.sha?.take(8)}"
+            if (saved != null && saved.original.sha != result.sha) {
+                if (saved.original.sha == null) {
+                    status = "A remote file now exists at this path. Stage retained; remove or rename your proposed new file."
+                } else {
+                    val candidate = withContext(Dispatchers.Default) { githubRebaseCandidate(saved, result) }
+                    rebaseText = candidate.suggestion ?: result.text
+                    rebaseAcknowledged = false
+                    rebaseCandidate = candidate
+                    status = "Remote file changed; staged edits retained until you confirm a resolution."
+                }
+            } else status = "Pulled ${result.path} · ${result.sha?.take(8)}"
         }
     }
     fun close() {
@@ -129,6 +146,46 @@ internal fun GitHubPanel(
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { status = "Could not read saved token; enter a new one" }
         finally { busy = false }
+    }
+
+    rebaseCandidate?.let { candidate ->
+        AlertDialog(onDismissRequest = { if (!busy) { rebaseCandidate = null; rebaseText = "" } },
+            title = { Text("Review remote conflict") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(candidate.staged.original.path, style = MaterialTheme.typography.titleSmall)
+                    Text("Your existing stage will not change until you confirm. Nothing is uploaded here.")
+                    Text("Your staged edit", style = MaterialTheme.typography.labelLarge)
+                    SelectionContainerPreview(remember(candidate) { githubDiffPreview(candidate.staged.original.text, candidate.staged.replacement) })
+                    Text("Remote edit", style = MaterialTheme.typography.labelLarge)
+                    SelectionContainerPreview(remember(candidate) { githubDiffPreview(candidate.staged.original.text, candidate.remote.text) })
+                    if (candidate.suggestion == null) Text("Changes overlap or touch. The editor starts with the remote file; manually reapply your intended edits.", color = MaterialTheme.colorScheme.error)
+                    else Text("A conservative non-overlapping merge is suggested. Inspect the complete result.")
+                    TextButton(onClick = { rebaseText = candidate.remote.text; rebaseAcknowledged = false }) { Text("Start from remote") }
+                    TextButton(onClick = { rebaseText = candidate.staged.replacement; rebaseAcknowledged = false }) { Text("Start from my staged text") }
+                    OutlinedTextField(rebaseText, { if (it.length <= GITHUB_FILE_LIMIT) { rebaseText = it; rebaseAcknowledged = false } else status = "Editor limit reached (256 KiB of UTF-8)" }, label = { Text("Resolved complete file") },
+                        modifier = Modifier.fillMaxWidth(), minLines = 4, maxLines = 10,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                    Text("Resolved changes against remote", style = MaterialTheme.typography.labelLarge)
+                    SelectionContainerPreview(remember(candidate, rebaseText) { githubDiffPreview(candidate.remote.text, rebaseText) })
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Checkbox(rebaseAcknowledged, { rebaseAcknowledged = it })
+                        Text("I reviewed the full resolved file")
+                    }
+                }
+            },
+            confirmButton = { TextButton(enabled = rebaseAcknowledged && !busy, onClick = {
+                val resolved = rebaseText
+                request {
+                    val next = githubApplyRebase(staged, candidate, resolved)
+                    onStaged(next)
+                    rebaseCandidate = null; rebaseText = ""; preflight = null; checkedChanges = emptyList()
+                    file = candidate.remote; editor = resolved; path = candidate.remote.path; commitMessage = ""
+                    status = if (resolved == candidate.remote.text) "Remote file accepted; local stage removed" else "Resolved edit staged against latest remote revision"
+                }
+            }) { Text("Save resolution") } },
+            dismissButton = { TextButton(enabled = !busy, onClick = { rebaseCandidate = null; rebaseText = "" }) { Text("Keep original stage") } }
+        )
     }
 
     proposedChanges?.let { changes ->
@@ -184,7 +241,7 @@ internal fun GitHubPanel(
         title = { Text("Clear saved repository workspace?") },
         text = { Text("This removes selected context and staged edits from this device. It does not change any remote repository or remove your saved access token.") },
         confirmButton = { TextButton(onClick = { confirmClearWorkspace = false; request {
-            onClearWorkspace(); publishedReview = null; pullRequest = null; prTitle = ""; prBody = ""; reset(); status = "Saved repository workspace cleared"
+            onClearWorkspace(); publishedReview = null; pullRequest = null; prTitle = ""; prBody = ""; removedStage = null; preflight = null; checkedChanges = emptyList(); reset(); status = "Saved repository workspace cleared"
         } }) { Text("Clear local workspace") } },
         dismissButton = { TextButton(onClick = { confirmClearWorkspace = false }) { Text("Cancel") } }
     )
@@ -211,7 +268,16 @@ internal fun GitHubPanel(
     if (confirmReview && staged.isNotEmpty()) AlertDialog(
         onDismissRequest = { confirmReview = false },
         title = { Text("Publish review branch?") },
-        text = { Text("${staged.first().original.target.repository}\nNew branch: $reviewBranch\n\n${staged.joinToString("\n") { it.original.path }}\n\nOne commit will be created. The source branch will not be changed.") },
+        text = {
+            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${staged.first().original.target.repository}\nNew branch: $reviewBranch")
+                Text("One commit will be created. The source branch will not be changed.")
+                staged.forEach { change ->
+                    Text(change.original.path, style = MaterialTheme.typography.titleSmall)
+                    SelectionContainerPreview(remember(change) { githubDiffPreview(change.original.text, change.replacement, 6) })
+                }
+            }
+        },
         confirmButton = { TextButton(onClick = {
             confirmReview = false
             val selectedChanges = staged.toList(); val credential = token
@@ -223,7 +289,7 @@ internal fun GitHubPanel(
                 try { onPublished(result) }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { status = "Published ${result.branch}, but could not clear saved staging. Inspect it before retrying."; return@request }
-                reset(); reviewMessage = ""
+                removedStage = null; preflight = null; checkedChanges = emptyList(); reset(); reviewMessage = ""
                 status = "Published ${result.branch} · ${result.commitSha.take(10)}"
             }
         }) { Text("Publish branch") } },
@@ -382,6 +448,18 @@ internal fun GitHubPanel(
                         }) { Text("View on GitHub") }
                     }
                 }
+                removedStage?.let { removed ->
+                    TextButton(enabled = !busy && !dirty && cacheError == null &&
+                        staged.all { it.original.target == removed.original.target && it.original.path != removed.original.path } &&
+                        staged.size < GITHUB_STAGE_LIMIT, onClick = {
+                        request {
+                            onStaged(stageGitHubFile(staged, removed))
+                            repository = removed.original.target.repository; branch = removed.original.target.branch
+                            reset(); rememberTarget(removed.original.target); removedStage = null
+                            status = "Restored staged edit"
+                        }
+                    }) { Text("Undo removal: ${removed.original.path}") }
+                }
                 if (staged.isNotEmpty()) {
                     Text("Change set · ${staged.size}/$GITHUB_STAGE_LIMIT", style = MaterialTheme.typography.titleMedium)
                     staged.forEach { change ->
@@ -392,17 +470,45 @@ internal fun GitHubPanel(
                             TextButton(enabled = !busy && !dirty, onClick = {
                                 request {
                                     onStaged(staged.filterNot { it.original.path == change.original.path })
+                                    removedStage = change
                                     if (file?.path == change.original.path) { file = null; editor = "" }
                                     status = "Removed staged file"
                                 }
                             }) { Text("Remove") }
                         }
                     }
+                    TextButton(enabled = !busy && !dirty, onClick = {
+                        val credential = token
+                        val checking = staged.toList()
+                        request {
+                            preflight = null; checkedChanges = emptyList()
+                            status = "Checking staged revisions…"
+                            val result = withContext(Dispatchers.IO) {
+                                GitHubReviewPublisher(GitHubHttpsTransport(credential.trim().takeIf { it.isNotEmpty() })).preflight(checking)
+                            }
+                            checkedChanges = checking; preflight = result
+                            status = if (result.files.all { it.state == GitHubStageState.READY }) "All staged revisions match" else "Remote conflicts found; inspect the affected files"
+                        }
+                    }) { Text("Check staged revisions") }
+                    currentCheck?.let { check ->
+                        Text("Checked source ${check.parent.take(8)} · verified again at publication", style = MaterialTheme.typography.bodySmall)
+                        check.files.forEach { item ->
+                            val detail = when (item.state) {
+                                GitHubStageState.READY -> "Ready"
+                                GitHubStageState.CHANGED -> "Changed remotely"
+                                GitHubStageState.DELETED -> "Deleted remotely"
+                                GitHubStageState.EXISTS -> "File already exists"
+                                GitHubStageState.UNSUPPORTED -> "Unsupported path or file type"
+                            }
+                            Text("${item.path} · $detail", color = if (item.state == GitHubStageState.READY) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            if (item.state == GitHubStageState.CHANGED) TextButton(enabled = !busy && !dirty && cacheError == null, onClick = { pull(item.path) }) { Text("Review conflict") }
+                        }
+                    }
                     OutlinedTextField(reviewBranch, { reviewBranch = it }, label = { Text("New review branch") }, enabled = !busy,
                         singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(reviewMessage, { reviewMessage = it }, label = { Text("Review commit message") }, enabled = !busy,
                         singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Button(enabled = !busy && !dirty && token.isNotBlank() && reviewMessage.isNotBlank() && reviewBranch.isNotBlank(),
+                    Button(enabled = !busy && !dirty && token.isNotBlank() && reviewMessage.isNotBlank() && reviewBranch.isNotBlank() && currentCheck?.files?.none { it.state != GitHubStageState.READY } != false,
                         onClick = { confirmReview = true }) { Text("Review & publish change set") }
                     Text("Staged files are saved on this device, including across app restarts. Publishing creates a new branch, not a change to the source branch.", style = MaterialTheme.typography.bodySmall)
                 }
@@ -595,7 +701,7 @@ internal fun GitHubPanel(
                         if (proposed == null) status = "The latest AI reply must contain one complete fenced code block"
                         else stageReplacement = proposed
                     }) { Text("Stage latest AI code") }
-                    OutlinedTextField(editor, { editor = it }, enabled = !busy, modifier = Modifier.fillMaxWidth(),
+                    OutlinedTextField(editor, { if (it.length <= GITHUB_FILE_LIMIT) editor = it else status = "Editor limit reached (256 KiB of UTF-8)" }, enabled = !busy, modifier = Modifier.fillMaxWidth(),
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         minLines = 4, maxLines = 12, label = { Text("File contents") })
                     OutlinedTextField(commitMessage, { commitMessage = it }, enabled = !busy, modifier = Modifier.fillMaxWidth(),

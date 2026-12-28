@@ -54,18 +54,19 @@ internal fun githubDiffPreview(original: String, replacement: String, maxLines: 
     val removed = a.subList(prefix, a.size - suffix)
     val added = b.subList(prefix, b.size - suffix)
     return GitHubDiffPreview(removed.take(maxLines).map { it.take(240) }, added.take(maxLines).map { it.take(240) },
-        removed.size > maxLines || added.size > maxLines || (removed + added).any { it.length > 240 })
+        removed.size > maxLines || added.size > maxLines || removed.any { it.length > 240 } || added.any { it.length > 240 })
 }
 
-/** Publish one commit to a NEW review branch; never move or force-push the source branch. */
+internal enum class GitHubStageState { READY, CHANGED, DELETED, EXISTS, UNSUPPORTED }
+internal data class GitHubStageCheck(val path: String, val state: GitHubStageState, val remoteSha: String?, val mode: String?)
+internal data class GitHubPreflight(val parent: String, val tree: String, val files: List<GitHubStageCheck>)
+
+/** Read all staged paths against one immutable source revision. Also used immediately before publishing. */
 internal class GitHubReviewPublisher(private val transport: GitHubTransport) {
-    fun publish(changes: List<GitHubStagedFile>, branchName: String, message: String): GitHubReviewBranch {
+    private fun validateChanges(changes: List<GitHubStagedFile>): GitHubTarget {
         require(changes.isNotEmpty() && changes.size <= GITHUB_STAGE_LIMIT)
         val target = changes.first().original.target
         require(changes.all { it.original.target == target }) { "Changes must belong to one source branch" }
-        val review = GitHubTarget(target.repository, branchName)
-        require(review.branch != target.branch) { "Use a new review branch" }
-        require(message.isNotBlank() && message.length <= 250) { "Enter a commit message" }
         require(changes.map { it.original.path }.distinct().size == changes.size) { "Duplicate staged path" }
         for (change in changes) {
             validateGitHubPath(change.original.path)
@@ -73,10 +74,17 @@ internal class GitHubReviewPublisher(private val transport: GitHubTransport) {
             require(change.original.sha == null || change.original.text != change.replacement) { "No changes to commit" }
             require(changes.none { other -> other != change && other.original.path.startsWith(change.original.path + "/") }) { "Conflicting file and directory paths" }
         }
+        return target
+    }
+
+    private fun head(target: GitHubTarget): String {
+        val refPath = "/repos/${target.repository}/git/ref/heads/" + target.branch.split('/').joinToString("/") { encodeGitHubComponent(it) }
+        return sha(JSONObject(transport.request("GET", refPath)).getJSONObject("object").getString("sha"))
+    }
+
+    private fun snapshot(changes: List<GitHubStagedFile>, target: GitHubTarget): GitHubPreflight {
         val base = "/repos/${target.repository}/git"
-        val refPath = "$base/ref/heads/" + target.branch.split('/').joinToString("/") { encodeGitHubComponent(it) }
-        fun head(): String = sha(JSONObject(transport.request("GET", refPath)).getJSONObject("object").getString("sha"))
-        val parent = head()
+        val parent = head(target)
         val treeSha = sha(JSONObject(transport.request("GET", "$base/commits/$parent")).getJSONObject("tree").getString("sha"))
         val cache = mutableMapOf<String, JSONArray>()
         fun tree(id: String): JSONArray = cache.getOrPut(id) {
@@ -84,37 +92,63 @@ internal class GitHubReviewPublisher(private val transport: GitHubTransport) {
             check(!result.optBoolean("truncated")) { "Repository tree is too large to verify safely" }
             result.getJSONArray("tree")
         }
-        fun findPath(path: String): JSONObject? {
+        // A non-directory ancestor is a conflict, not a missing file.
+        fun findPath(path: String): Pair<JSONObject?, Boolean> {
             var id = treeSha
             val parts = path.split('/')
             for ((index, part) in parts.withIndex()) {
                 val entries = tree(id)
                 val entry = (0 until entries.length()).asSequence().map { entries.getJSONObject(it) }
-                    .firstOrNull { it.getString("path") == part } ?: return null
-                if (index == parts.lastIndex) return entry
-                require(entry.getString("type") == "tree") { "Path traverses a non-directory: $path" }
+                    .firstOrNull { it.getString("path") == part } ?: return null to false
+                if (index == parts.lastIndex) return entry to false
+                if (entry.getString("type") != "tree") return entry to true
                 id = sha(entry.getString("sha"))
             }
-            return null
+            return null to false
         }
-        val entries = JSONArray()
-        for (change in changes) {
+        val files = changes.map { change ->
             val original = change.original
-            val current = findPath(original.path)
-            val mode = if (original.sha == null) {
-                check(current == null) { "File already exists: ${original.path}" }
-                "100644"
-            } else {
-                check(current != null && current.getString("sha") == original.sha) { "File changed remotely: ${original.path}. Pull again before staging." }
-                require(current.getString("type") == "blob" && current.getString("mode") in listOf("100644", "100755")) { "Only regular text files can be changed" }
-                current.getString("mode")
+            val (current, blocked) = findPath(original.path)
+            val mode = current?.optString("mode")
+            val remoteSha = current?.let { sha(it.getString("sha")) }
+            val state = when {
+                blocked || (current != null && (current.optString("type") != "blob" || mode !in listOf("100644", "100755"))) -> GitHubStageState.UNSUPPORTED
+                current == null && original.sha == null -> GitHubStageState.READY
+                current == null -> GitHubStageState.DELETED
+                original.sha == null -> GitHubStageState.EXISTS
+                remoteSha != original.sha -> GitHubStageState.CHANGED
+                else -> GitHubStageState.READY
             }
-            entries.put(JSONObject().put("path", original.path).put("mode", mode).put("type", "blob").put("content", change.replacement))
+            GitHubStageCheck(original.path, state, remoteSha, if (state == GitHubStageState.READY) mode ?: "100644" else null)
         }
-        val newTree = sha(JSONObject(transport.request("POST", "$base/trees", JSONObject().put("base_tree", treeSha).put("tree", entries))).getString("sha"))
+        return GitHubPreflight(parent, treeSha, files)
+    }
+
+    fun preflight(changes: List<GitHubStagedFile>): GitHubPreflight {
+        val target = validateChanges(changes)
+        val result = snapshot(changes, target)
+        check(head(target) == result.parent) { "Source branch changed while checking. Refresh and try again." }
+        return result
+    }
+
+    /** Publish one commit to a NEW review branch; never move or force-push the source branch. */
+    fun publish(changes: List<GitHubStagedFile>, branchName: String, message: String): GitHubReviewBranch {
+        val target = validateChanges(changes)
+        val review = GitHubTarget(target.repository, branchName)
+        require(review.branch != target.branch) { "Use a new review branch" }
+        require(message.isNotBlank() && message.length <= 250) { "Enter a commit message" }
+        val base = "/repos/${target.repository}/git"
+        val snapshot = snapshot(changes, target)
+        val conflicts = snapshot.files.filter { it.state != GitHubStageState.READY }
+        check(conflicts.isEmpty()) { "Remote conflicts: " + conflicts.joinToString { "${it.path} (${it.state.name.lowercase()})" } + ". Check staged revisions." }
+        val entries = JSONArray()
+        changes.zip(snapshot.files).forEach { (change, checked) ->
+            entries.put(JSONObject().put("path", checked.path).put("mode", requireNotNull(checked.mode)).put("type", "blob").put("content", change.replacement))
+        }
+        val newTree = sha(JSONObject(transport.request("POST", "$base/trees", JSONObject().put("base_tree", snapshot.tree).put("tree", entries))).getString("sha"))
         val commit = sha(JSONObject(transport.request("POST", "$base/commits", JSONObject().put("message", message.trim())
-            .put("tree", newTree).put("parents", JSONArray().put(parent)))).getString("sha"))
-        check(head() == parent) { "Source branch changed while preparing the commit. Pull again." }
+            .put("tree", newTree).put("parents", JSONArray().put(snapshot.parent)))).getString("sha"))
+        check(head(target) == snapshot.parent) { "Source branch changed while preparing the commit. Pull again." }
         val result = JSONObject(transport.request("POST", "$base/refs", JSONObject().put("ref", "refs/heads/${review.branch}").put("sha", commit)))
         check(result.getString("ref") == "refs/heads/${review.branch}" && result.getJSONObject("object").getString("sha") == commit) { "Could not verify the published branch" }
         return GitHubReviewBranch(target, review.branch, commit)
@@ -186,4 +220,47 @@ internal fun githubChangesFromReply(reply: String, context: List<GitHubFile>, st
         result.add(change)
     }
     return result
+}
+
+/** Conservative three-way merge: one contiguous changed region on each side, with no overlapping or touching ranges. */
+internal fun githubRebaseSuggestion(base: String, local: String, remote: String): String? {
+    validateGitHubText(base); validateGitHubText(local); validateGitHubText(remote)
+    if (local == remote || base == local) return remote
+    if (base == remote) return local
+    data class Edit(val start: Int, val end: Int, val lines: List<String>)
+    val original = base.split('\n')
+    fun edit(text: String): Edit {
+        val lines = text.split('\n')
+        var start = 0
+        while (start < minOf(original.size, lines.size) && original[start] == lines[start]) start++
+        var suffix = 0
+        while (suffix < minOf(original.size - start, lines.size - start) &&
+            original[original.lastIndex - suffix] == lines[lines.lastIndex - suffix]) suffix++
+        return Edit(start, original.size - suffix, lines.subList(start, lines.size - suffix))
+    }
+    val a = edit(local); val b = edit(remote)
+    if (!(a.end < b.start || b.end < a.start)) return null
+    val merged = original.toMutableList()
+    listOf(a, b).sortedByDescending { it.start }.forEach { e ->
+        merged.subList(e.start, e.end).clear()
+        merged.addAll(e.start, e.lines)
+    }
+    return merged.joinToString("\n").takeIf { runCatching { validateGitHubText(it) }.isSuccess }
+}
+
+internal data class GitHubRebaseCandidate(val staged: GitHubStagedFile, val remote: GitHubFile, val suggestion: String?)
+internal fun githubRebaseCandidate(staged: GitHubStagedFile, remote: GitHubFile): GitHubRebaseCandidate {
+    require(staged.original.target == remote.target && staged.original.path == remote.path)
+    require(staged.original.sha != null && remote.sha != null &&
+        githubBlobSha(staged.original.text).equals(staged.original.sha, ignoreCase = true) &&
+        githubBlobSha(remote.text).equals(remote.sha, ignoreCase = true)) { "Original or remote blob could not be verified" }
+    return GitHubRebaseCandidate(staged, remote, githubRebaseSuggestion(staged.original.text, staged.replacement, remote.text))
+}
+
+/** Local-only replacement of the exact staged version that was reviewed. */
+internal fun githubApplyRebase(existing: List<GitHubStagedFile>, candidate: GitHubRebaseCandidate, replacement: String): List<GitHubStagedFile> {
+    require(existing.singleOrNull { it.original.target == candidate.staged.original.target && it.original.path == candidate.staged.original.path } == candidate.staged) { "Staged file changed; reopen conflict review" }
+    validateGitHubText(replacement)
+    val remaining = existing.filterNot { it == candidate.staged }
+    return if (replacement == candidate.remote.text) remaining else stageGitHubFile(remaining, GitHubStagedFile(candidate.remote, replacement))
 }

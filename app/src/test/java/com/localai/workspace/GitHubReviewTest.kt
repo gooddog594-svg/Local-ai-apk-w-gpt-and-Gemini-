@@ -137,6 +137,52 @@ class GitHubReviewTest {
         }
     }
 
+    @Test fun preflightReportsConflictAndNeverWrites() {
+        val writes = mutableListOf<String>()
+        val result = GitHubReviewPublisher(fake(actualSha = parent, writes = writes)).preflight(changes)
+        assertEquals(parent, result.parent)
+        assertEquals(GitHubStageState.CHANGED, result.files[0].state)
+        assertEquals(GitHubStageState.READY, result.files[1].state)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun preflightRejectsMovingHead() {
+        val writes = mutableListOf<String>()
+        assertThrows(IllegalStateException::class.java) {
+            GitHubReviewPublisher(fake(moved = true, writes = writes)).preflight(changes)
+        }
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun nonOverlappingChangesMergeAndTouchingChangesDoNot() {
+        val base = "one\ntwo\nthree\nfour"
+        assertEquals("ONE\ntwo\nthree\nFOUR", githubRebaseSuggestion(base, "ONE\ntwo\nthree\nfour", "one\ntwo\nthree\nFOUR"))
+        assertNull(githubRebaseSuggestion(base, "ONE\ntwo\nthree\nfour", "one\nTWO\nthree\nfour"))
+        assertNull(githubRebaseSuggestion(base, "ONE\ntwo\nthree\nfour", "different\ntwo\nthree\nfour"))
+        assertEquals("remote", githubRebaseSuggestion("base", "base", "remote"))
+    }
+
+    @Test fun rebaseVerifiesBlobAndDoesNotReplaceAnEditedStage() {
+        val base = "a\nb\nc\nd"
+        val original = GitHubFile(target, "a.kt", githubBlobSha(base), base)
+        val staged = GitHubStagedFile(original, "A\nb\nc\nd")
+        val remoteText = "a\nb\nc\nD"
+        val remote = original.copy(text = remoteText, sha = githubBlobSha(remoteText))
+        val candidate = githubRebaseCandidate(staged, remote)
+        val suggestion = requireNotNull(candidate.suggestion)
+        assertEquals("A\nb\nc\nD", suggestion)
+        val next = githubApplyRebase(listOf(staged), candidate, suggestion).single()
+        assertEquals(remote, next.original)
+        assertEquals(suggestion, next.replacement)
+        assertTrue(githubApplyRebase(listOf(staged), candidate, remoteText).isEmpty())
+        assertThrows(IllegalArgumentException::class.java) {
+            githubApplyRebase(listOf(staged.copy(replacement = "different")), candidate, suggestion)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            githubRebaseCandidate(staged, remote.copy(text = "broken"))
+        }
+    }
+
     @Test fun sourceBranchCannotBePublishedOver() {
         val writes = mutableListOf<String>()
         assertThrows(IllegalArgumentException::class.java) {

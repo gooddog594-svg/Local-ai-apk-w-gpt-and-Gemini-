@@ -46,8 +46,8 @@ class MainActivity: ComponentActivity() {
   super.onCreate(savedInstanceState)
   store = ChatStore(applicationContext).apply { setWriteAheadLoggingEnabled(true) }
   val app = applicationContext
-  residentSession = ResidentModelSession { AndroidResidentBackend(app) }
   val prefs = getSharedPreferences("workspace", MODE_PRIVATE)
+  residentSession = ResidentModelSession { AndroidResidentBackend(app, LocalMemoryProfile.fromSaved(prefs.getString("local_memory_profile", null))) }
   val memory = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
   setContent {
    MaterialTheme(colorScheme = if(isSystemInDarkTheme()) darkColorScheme(background = Color.Black, surface = Color.Black, surfaceVariant = Color(0xFF303030), primary = Color(0xFFF1F1F1), onPrimary = Color.Black, onSurface = Color(0xFFF1F1F1)) else lightColorScheme(background = Color.White, surface = Color.White, surfaceVariant = Color(0xFFF0F0F0), primary = Color(0xFF252525), onPrimary = Color.White, onSurface = Color(0xFF202020))) {
@@ -147,6 +147,9 @@ class MainActivity: ComponentActivity() {
     val modelResident = selectedModel != null && residentPath == selectedModel.absolutePath
     var showModels by remember { mutableStateOf(false) }
     var removeModel by remember { mutableStateOf<java.io.File?>(null) }
+    var memoryProfile by remember { mutableStateOf(LocalMemoryProfile.fromSaved(prefs.getString("local_memory_profile", null))) }
+    var showMemoryOptions by remember { mutableStateOf(false) }
+    var cleanupReport by remember { mutableStateOf<String?>(null) }
     var liveBudget by remember { mutableStateOf(MemoryMonitor.snapshot(applicationContext)) }
     LaunchedEffect(Unit) {
      while (true) {
@@ -163,6 +166,32 @@ class MainActivity: ComponentActivity() {
       try { withContext(Dispatchers.IO) { residentSession.unload() }; status = "Model unloaded" }
       catch (e: CancellationException) { throw e }
       catch (e: Exception) { status = "Model unload failed: ${e.message}" }
+      finally { residentPath = residentSession.loadedPath; busy = false }
+     }
+    }
+    fun clearAppRam() {
+     if (busy || importing) return
+     busy = true
+     status = "Releasing app memory…"
+     cleanupReport = null
+     scope.launch {
+      try {
+       val report = withContext(Dispatchers.IO) {
+        val before = android.os.Debug.getPss()
+        val wasLoaded = residentSession.loadedPath != null
+        residentSession.unload()
+        Runtime.getRuntime().gc()
+        val after = android.os.Debug.getPss()
+        Triple(wasLoaded, Pair(before, after), MemoryMonitor.snapshot(applicationContext))
+       }
+       liveBudget = report.third
+       val (before, after) = report.second
+       cleanupReport = if (before > 0 && after > 0) {
+        "App memory (PSS): %.1f → %.1f MiB. System available: %.2f GiB.".format(before / 1024.0, after / 1024.0, liveBudget.availableBytes / 1073741824.0)
+       } else "System available: %.2f GiB.".format(liveBudget.availableBytes / 1073741824.0)
+       status = if (report.first) "Model unloaded. Temporary app memory cleanup requested." else "Temporary app memory cleanup requested."
+      } catch (e: CancellationException) { throw e }
+      catch (e: Exception) { status = "Memory cleanup failed: ${e.message}" }
       finally { residentPath = residentSession.loadedPath; busy = false }
      }
     }
@@ -348,7 +377,7 @@ class MainActivity: ComponentActivity() {
         items(models) { model ->
          val size = model.length()
          val budget = liveBudget
-         val plan = LocalModelPlanner.choose(size.coerceAtLeast(1L), budget, Runtime.getRuntime().availableProcessors())
+         val plan = LocalModelPlanner.choose(size.coerceAtLeast(1L), budget, Runtime.getRuntime().availableProcessors(), memoryProfile)
          val loaded = residentPath == model.absolutePath
          Column {
           Text(displayModelName(model.name))
@@ -418,6 +447,39 @@ class MainActivity: ComponentActivity() {
       showGitHub = false
       status = "${files.size} repository file excerpt(s) added to draft; review before sending"
      })
+    if (showMemoryOptions) AlertDialog(
+     onDismissRequest = { if (!busy) showMemoryOptions = false },
+     title = { Text("Options · Memory") },
+     text = {
+      Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+       Text("Available RAM: %.2f GiB".format(liveBudget.availableBytes / 1073741824.0))
+       Text(if (residentPath == null) "Local model not loaded" else "Local model loaded")
+       if (liveBudget.lowMemory) Text("Android reports low memory", color = MaterialTheme.colorScheme.error)
+       HorizontalDivider()
+       Text("Local model memory profile", style = MaterialTheme.typography.titleMedium)
+       LocalMemoryProfile.entries.forEach { profile ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+         RadioButton(selected = memoryProfile == profile, enabled = !busy && !importing, onClick = {
+          memoryProfile = profile
+          prefs.edit().putString("local_memory_profile", profile.name).apply()
+          status = "Memory profile saved · applies next time a model loads"
+         })
+         Text("${profile.label} · up to ${profile.contextCap} tokens")
+        }
+       }
+       Text("Low RAM uses a smaller context and may reduce conversation length. Changes apply on the next load; a loaded model is not interrupted.", style = MaterialTheme.typography.bodySmall)
+       Button(enabled = !busy && !importing && !attachmentBusy && !showGitHub, onClick = { clearAppRam() }, modifier = Modifier.fillMaxWidth()) { Text("Clear RAM") }
+       Text("Unloads the model and requests cleanup of unused app memory. Saved chats, models, files and GitHub changes are kept.", style = MaterialTheme.typography.bodySmall)
+       cleanupReport?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+       if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+       TextButton(enabled = !busy, onClick = {
+        try { startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_SETTINGS)) }
+        catch (_: Exception) { status = "Could not open Android app settings" }
+       }) { Text("Manage other apps in Android settings") }
+       Text("Android manages other apps' RAM. Local AI cannot clear other apps' processes.", style = MaterialTheme.typography.bodySmall)
+      }
+     },
+     confirmButton = { TextButton(enabled = !busy, onClick = { showMemoryOptions = false }) { Text("Close") } })
     var showChatControls by remember { mutableStateOf(false) }
     val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -428,10 +490,11 @@ class MainActivity: ComponentActivity() {
        if (source == "Local") {
         check(BuildConfig.NATIVE_ENABLED) { "Local engine not included in this APK" }
         checkNotNull(localFile) { "Select an imported GGUF first" }
-        val history = messages.map { (text, origin) ->
+        require(body.length <= 65536 && body.none { it == '\u0000' }) { "Message is too long or contains an unsupported character" }
+        // The native transport only uses the latest 256 turns; avoid copying all saved chat history.
+        val history = messages.takeLast(256).map { (text, origin) ->
          InferenceMessage(if (origin.startsWith("AI:")) InferenceMessage.Role.ASSISTANT else InferenceMessage.Role.USER, text)
         }
-        PromptBudget.forLocalChat(history)
         status = if (modelResident) "Generating offline with loaded model…" else "Loading model and generating offline…"
         val startedAt = android.os.SystemClock.elapsedRealtime()
         val response = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
@@ -479,7 +542,10 @@ class MainActivity: ComponentActivity() {
        item {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
          if (showChatControls) {
-          TextButton(enabled = !busy && !importing && githubReady, onClick = { showGitHub = true }) { Text("GitHub repository") }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+           TextButton(enabled = !busy && !importing && !attachmentBusy, onClick = { showMemoryOptions = true }) { Text("Options") }
+           TextButton(enabled = !busy && !importing && githubReady, onClick = { showGitHub = true }) { Text("GitHub repository") }
+          }
          Text("RAM: %.1f GiB available / %.1f GiB".format(liveBudget.availableBytes / 1073741824.0, memory.totalMem / 1073741824.0),
           style = MaterialTheme.typography.bodySmall)
          if (liveBudget.lowMemory) Text("Android reports low memory.", color = MaterialTheme.colorScheme.error)

@@ -8,10 +8,11 @@ internal interface ResidentBackend : AutoCloseable {
     fun generate(history: List<InferenceMessage>): String
 }
 
-internal class AndroidResidentBackend(private val context: android.content.Context) : ResidentBackend {
+internal class AndroidResidentBackend(private val context: android.content.Context,
+    private val profile: LocalMemoryProfile = LocalMemoryProfile.BALANCED) : ResidentBackend {
     private val engine = NativeModel()
     override val stats: InferenceStats? get() = engine.lastStats
-    override fun load(file: File) { engine.loadAdaptive(file, context) }
+    override fun load(file: File) { engine.loadAdaptive(file, context, profile) }
     override fun generate(history: List<InferenceMessage>) = engine.generate(history)
     override fun close() { engine.close() }
 }
