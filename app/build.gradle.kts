@@ -9,7 +9,10 @@ android {
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  buildFeatures { compose = true; buildConfig = true }
  defaultConfig { testInstrumentationRunner = "com.localai.workspace.LocalSmokeRunner" }
- defaultConfig { buildConfigField("boolean", "NATIVE_ENABLED", nativeEnabled.toString()) }
+ defaultConfig {
+  buildConfigField("boolean", "NATIVE_ENABLED", nativeEnabled.toString())
+  buildConfigField("boolean", "VULKAN_ENABLED", vulkanEnabled.toString())
+ }
  if (nativeEnabled) {
   ndkVersion = "27.2.12479018"
   defaultConfig {
