@@ -75,6 +75,7 @@ internal fun GitHubPanel(
     var selectedPrFile by remember { mutableStateOf<GitHubPrFile?>(null) }
     var selectedRun by remember { mutableStateOf<GitHubRunInfo?>(null) }
     var jobs by remember { mutableStateOf<List<GitHubJobInfo>?>(null) }
+    var confirmMerge by remember { mutableStateOf(false) }
     var confirmRetry by remember { mutableStateOf(false) }
     var confirmPr by remember { mutableStateOf(false) }
     val currentCheck = preflight?.takeIf { checkedChanges == staged }
@@ -341,6 +342,24 @@ internal fun GitHubPanel(
             }) { Text("Push commit") } },
             dismissButton = { TextButton(onClick = { confirmPush = false }) { Text("Cancel") } }
         )
+    }
+
+    if (confirmMerge) {
+        val reviewed = prDetails
+        val selected = activityTarget
+        AlertDialog(onDismissRequest = { confirmMerge = false },
+            title = { Text("Merge pull request?") },
+            text = { Text("Merge #${reviewed?.number} into ${reviewed?.base} using a merge commit? GitHub branch rules still apply.") },
+            confirmButton = { TextButton(onClick = {
+                confirmMerge = false
+                val credential = token
+                if (reviewed != null && selected != null) request {
+                    val sha = withContext(Dispatchers.IO) { api(credential).mergePullRequest(selected, reviewed) }
+                    prDetails = null; prFiles = null; selectedPrFile = null; openPrs = null
+                    status = "Merged pull request #${reviewed.number} · ${sha.take(8)}"
+                }
+            }) { Text("Merge") } },
+            dismissButton = { TextButton(onClick = { confirmMerge = false }) { Text("Cancel") } })
     }
 
     if (confirmBranch) {
@@ -615,6 +634,9 @@ internal fun GitHubPanel(
                             }
                         }
                         TextButton(onClick = { openWeb("https://github.com/${selected.repository}/pull/${details.number}") }) { Text("View pull request on GitHub") }
+                        TextButton(enabled = !busy && token.isNotBlank() && !dirty && staged.isEmpty() &&
+                            details.state == "open" && !details.draft && details.mergeable == true && details.base == selected.branch,
+                            onClick = { confirmMerge = true }) { Text("Merge pull request") }
                         prFiles?.let { items ->
                             Text("Changed files · showing ${items.size} of ${details.changedFiles}", style = MaterialTheme.typography.labelLarge)
                             Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState())) {

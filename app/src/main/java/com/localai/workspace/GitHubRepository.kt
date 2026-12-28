@@ -181,6 +181,17 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
             if (item.isNull("mergeable")) null else item.getBoolean("mergeable"), item.optInt("changed_files", 0))
     }
 
+    fun mergePullRequest(target: GitHubTarget, reviewed: GitHubPrDetails): String {
+        val current = pullRequestDetails(target, reviewed.number)
+        check(current.state == "open" && !current.draft && current.mergeable == true &&
+            current.headSha == reviewed.headSha && current.base == reviewed.base &&
+            current.base == target.branch) { "Pull request changed or is not ready. Refresh before merging." }
+        val result = JSONObject(transport.request("PUT", "/repos/${target.repository}/pulls/${current.number}/merge",
+            JSONObject().put("sha", current.headSha).put("merge_method", "merge")))
+        check(result.optBoolean("merged")) { "GitHub did not merge the pull request" }
+        return checkedSha(result.getString("sha"))
+    }
+
     fun pullRequestFiles(target: GitHubTarget, number: Int): List<GitHubPrFile> {
         require(number > 0)
         val array = JSONArray(transport.request("GET", "/repos/${target.repository}/pulls/$number/files?per_page=30"))
