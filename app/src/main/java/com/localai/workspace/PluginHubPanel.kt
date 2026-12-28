@@ -133,7 +133,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                 }
                 HorizontalDivider()
                 Text("MCP server discovery", style = MaterialTheme.typography.titleMedium)
-                Text("Connect to a trusted HTTPS server. Discovery only sends initialization and listing requests. Approved read-only calls send the exact reviewed arguments to the server.")
+                Text("Connect to a trusted HTTPS server. Discovery only sends initialization and catalog listing requests. Approved read-only calls send the exact reviewed arguments to the server.")
                 OutlinedTextField(value = endpoint, onValueChange = {
                     endpoint = it.take(2048)
                     bearerToken = ""
@@ -176,11 +176,17 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                         catch (_: Exception) { discoveryError = "Discovery failed. Check HTTPS endpoint and JSON MCP compatibility." }
                         finally { discoveryBusy = false }
                     }
-                }) { Text(if (executing) "Running approved tool…" else if (discoveryBusy) "Connecting…" else "Discover tools") }
+                }) { Text(if (executing) "Running approved tool…" else if (discoveryBusy) "Connecting…" else "Discover server") }
                 if (discoveryError.isNotEmpty()) Text(discoveryError, color = MaterialTheme.colorScheme.error)
                 discoveryResult?.let { result ->
                     val tools = result.getJSONArray("tools")
                     Text("Discovered tools: " + tools.length())
+                    McpCatalogPreview(result, "resources", "Resources", "uri")
+                    McpCatalogPreview(result, "resourceTemplates", "Resource templates", "uriTemplate")
+                    McpCatalogPreview(result, "prompts", "Prompts")
+                    result.optJSONArray("catalogWarnings")?.let { warnings ->
+                        for (i in 0 until warnings.length()) Text(warnings.getString(i), color = MaterialTheme.colorScheme.error)
+                    }
                     for (i in 0 until tools.length()) {
                         val tool = tools.optJSONObject(i) ?: continue
                         Row {
@@ -283,4 +289,37 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                 }
             }
         }, confirmButton = { TextButton(enabled = !executing, onClick = onClose) { Text("Close") } })
+}
+
+/** Metadata only; URI strings are displayed, never opened or fetched automatically. */
+@Composable
+private fun McpCatalogPreview(catalog: org.json.JSONObject, key: String, title: String, uriKey: String? = null) {
+    val entries = catalog.optJSONArray(key) ?: return
+    var visible by remember(catalog, key) { mutableStateOf(0) }
+    Text("$title: ${entries.length()}", style = MaterialTheme.typography.titleSmall)
+    if (entries.length() > 0) {
+        TextButton(onClick = { visible = if (visible == 0) minOf(10, entries.length()) else 0 }) {
+            Text(if (visible == 0) "Show $title" else "Hide $title")
+        }
+    }
+    for (i in 0 until minOf(visible, entries.length())) {
+        val item = entries.optJSONObject(i) ?: continue
+        Text(item.optString("name").take(128).ifBlank { "(Unnamed item)" })
+        if (uriKey != null) Text(item.optString(uriKey).take(300), style = MaterialTheme.typography.bodySmall)
+        val description = item.optString("description").take(500)
+        if (description.isNotBlank()) Text(description, style = MaterialTheme.typography.bodySmall)
+        if (key == "prompts") {
+            item.optJSONArray("arguments")?.let { args ->
+                for (j in 0 until minOf(args.length(), 16)) {
+                    val arg = args.optJSONObject(j) ?: continue
+                    Text(arg.optString("name").take(128) + if (arg.optBoolean("required")) " (required)" else "",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+    if (visible > 0 && visible < entries.length()) {
+        TextButton(onClick = { visible = minOf(visible + 10, entries.length()) }) { Text("Show 10 more") }
+    }
+    if (visible > 0) Text("Metadata preview only; contents have not been retrieved.", style = MaterialTheme.typography.bodySmall)
 }

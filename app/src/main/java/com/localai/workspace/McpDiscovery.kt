@@ -3,6 +3,7 @@ package com.localai.workspace
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
+import org.json.JSONArray
 
 /** HTTPS discovery and explicitly reviewed read-only calls. No redirects or automatic retries. */
 internal class McpDiscovery(
@@ -17,8 +18,10 @@ internal class McpDiscovery(
     }
     private var session: String? = null
     private var version: String? = null
+    private var discoveryDeadline = Long.MAX_VALUE
 
     private fun post(body: JSONObject, notification: Boolean = false): String {
+        require(System.nanoTime() < discoveryDeadline) { "MCP discovery deadline exceeded" }
         testExchange?.let { return it(body, notification) }
         val connection = url.openConnection() as HttpsURLConnection
         try {
@@ -122,7 +125,7 @@ internal class McpDiscovery(
     /** Recheck reviewed metadata against a fresh session without executing any tool. */
     fun revalidateReview(proposal: McpAiProposal, reviewed: JSONObject): JSONObject {
         require(reviewed.getString("endpoint") == url.toExternalForm()) { "Server changed" }
-        val current = prepareReview(proposal, discover())
+        val current = prepareReview(proposal, discover(includeExtras = false))
         require(McpReview.sameReview(reviewed, current)) { "Tool or request changed; review again" }
         return current
     }
@@ -132,31 +135,72 @@ internal class McpDiscovery(
         require(McpReview.isEligible(reviewed)) { "Tool does not meet read-only preview policy" }
         val current = revalidateReview(proposal, reviewed)
         require(McpReview.isEligible(current))
+        discoveryDeadline = System.nanoTime() + 30_000_000_000L
         val response = McpProtocol.result(post(current.getJSONObject("request")), 10)
         return McpToolResult.parse(proposal.name, response)
     }
 
-    /** Returns up to eight pages; callers must display it as untrusted metadata. */
-    fun discover(): JSONObject {
+    /** Capability-aware discovery. Optional catalogs cannot invalidate an otherwise usable tool catalog. */
+    fun discover(includeExtras: Boolean = true): JSONObject {
         session = null
         version = null
+        discoveryDeadline = System.nanoTime() + 45_000_000_000L
         val initialized = McpProtocol.result(post(McpProtocol.initialize(1)), 1)
         require(initialized.getString("protocolVersion") == "2025-03-26") { "Unsupported MCP protocol version" }
         version = "2025-03-26"
-        require(initialized.getJSONObject("capabilities").has("tools")) { "Server does not advertise tools" }
+        val capabilities = initialized.getJSONObject("capabilities")
         post(McpProtocol.initialized(), notification = true)
-        val tools = org.json.JSONArray()
+        val output = JSONObject().put("tools", JSONArray())
+        if (capabilities.optJSONObject("tools") != null) {
+            val tools = listCatalog("tools", 2, McpProtocol::listTools)
+            output.put("tools", tools.getJSONArray("tools"))
+            if (tools.has("nextCursor")) output.put("nextCursor", tools.getString("nextCursor"))
+        }
+        if (includeExtras) {
+            val warnings = JSONArray()
+            fun optionalCatalog(key: String, firstId: Int, request: (Int, String?) -> JSONObject) {
+                try {
+                    val catalog = listCatalog(key, firstId, request)
+                    output.put(key, catalog.getJSONArray(key))
+                    if (catalog.has("nextCursor")) warnings.put("$key: additional pages not loaded")
+                } catch (_: Exception) {
+                    warnings.put("$key: listing unavailable")
+                }
+            }
+            if (capabilities.optJSONObject("resources") != null) {
+                optionalCatalog("resources", 11, McpProtocol::listResources)
+                optionalCatalog("resourceTemplates", 19, McpProtocol::listResourceTemplates)
+            }
+            if (capabilities.optJSONObject("prompts") != null) {
+                optionalCatalog("prompts", 27, McpProtocol::listPrompts)
+            }
+            output.put("catalogWarnings", warnings)
+        }
+        return output
+    }
+
+    /** Each catalog is capped at eight pages, 256 entries and 2 MiB of serialized metadata. */
+    private fun listCatalog(key: String, firstId: Int, request: (Int, String?) -> JSONObject): JSONObject {
+        val entries = JSONArray()
         val cursors = mutableSetOf<String>()
         var cursor: String? = null
-        for (id in 2..9) {
-            val page = McpProtocol.result(post(McpProtocol.listTools(id, cursor)), id)
-            val entries = page.getJSONArray("tools")
-            require(tools.length() + entries.length() <= 256) { "Too many tools in response" }
-            for (i in 0 until entries.length()) tools.put(entries.getJSONObject(i))
-            cursor = if (page.has("nextCursor") && !page.isNull("nextCursor")) page.getString("nextCursor") else null
-            if (cursor == null) return JSONObject().put("tools", tools)
+        var bytes = 0
+        for (id in firstId until firstId + 8) {
+            val page = McpProtocol.result(post(request(id, cursor)), id)
+            val items = page.getJSONArray(key)
+            require(entries.length() + items.length() <= 256) { "Too many MCP entries" }
+            for (i in 0 until items.length()) {
+                val item = items.getJSONObject(i)
+                bytes += item.toString().toByteArray(Charsets.UTF_8).size
+                require(bytes <= 2 * 1024 * 1024) { "MCP catalog too large" }
+                entries.put(item)
+            }
+            cursor = if (page.has("nextCursor") && !page.isNull("nextCursor")) {
+                page.get("nextCursor") as? String ?: throw IllegalArgumentException("Invalid MCP cursor")
+            } else null
+            if (cursor == null) return JSONObject().put(key, entries)
             require(cursor.length in 1..4096 && cursors.add(cursor)) { "Invalid or repeated MCP cursor" }
         }
-        return JSONObject().put("tools", tools).put("nextCursor", cursor)
+        return JSONObject().put(key, entries).put("nextCursor", cursor)
     }
 }

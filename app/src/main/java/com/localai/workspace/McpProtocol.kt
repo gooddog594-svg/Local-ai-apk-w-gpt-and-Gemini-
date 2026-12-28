@@ -12,11 +12,19 @@ internal object McpProtocol {
     fun initialized(): JSONObject = JSONObject().put("jsonrpc", "2.0")
         .put("method", "notifications/initialized")
 
-    fun listTools(id: Int, cursor: String? = null): JSONObject {
+    fun listTools(id: Int, cursor: String? = null): JSONObject = list(id, "tools/list", cursor)
+
+    fun listResources(id: Int, cursor: String? = null): JSONObject = list(id, "resources/list", cursor)
+
+    fun listResourceTemplates(id: Int, cursor: String? = null): JSONObject = list(id, "resources/templates/list", cursor)
+
+    fun listPrompts(id: Int, cursor: String? = null): JSONObject = list(id, "prompts/list", cursor)
+
+    private fun list(id: Int, method: String, cursor: String?): JSONObject {
         require(cursor == null || cursor.length <= 4096)
         val params = JSONObject()
         if (cursor != null) params.put("cursor", cursor)
-        return request(id, "tools/list", params)
+        return request(id, method, params)
     }
 
     /** Constructs a request only. The caller must obtain approval before sending it. */
