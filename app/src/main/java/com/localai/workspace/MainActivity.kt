@@ -377,16 +377,16 @@ class MainActivity: ComponentActivity() {
     Surface(Modifier.fillMaxSize()) {
      Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 12.dp),
       verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      // Header and messages share a scrollable viewport. The composer never scrolls.
+         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          TextButton(onClick = { showChatControls = !showChatControls; if (showChatControls) scope.launch { chatListState.scrollToItem(0) } }) { Text(if (showChatControls) "Hide menu" else "☰ Menu") }
+          Text(provider, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+          TextButton(enabled = !busy && !importing, onClick = { showModels = true }) { Text("Models") }
+         }
+      // Advanced controls and messages scroll; navigation and composer stay fixed.
       LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = chatListState,
        contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
        item {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-          TextButton(onClick = { showChatControls = !showChatControls }) { Text(if (showChatControls) "Hide menu" else "☰ Menu") }
-          Text(provider, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-          TextButton(enabled = !busy && !importing, onClick = { showModels = true }) { Text("Models") }
-         }
          if (showChatControls) {
          Text("RAM: %.1f GiB available / %.1f GiB".format(liveBudget.availableBytes / 1073741824.0, memory.totalMem / 1073741824.0),
           style = MaterialTheme.typography.bodySmall)
