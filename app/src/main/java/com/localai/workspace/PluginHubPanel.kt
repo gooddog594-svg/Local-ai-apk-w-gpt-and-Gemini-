@@ -69,6 +69,8 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
     var discoveryError by remember { mutableStateOf("") }
     var selectedTools by remember(discoveryResult) { mutableStateOf(emptySet<Int>()) }
     var promptPreview by remember(discoveryResult, selectedTools) { mutableStateOf("") }
+    var proposalText by remember(discoveryResult, selectedTools) { mutableStateOf("") }
+    var reviewText by remember(discoveryResult, selectedTools, proposalText) { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -197,7 +199,22 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                         Text(promptPreview, style = MaterialTheme.typography.bodySmall)
                         if (onPrepareChat != null) TextButton(onClick = { onPrepareChat(promptPreview) }) { Text("Add instructions to chat draft") }
                     }
-                    Text("Discovery and AI instruction preview only. Tools cannot execute yet.")
+                    OutlinedTextField(value = proposalText, onValueChange = { proposalText = it.take(65536) },
+                        label = { Text("Paste AI tool proposal") }, maxLines = 5)
+                    TextButton(enabled = selectedTools.isNotEmpty() && proposalText.isNotBlank(), onClick = {
+                        try {
+                            val names = selectedTools.map { tools.getJSONObject(it).getString("name") }.toSet()
+                            val proposal = McpAiProposal.fromReply(proposalText, names)
+                                ?: throw IllegalArgumentException("Invalid proposal")
+                            reviewText = McpDiscovery(endpoint).prepareReview(proposal, result).toString(2)
+                            discoveryError = ""
+                        } catch (_: Exception) {
+                            reviewText = ""
+                            discoveryError = "Invalid proposal or ambiguous tool. Check the selected tools."
+                        }
+                    }) { Text("Review tool request") }
+                    if (reviewText.isNotEmpty()) Text(reviewText, style = MaterialTheme.typography.bodySmall)
+                    Text("Review only. Tools cannot execute yet.")
                 }
                 HorizontalDivider()
                 Text("Saved plugin metadata (${saved.size}/32)")
