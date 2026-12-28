@@ -124,6 +124,9 @@ class MainActivity: ComponentActivity() {
     LaunchedEffect(liveBudget.lowMemory, busy, importing, residentPath) {
      val loaded = residentPath
      if (liveBudget.lowMemory && !busy && !importing && loaded != null) {
+      // Avoid unloading immediately after a reply because of a transient RAM spike.
+      kotlinx.coroutines.delay(5000)
+      if (!MemoryMonitor.snapshot(applicationContext).lowMemory) return@LaunchedEffect
       withContext(Dispatchers.IO) { residentSession.unloadIf(loaded) }
       residentPath = residentSession.loadedPath
       if (!busy && !importing) status = "Model unloaded to free memory; it will reload on the next request."
@@ -359,7 +362,7 @@ class MainActivity: ComponentActivity() {
         }
         withContext(Dispatchers.IO) { store.save(response, "AI:Local") }
         messages = messages + (response to "AI:Local")
-        status = "Offline response saved locally"
+        status = "Offline response saved · model kept loaded"
        } else {
         val selected = if (source == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
         val model = prefs.getString("model_${selected.name}", "") ?: ""
