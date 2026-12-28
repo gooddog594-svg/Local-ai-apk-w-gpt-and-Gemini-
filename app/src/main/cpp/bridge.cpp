@@ -73,12 +73,34 @@ static jlong open_model(JNIEnv *env, jstring path, jint gpu_layers) {
         diagnostics.report(env, "Cannot initialize native engine");
         return 0;
     }
+    // Only consider GPU offload after the backend is initialized. The
+    // bundled build currently supports Vulkan as its sole GPU backend.
+    if (gpu_layers > 0) {
+        try {
+            if (!llama_supports_gpu_offload()) {
+                diagnostics.report(env, "GPU offload unavailable");
+                return 0;
+            }
+        } catch (const std::exception &error) {
+            diagnostics.add(error.what());
+            diagnostics.report(env, "Cannot query GPU backend");
+            return 0;
+        } catch (...) {
+            diagnostics.report(env, "Cannot query GPU backend");
+            return 0;
+        }
+    }
     const char *name = env->GetStringUTFChars(path, nullptr);
     if (!name) return 0;
     auto params = llama_model_default_params();
     params.use_mmap = true;
     params.use_mlock = false;
     params.n_gpu_layers = gpu_layers;
+    // Explicitly exclude GPU devices in CPU mode, even in Vulkan-enabled builds.
+    if (gpu_layers == 0) {
+        params.split_mode = LLAMA_SPLIT_MODE_NONE;
+        params.main_gpu = -1;
+    }
     llama_model *model = nullptr;
     try {
         model = llama_model_load_from_file(name, params);
@@ -97,8 +119,8 @@ Java_com_localai_workspace_NativeModel_open(JNIEnv *env, jobject, jstring path) 
 }
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_localai_workspace_NativeModel_openAccelerated(JNIEnv *env, jobject, jstring path, jint layers) {
-    if (layers < 1 || layers > 1024 || !llama_supports_gpu_offload()) {
-        fail(env, "GPU offload unavailable or invalid layer count");
+    if (layers < 1 || layers > 1024) {
+        fail(env, "Invalid GPU layer count (expected 1-1024)");
         return 0;
     }
     return open_model(env, path, layers);
