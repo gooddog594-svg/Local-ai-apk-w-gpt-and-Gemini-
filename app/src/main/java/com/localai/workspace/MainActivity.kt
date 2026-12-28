@@ -644,6 +644,11 @@ class MainActivity: ComponentActivity() {
           Surface(modifier = Modifier.fillMaxWidth(0.80f), shape = RoundedCornerShape(24.dp), color = Color(0xFF151568), contentColor = Color.White) {
            SelectionContainer { Text(body, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyLarge) }
           }
+          TextButton(enabled = !busy, onClick = {
+           draft = if (draft.isBlank()) body else draft + "\n\n" + body
+           prefs.edit().putString("draft", draft).apply()
+           status = "Previous message added to draft; review before sending"
+          }) { Text("Reuse message") }
          }
         }
        }
