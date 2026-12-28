@@ -53,6 +53,8 @@ internal data class GitHubEntry(val name: String, val path: String, val director
 internal data class GitHubCommit(val sha: String, val file: GitHubFile)
 internal data class GitHubBranchInfo(val name: String, val protected: Boolean)
 internal data class GitHubCommitInfo(val sha: String, val title: String)
+internal data class GitHubPrDetails(val number: Int, val title: String, val body: String, val state: String, val draft: Boolean, val base: String, val head: String, val headSha: String, val mergeable: Boolean?, val changedFiles: Int)
+internal data class GitHubPrFile(val path: String, val status: String, val added: Int, val removed: Int, val patch: String?)
 internal data class GitHubPrInfo(val number: Int, val title: String, val draft: Boolean)
 internal data class GitHubPathSearch(val paths: List<String>, val incomplete: Boolean)
 internal data class GitHubJobStep(val name: String, val status: String, val conclusion: String?)
@@ -147,6 +149,33 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
             val item = array.getJSONObject(index)
             val number = item.getInt("number")
             if (number <= 0) null else GitHubPrInfo(number, item.getString("title").take(200), item.optBoolean("draft"))
+        }
+    }
+
+    fun pullRequestDetails(target: GitHubTarget, number: Int): GitHubPrDetails {
+        require(number > 0)
+        val item = JSONObject(transport.request("GET", "/repos/${target.repository}/pulls/$number"))
+        require(item.getInt("number") == number)
+        val head = item.getJSONObject("head")
+        val base = item.getJSONObject("base")
+        return GitHubPrDetails(number, item.getString("title").take(200),
+            if (item.isNull("body")) "" else item.optString("body").take(5000),
+            item.getString("state"), item.optBoolean("draft"),
+            base.getString("ref"), head.getString("ref"), checkedSha(head.getString("sha")),
+            if (item.isNull("mergeable")) null else item.getBoolean("mergeable"), item.optInt("changed_files", 0))
+    }
+
+    fun pullRequestFiles(target: GitHubTarget, number: Int): List<GitHubPrFile> {
+        require(number > 0)
+        val array = JSONArray(transport.request("GET", "/repos/${target.repository}/pulls/$number/files?per_page=30"))
+        return (0 until minOf(array.length(), 30)).mapNotNull { index ->
+            val item = array.getJSONObject(index)
+            val path = item.getString("filename")
+            if (runCatching { validateGitHubPath(path) }.isFailure) return@mapNotNull null
+            val patch = if (item.isNull("patch")) null else item.optString("patch").let { raw ->
+                if (raw.length > 12000) raw.take(12000) + "\n[Preview shortened]" else raw
+            }
+            GitHubPrFile(path, item.getString("status"), item.optInt("additions"), item.optInt("deletions"), patch)
         }
     }
 

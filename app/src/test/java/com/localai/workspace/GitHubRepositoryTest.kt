@@ -137,6 +137,26 @@ class GitHubRepositoryTest {
         assertTrue(calls.last().startsWith("GET "))
     }
 
+    @Test fun pullRequestDetailsAndFilesAreReadOnlyAndBounded() {
+        val repo = GitHubRepository(object : GitHubTransport {
+            override fun request(method: String, path: String, body: JSONObject?): String {
+                assertEquals("GET", method)
+                return when (path) {
+                    "/repos/owner/repo/pulls/12" -> """{"number":12,"title":"Review","body":null,"state":"open","draft":true,"base":{"ref":"main"},"head":{"ref":"feature/test","sha":"$commitSha"},"mergeable":null,"changed_files":2}"""
+                    "/repos/owner/repo/pulls/12/files?per_page=30" -> """[{"filename":"a.kt","status":"modified","additions":1,"deletions":2,"patch":"+hello"},{"filename":"asset.png","status":"added","additions":0,"deletions":0}]"""
+                    else -> error("Unexpected path $path")
+                }
+            }
+        })
+        val details = repo.pullRequestDetails(target, 12)
+        assertNull(details.mergeable)
+        assertTrue(details.draft)
+        assertEquals(commitSha, details.headSha)
+        val files = repo.pullRequestFiles(target, 12)
+        assertEquals("+hello", files.first().patch)
+        assertNull(files.last().patch)
+    }
+
     @Test fun binaryAndOversizedContentAreRejected() {
         assertThrows(IllegalArgumentException::class.java) { validateGitHubText("a\u0000b") }
         assertThrows(IllegalArgumentException::class.java) { validateGitHubText("x".repeat(GITHUB_FILE_LIMIT + 1)) }

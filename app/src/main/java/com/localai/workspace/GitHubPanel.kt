@@ -60,6 +60,9 @@ internal fun GitHubPanel(
     var commits by remember { mutableStateOf<List<GitHubCommitInfo>?>(null) }
     var openPrs by remember { mutableStateOf<List<GitHubPrInfo>?>(null) }
     var runs by remember { mutableStateOf<List<GitHubRunInfo>?>(null) }
+    var prDetails by remember { mutableStateOf<GitHubPrDetails?>(null) }
+    var prFiles by remember { mutableStateOf<List<GitHubPrFile>?>(null) }
+    var selectedPrFile by remember { mutableStateOf<GitHubPrFile?>(null) }
     var selectedRun by remember { mutableStateOf<GitHubRunInfo?>(null) }
     var jobs by remember { mutableStateOf<List<GitHubJobInfo>?>(null) }
     var confirmRetry by remember { mutableStateOf(false) }
@@ -69,7 +72,7 @@ internal fun GitHubPanel(
     val dirty = if (savedChange != null) editor != savedChange.replacement else hasChanges
     val target = runCatching { GitHubTarget(repository.trim(), branch.trim()) }.getOrNull()
     fun api(credential: String) = GitHubRepository(GitHubHttpsTransport(credential.trim().takeIf { it.isNotEmpty() }))
-    fun reset() { file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null }
+    fun reset() { file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; prDetails = null; prFiles = null; selectedPrFile = null }
     fun openWeb(url: String) {
         try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
         catch (_: Exception) { status = url }
@@ -167,7 +170,7 @@ internal fun GitHubPanel(
                 withContext(Dispatchers.IO) {
                     api(credential).retryWorkflow(retryTarget, retryRun.id, retryRun.conclusion == "cancelled")
                 }
-                selectedRun = null; jobs = null; runs = null
+                selectedRun = null; jobs = null; prDetails = null; prFiles = null; selectedPrFile = null; runs = null
                 status = "GitHub accepted retry. Refresh Actions for status."
             }
         }) { Text("Retry") } },
@@ -390,21 +393,21 @@ internal fun GitHubPanel(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(enabled = !busy && target != null, onClick = {
                         val selected = target ?: return@TextButton; val credential = token
-                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null
+                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; prDetails = null; prFiles = null; selectedPrFile = null
                             commits = withContext(Dispatchers.IO) { api(credential).recentCommits(selected) }
                             status = "Recent commits for ${selected.branch}"
                         }
                     }) { Text("Commits") }
                     TextButton(enabled = !busy && target != null, onClick = {
                         val selected = target ?: return@TextButton; val credential = token
-                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null
+                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; prDetails = null; prFiles = null; selectedPrFile = null
                             openPrs = withContext(Dispatchers.IO) { api(credential).openPullRequests(selected) }
                             status = "Open pull requests into ${selected.branch}"
                         }
                     }) { Text("Pull requests") }
                     TextButton(enabled = !busy && target != null, onClick = {
                         val selected = target ?: return@TextButton; val credential = token
-                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null
+                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; prDetails = null; prFiles = null; selectedPrFile = null
                             runs = withContext(Dispatchers.IO) { api(credential).workflowRuns(selected) }
                             status = "Recent workflow runs for ${selected.branch}"
                         }
@@ -418,7 +421,17 @@ internal fun GitHubPanel(
                         }
                         openPrs?.let { items ->
                             if (items.isEmpty()) Text("No open pull requests")
-                            items.forEach { item -> TextButton(onClick = { openWeb("https://github.com/${selected.repository}/pull/${item.number}") }) { Text("#${item.number} · ${if (item.draft) "Draft · " else ""}${item.title}") } }
+                            items.forEach { item ->
+                                TextButton(enabled = !busy, onClick = {
+                                    val credential = token
+                                    request {
+                                        prDetails = null; prFiles = null; selectedPrFile = null
+                                        prDetails = withContext(Dispatchers.IO) { api(credential).pullRequestDetails(selected, item.number) }
+                                        prFiles = withContext(Dispatchers.IO) { api(credential).pullRequestFiles(selected, item.number) }
+                                        status = "Reviewed pull request #${item.number}"
+                                    }
+                                }) { Text("#${item.number} · ${if (item.draft) "Draft · " else ""}${item.title}") }
+                            }
                         }
                         runs?.let { items ->
                             if (items.isEmpty()) Text("No workflow runs")
@@ -431,6 +444,39 @@ internal fun GitHubPanel(
                                         status = "Loaded jobs for ${item.name}"
                                     }
                                 }) { Text("${item.name} · ${item.conclusion ?: item.status}") }
+                            }
+                        }
+                    }
+                }
+                prDetails?.let { details ->
+                    activityTarget?.let { selected ->
+                        Text("#${details.number} · ${details.title}", style = MaterialTheme.typography.titleSmall)
+                        Text("${details.head} → ${details.base} · ${details.headSha.take(8)}", style = MaterialTheme.typography.bodySmall)
+                        Text("${details.state}${if (details.draft) " · draft" else ""} · ${when (details.mergeable) {
+                            true -> "No merge conflict reported"
+                            false -> "Merge conflict reported"
+                            null -> "Mergeability unknown"
+                        }}", style = MaterialTheme.typography.bodySmall)
+                        if (details.body.isNotBlank()) {
+                            Column(Modifier.heightIn(max = 130.dp).verticalScroll(rememberScrollState())) {
+                                Text(details.body, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        TextButton(onClick = { openWeb("https://github.com/${selected.repository}/pull/${details.number}") }) { Text("View pull request on GitHub") }
+                        prFiles?.let { items ->
+                            Text("Changed files · showing ${items.size} of ${details.changedFiles}", style = MaterialTheme.typography.labelLarge)
+                            Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState())) {
+                                items.forEach { item ->
+                                    TextButton(onClick = { selectedPrFile = item }) { Text("${item.path} · +${item.added} −${item.removed}") }
+                                }
+                            }
+                        }
+                        selectedPrFile?.let { item ->
+                            Text(item.path + " · " + item.status, style = MaterialTheme.typography.labelLarge)
+                            androidx.compose.foundation.text.selection.SelectionContainer {
+                                Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
+                                    Text(item.patch ?: "No text patch returned. View on GitHub.", style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                                }
                             }
                         }
                     }

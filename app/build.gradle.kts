@@ -3,7 +3,7 @@ val nativeEnabled = providers.gradleProperty("enableNative").orNull != "false"
 android {
  namespace = "com.localai.workspace"
  compileSdk = 35
- defaultConfig { applicationId = "com.localai.workspace"; minSdk = 26; targetSdk = 35; versionCode = 16; versionName = "0.5.9-preview" }
+ defaultConfig { applicationId = "com.localai.workspace"; minSdk = 26; targetSdk = 35; versionCode = 17; versionName = "0.5.10-preview" }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  buildFeatures { compose = true; buildConfig = true }
  defaultConfig { testInstrumentationRunner = "com.localai.workspace.LocalSmokeRunner" }
