@@ -32,6 +32,14 @@ For AI multi-file edits, add pulled files to context, select Prepare multi-file 
 
 Use Default branch or Find branches to select the source, and inspect recent commits, open pull requests and workflow status directly from the panel. Search repository finds up to 100 regular, small file paths from a single remote tree revision, without downloading file contents. Truncated results are labeled; large repositories can still be browsed by folder. Each activity list is bounded to the first page (100 branches, 20 commits, pull requests or workflow runs). Select an open pull request to view its description, head/base revisions, reported mergeability and up to 30 changed-file patch previews. Patches are bounded and may be unavailable; full review and merge remain on GitHub. Select a workflow run to inspect up to 30 jobs and 20 steps per job, open full logs in GitHub, or explicitly retry a failed or cancelled run. The retry verifies its current branch, status and conclusion, and requires a token with Actions write permission. Failed runs retry failed jobs; cancelled runs retry the complete workflow. No automatic retries are made. Results link to GitHub for full details.
 
+## MCP preview
+
+Open **Menu → Options → Plugin Hub** to add a trusted HTTPS MCP server. Server addresses can be saved; optional bearer credentials remain in memory only. Discover tools, resources, resource templates and prompts. Tool and context requests require explicit review of the endpoint, selected metadata and exact arguments. Read-only tool execution is limited to servers that explicitly declare read-only, non-destructive and closed-world hints; these declarations are not guarantees. No AI reply automatically invokes a tool.
+
+Review text results before optionally adding them to your existing chat draft. No content is automatically sent to a model, and no resource URI is opened directly. Resource templates are listed but not expanded. The preview supports the pinned 2025-03-26 HTTPS Streamable HTTP protocol, not all MCP deployments.
+
+See [MCP setup and limitations](docs/plugin-sdk.md#mcp-preview-0516) for step-by-step instructions and remaining restrictions.
+
 ## Build locally
 
 Install JDK 17, Gradle 8.9, Android SDK 35 and build tools 35.0.0. For the native build, also install Android NDK 27.2.12479018 and CMake 3.22.1.
@@ -50,7 +58,7 @@ GitHub Actions builds the unified ARM64 APK and checks both native and online ba
 
 - Native engine targets the pinned llama.cpp b8185 commit, including Qwen3.5 text architectures; compatible model architecture and chat template required.
 - Physical-device inference, speed, memory usage and airplane-mode checks remain to be verified.
-- Model import and curated model downloads are supported, including Qwen3.5 0.8B Q4_K_M and Qwen2.5. A broader model browser, plugin runtime and Windows support remain future work.
+- Model import and curated model downloads are supported, including Qwen3.5 0.8B Q4_K_M and Qwen2.5. A broader model browser, general plugin runtime and Windows support remain future work. MCP is a manual, bounded HTTPS preview; local stdio, provider-native tool calls and full permission isolation remain unfinished.
 - Screenshots and files can be stored privately and attached to supported online requests. Offline image and PDF inference are not implemented.
 
 See [native integration notes](app/src/main/cpp/README.md) for manual validation.
