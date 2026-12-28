@@ -16,7 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun PluginHubPanel(onClose: () -> Unit) {
+internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Unit)? = null) {
     var raw by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf<PluginManifest?>(null) }
     var error by remember { mutableStateOf("") }
@@ -195,6 +195,7 @@ internal fun PluginHubPanel(onClose: () -> Unit) {
                     if (promptPreview.isNotEmpty()) {
                         Text("Review only. Nothing is sent to an AI provider.")
                         Text(promptPreview, style = MaterialTheme.typography.bodySmall)
+                        if (onPrepareChat != null) TextButton(onClick = { onPrepareChat(promptPreview) }) { Text("Add instructions to chat draft") }
                     }
                     Text("Discovery and AI instruction preview only. Tools cannot execute yet.")
                 }
