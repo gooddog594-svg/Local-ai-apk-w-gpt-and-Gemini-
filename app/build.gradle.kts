@@ -1,5 +1,7 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose") }
 val nativeEnabled = providers.gradleProperty("enableNative").orNull != "false"
+val vulkanEnabled = providers.gradleProperty("enableVulkan").orNull == "true"
+require(!vulkanEnabled || nativeEnabled) { "Vulkan requires native inference" }
 android {
  namespace = "com.localai.workspace"
  compileSdk = 35
@@ -12,7 +14,7 @@ android {
   ndkVersion = "27.2.12479018"
   defaultConfig {
    ndk { abiFilters.add("arm64-v8a") }
-   externalNativeBuild { cmake { arguments.addAll(listOf("-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")) } }
+   externalNativeBuild { cmake { arguments.addAll(listOf("-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DLOCALAI_ENABLE_VULKAN=${if (vulkanEnabled) "ON" else "OFF"}")) } }
   }
   externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
  }
