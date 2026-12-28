@@ -19,7 +19,7 @@ void fail(JNIEnv *env, const char *message);
 struct LoadDiagnostics {
     char details[1024] = {};
     size_t length = 0;
-    bool vulkan_weights = false;
+    std::uint64_t vulkan_weight_bytes = 0;
     void add(const char *text) noexcept {
         if (!text) return;
         for (const unsigned char *p = reinterpret_cast<const unsigned char *>(text);
@@ -49,7 +49,10 @@ void native_log(enum ggml_log_level level, const char *text, void *) {
     // Count only positive Vulkan device buffers, not Vulkan_Host staging RAM.
     // Do not collect arbitrary info logs or generation/prompt text.
     if (level == GGML_LOG_LEVEL_INFO && active_diagnostics) {
-        if (has_vulkan_weight_buffer(text)) active_diagnostics->vulkan_weights = true;
+        const auto bytes = vulkan_weight_buffer_bytes(text);
+        constexpr std::uint64_t max_bytes = 1ULL << 40;
+        if (bytes && active_diagnostics->vulkan_weight_bytes <= max_bytes - bytes)
+            active_diagnostics->vulkan_weight_bytes += bytes;
         return;
     }
     if (level != GGML_LOG_LEVEL_ERROR) return;
@@ -63,7 +66,7 @@ void native_log(enum ggml_log_level level, const char *text, void *) {
 }
 
 static std::once_flag backend_once;
-static jlong open_model(JNIEnv *env, jstring path, jint gpu_layers) {
+static jlong open_model(JNIEnv *env, jstring path, jint gpu_layers, jlongArray allocation = nullptr) {
     if (!path) {
         fail(env, "Model path missing");
         return 0;
@@ -120,12 +123,17 @@ static jlong open_model(JNIEnv *env, jstring path, jint gpu_layers) {
         diagnostics.add("Unexpected C++ loader exception");
     }
     env->ReleaseStringUTFChars(path, name);
-    if (model && gpu_layers > 0 && !diagnostics.vulkan_weights) {
+    if (model && gpu_layers > 0 && !diagnostics.vulkan_weight_bytes) {
         llama_model_free(model);
         diagnostics.report(env, "Vulkan model-buffer allocation was not confirmed; CPU fallback required");
         return 0;
     }
     if (!model) diagnostics.report(env, "Cannot load GGUF with llama.cpp b8185");
+    if (model && allocation) {
+        const jlong bytes = static_cast<jlong>(diagnostics.vulkan_weight_bytes);
+        env->SetLongArrayRegion(allocation, 0, 1, &bytes);
+        if (env->ExceptionCheck()) { llama_model_free(model); return 0; }
+    }
     return reinterpret_cast<jlong>(model);
 }
 extern "C" JNIEXPORT jlong JNICALL
@@ -139,6 +147,21 @@ Java_com_localai_workspace_NativeModel_openAccelerated(JNIEnv *env, jobject, jst
         return 0;
     }
     return open_model(env, path, layers);
+}
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_localai_workspace_NativeModel_openAcceleratedMeasured(JNIEnv *env, jobject, jstring path, jint layers, jlongArray allocation) {
+    if (layers < 1 || layers > 1024) {
+        fail(env, "Invalid GPU layer count (expected 1-1024)");
+        return 0;
+    }
+    if (!allocation || env->GetArrayLength(allocation) != 1) {
+        fail(env, "Invalid GPU allocation metrics buffer");
+        return 0;
+    }
+    const jlong zero = 0;
+    env->SetLongArrayRegion(allocation, 0, 1, &zero);
+    if (env->ExceptionCheck()) return 0;
+    return open_model(env, path, layers, allocation);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_localai_workspace_NativeModel_release(JNIEnv *, jobject, jlong handle) {
