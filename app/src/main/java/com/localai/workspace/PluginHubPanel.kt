@@ -6,6 +6,7 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -177,7 +178,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     discoveryError = ""
                     scope.launch {
                         try {
-                            discoveryResult = withContext(Dispatchers.IO) { McpDiscovery(target, token).discover() }
+                            discoveryResult = runInterruptible(Dispatchers.IO) { McpDiscovery(target, token).discover() }
                         } catch (e: CancellationException) { throw e }
                         catch (_: Exception) { discoveryError = "Discovery failed. Check HTTPS endpoint and JSON MCP compatibility." }
                         finally { discoveryBusy = false }
@@ -237,7 +238,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             executing = true
                             scope.launch {
                                 try {
-                                    contextResult = withContext(Dispatchers.IO) {
+                                    contextResult = runInterruptible(Dispatchers.IO) {
                                         McpDiscovery(target, token).fetchReviewedContext(review)
                                     }
                                 } catch (e: CancellationException) { throw e }
@@ -328,7 +329,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                                     executing = true
                                     scope.launch {
                                         try {
-                                            toolResult = withContext(Dispatchers.IO) {
+                                            toolResult = runInterruptible(Dispatchers.IO) {
                                                 McpDiscovery(target, token).executeReviewedReadOnly(proposal, reviewed)
                                             }
                                         } catch (e: CancellationException) { throw e }
