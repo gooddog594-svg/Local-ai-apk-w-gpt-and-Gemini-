@@ -57,7 +57,26 @@ class MainActivity: ComponentActivity() {
     var status by remember { mutableStateOf("Loading saved messages…") }
     var showStatus by remember { mutableStateOf(false) }
     if (showStatus) AlertDialog(onDismissRequest = { showStatus = false }, title = { Text("Status") },
-     text = { Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) { Text(status) } },
+     text = { Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Text(status)
+      HorizontalDivider()
+      val power = getSystemService(android.os.PowerManager::class.java)
+      val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) when (power.currentThermalStatus) {
+       0 -> "Normal"
+       1 -> "Light"
+       2 -> "Moderate"
+       3 -> "Severe"
+       4 -> "Critical"
+       5 -> "Emergency"
+       6 -> "Shutdown"
+       else -> "Unknown"
+      } else "Unavailable"
+      val ram = MemoryMonitor.snapshot(applicationContext)
+      Text("Thermal status: $thermal")
+      Text("Available system RAM: %.2f GiB".format(ram.availableBytes / 1073741824.0))
+      Text("App memory (PSS): %.1f MiB".format(android.os.Debug.getPss() / 1024.0))
+      Text("Local model: " + if (residentSession.loadedPath != null) "Loaded" else "Not loaded")
+     } },
      confirmButton = { TextButton(onClick = { showStatus = false }) { Text("Close") } })
     var busy by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
