@@ -7,6 +7,7 @@ import java.nio.file.Path;
 public final class NativeModel {
     private native long open(String path);
     private native long openAccelerated(String path, int layers);
+    private native long openAcceleratedMeasured(String path, int layers, long[] allocation);
     private native void release(long model);
     private native long[] modelMemoryShape(long model);
     private native long createContext(long model, int tokens, int threads);
@@ -28,11 +29,14 @@ public final class NativeModel {
         return reply;
     }
 
-    private void smoke(String path, boolean accelerated) throws InterruptedException {
-        long model = accelerated ? openAccelerated(path, 8) : open(path);
+    private long smoke(String path, boolean accelerated) throws InterruptedException {
+        long[] allocation = new long[1];
+        long model = accelerated ? openAcceleratedMeasured(path, 8, allocation) : open(path);
         if (model == 0) throw new AssertionError("Model failed to load: " + path);
         long ctx = 0;
         try {
+            if (accelerated && allocation[0] <= 0) throw new AssertionError("Missing GPU allocation evidence");
+            if (accelerated) System.out.println("GPU weight buffers: " + allocation[0] + " approximate bytes");
             long[] shape = modelMemoryShape(model);
             if (shape == null || shape.length != 2 || shape[0] < 10240 || shape[1] < 0) throw new AssertionError("Invalid model memory shape");
             System.out.println("Model context training limit: " + shape[0] + "; estimated bytes per token: " + shape[1]);
@@ -62,6 +66,7 @@ public final class NativeModel {
             if (result == null || result.length == 0 || metrics[0] <= 512 || metrics[2] != 10240 || metrics[0] + metrics[1] > metrics[2])
                 throw new AssertionError("Long context generation failed: " + java.util.Arrays.toString(metrics));
             System.out.println("PASS 10240-token context with " + metrics[0] + " prompt tokens");
+            return allocation[0];
         } finally {
             if (ctx != 0) freeContext(ctx);
             release(model);
@@ -92,6 +97,12 @@ public final class NativeModel {
                     throw new AssertionError("Incorrect layer diagnostic", expected);
             }
         }
+        try {
+            test.openAcceleratedMeasured(args[1], 8, new long[0]);
+            throw new AssertionError("Invalid GPU allocation metrics accepted");
+        } catch (IllegalStateException expected) {
+            if (!expected.getMessage().contains("Invalid GPU allocation metrics buffer")) throw expected;
+        }
         if (!vulkan) {
             try {
                 long model = test.openAccelerated(args[1], 8);
@@ -108,7 +119,14 @@ public final class NativeModel {
         if (vulkan) {
             System.out.println("Running additional Vulkan offload smoke (not a physical GPU benchmark)");
             test.smoke(args[1], true);
-            test.smoke(args[2], true);
+            long partial = test.smoke(args[2], true);
+            long[] full = new long[1];
+            long fullModel = test.openAcceleratedMeasured(args[2], 1024, full);
+            if (fullModel == 0) throw new AssertionError("Full offload load failed");
+            try {
+                if (full[0] <= partial) throw new AssertionError("Full request did not allocate more model weights than 8 layers");
+                System.out.println("PASS full-request GPU weight allocation exceeds partial request: " + full[0] + " > " + partial);
+            } finally { test.release(fullModel); }
         }
     }
 }
