@@ -33,7 +33,25 @@ internal class TaskCheckpointStore(directory: File) {
         }
     }
 
-    @Synchronized fun load(): TaskCheckpoint? {
+    /** Persist a transition only if the caller still owns the expected checkpoint. */
+    @Synchronized fun transition(expected: TaskCheckpoint, next: TaskCheckpoint): TaskCheckpoint {
+        require(readStored() == expected || readStored()?.recovered() == expected) { "Task checkpoint changed; reload before continuing" }
+        require(next.id == expected.id && next.title == expected.title)
+        require(next.completedSteps >= expected.completedSteps)
+        val allowed = when (expected.phase) {
+            TaskPhase.QUEUED -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.FAILED)
+            TaskPhase.RUNNING -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.COMPLETED, TaskPhase.FAILED)
+            TaskPhase.PAUSED, TaskPhase.INTERRUPTED -> setOf(TaskPhase.RUNNING, TaskPhase.FAILED)
+            TaskPhase.COMPLETED, TaskPhase.FAILED -> emptySet()
+        }
+        require(next.phase in allowed) { "Invalid task phase transition" }
+        save(next)
+        return next
+    }
+
+    @Synchronized fun load(): TaskCheckpoint? = readStored()?.recovered()
+
+    private fun readStored(): TaskCheckpoint? {
         if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return null
         val bytes = file.openRead().use { input ->
             val buffer = ByteArray(8193)
@@ -49,6 +67,6 @@ internal class TaskCheckpointStore(directory: File) {
         val json = JSONObject(String(bytes, Charsets.UTF_8))
         require(json.getInt("version") == 1)
         return TaskCheckpoint(json.getString("id"), json.getString("title"),
-            TaskPhase.valueOf(json.getString("phase")), json.getInt("completedSteps")).recovered()
+            TaskPhase.valueOf(json.getString("phase")), json.getInt("completedSteps"))
     }
 }
