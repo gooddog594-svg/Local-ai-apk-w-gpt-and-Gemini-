@@ -13,6 +13,12 @@ The two curated Qwen2.5 0.5B and Qwen3.5 0.8B default Q4 downloads are verified 
 
 Tap the status line beneath the composer to see measured prefill and generation rates, prompt/output token counts, context usage, native first-token latency, RAM and thermal status. Native latency excludes model loading and UI rendering. Warm-up and total response time are shown separately in the status line. Timing is reported after completion, not streamed.
 
+## GitHub workspace
+
+Open **Menu → GitHub repository**. Enter the repository owner/name and branch, browse folders, pull a regular UTF-8 text file, or create a new file. Use **Ask AI about this file** to insert a bounded excerpt into the chat draft; it is not sent automatically. Edit the returned code manually in the GitHub editor, enter a commit message and confirm **Commit & push**. The GitHub Contents API creates a remote commit using the original blob revision to reject conflicting modifications.
+
+Public pull works without authentication; private repositories and pushes require an eligible GitHub token with the appropriate repository permissions. Saving the token is optional and uses Android Keystore encryption. The token is sent only as an authorization header to GitHub, never in commits or AI drafts. Models and chat history are not uploaded by this tool. Only selected text files up to 256 KiB are supported. This is file-level repository sync, not full Git clone, merge, or a background coding agent. Uncommitted edits are held in the dialog and lost if it is dismissed or the activity is recreated.
+
 ## Build locally
 
 Install JDK 17, Gradle 8.9, Android SDK 35 and build tools 35.0.0. For the native build, also install Android NDK 27.2.12479018 and CMake 3.22.1.

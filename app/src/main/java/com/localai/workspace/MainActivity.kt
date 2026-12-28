@@ -380,6 +380,16 @@ class MainActivity: ComponentActivity() {
       confirmButton = { TextButton(onClick = { showModels = false }) { Text("Close") } })
     }
 
+    var showGitHub by remember { mutableStateOf(false) }
+    if (showGitHub) GitHubPanel(onClose = { showGitHub = false }, onAsk = { file ->
+     val excerpt = file.text.take(4000)
+     val note = if (excerpt.length < file.text.length) "\n[File excerpt truncated]" else ""
+     val question = draft.ifBlank { "Explain this code and suggest improvements." }
+     draft = "$question\n\nRepository: ${file.target.repository} · ${file.target.branch}\nFile: ${file.path}\n\n$excerpt$note"
+     prefs.edit().putString("draft", draft).apply()
+     showGitHub = false
+     status = "Repository excerpt added to draft; review before sending"
+    })
     var showChatControls by remember { mutableStateOf(false) }
     val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -441,6 +451,7 @@ class MainActivity: ComponentActivity() {
        item {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
          if (showChatControls) {
+          TextButton(enabled = !busy && !importing, onClick = { showGitHub = true }) { Text("GitHub repository") }
          Text("RAM: %.1f GiB available / %.1f GiB".format(liveBudget.availableBytes / 1073741824.0, memory.totalMem / 1073741824.0),
           style = MaterialTheme.typography.bodySmall)
          if (liveBudget.lowMemory) Text("Android reports low memory.", color = MaterialTheme.colorScheme.error)

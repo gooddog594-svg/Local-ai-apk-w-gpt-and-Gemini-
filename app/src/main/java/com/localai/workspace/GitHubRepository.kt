@@ -1,0 +1,163 @@
+package com.localai.workspace
+
+import java.net.URLEncoder
+import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.util.Base64
+import javax.net.ssl.HttpsURLConnection
+import org.json.JSONObject
+import org.json.JSONArray
+
+internal const val GITHUB_FILE_LIMIT = 256 * 1024
+private const val RESPONSE_LIMIT = 2 * 1024 * 1024
+
+internal data class GitHubTarget(val repository: String, val branch: String) {
+    init {
+        val parts = repository.split('/')
+        require(parts.size == 2 && parts.all { it.matches(Regex("[A-Za-z0-9_.-]{1,100}")) && it !in listOf(".", "..") }) {
+            "Enter owner/repository (without a URL)"
+        }
+        require(branch.length in 1..200 && branch.none { it.isWhitespace() || it.isISOControl() } &&
+            branch.split('/').all { it.isNotEmpty() && it != "." && it != ".." } &&
+            !branch.contains("..") && !branch.contains("@{") &&
+            branch.none { it in "~^:?*[\\" }) { "Enter a valid branch name" }
+    }
+
+    private val base get() = "/repos/$repository/contents"
+    fun contentsPath(path: String, includeRef: Boolean): String {
+        validateGitHubPath(path, allowRoot = true)
+        val suffix = if (path.isEmpty()) "" else "/" + path.split('/').joinToString("/") { encode(it) }
+        return base + suffix + if (includeRef) "?ref=" + encode(branch) else ""
+    }
+}
+
+private fun encode(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+internal fun validateGitHubPath(path: String, allowRoot: Boolean = false) {
+    if (path.isEmpty() && allowRoot) return
+    require(path.length in 1..512 && path.split('/').all {
+        it.isNotEmpty() && it != "." && it != ".." && !it.equals(".git", true)
+    } && path.none { it.isISOControl() || it == '\\' }) { "Enter a valid repository-relative path" }
+}
+
+internal fun validateGitHubText(text: String): ByteArray {
+    require(!text.contains('\u0000')) { "Binary files are not supported" }
+    val bytes = text.toByteArray(Charsets.UTF_8)
+    require(bytes.size <= GITHUB_FILE_LIMIT) { "Text file exceeds the 256 KiB editor limit" }
+    return bytes
+}
+
+internal data class GitHubFile(val target: GitHubTarget, val path: String, val sha: String?, val text: String)
+internal data class GitHubEntry(val name: String, val path: String, val directory: Boolean)
+internal data class GitHubCommit(val sha: String, val file: GitHubFile)
+
+internal interface GitHubTransport {
+    fun request(method: String, path: String, body: JSONObject? = null): String
+}
+
+/** Fixed HTTPS origin, no redirects or logging of headers, tokens or file content. */
+internal class GitHubHttpsTransport(private val token: String?) : GitHubTransport {
+    override fun request(method: String, path: String, body: JSONObject?): String {
+        require(method == "GET" || method == "PUT")
+        require(path.startsWith("/repos/") && !path.startsWith("//"))
+        require(token == null || token.length <= 512 && token.none { it.isWhitespace() || it.isISOControl() }) {
+            "Invalid GitHub token"
+        }
+        val connection = URL("https://api.github.com$path").openConnection() as HttpsURLConnection
+        try {
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 15000
+            connection.readTimeout = 20000
+            connection.requestMethod = method
+            connection.setRequestProperty("Accept", "application/vnd.github+json")
+            connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+            connection.setRequestProperty("User-Agent", "LocalAI-Android")
+            if (!token.isNullOrBlank()) connection.setRequestProperty("Authorization", "Bearer $token")
+            if (body != null) {
+                val bytes = body.toString().toByteArray(Charsets.UTF_8)
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.setFixedLengthStreamingMode(bytes.size)
+                connection.outputStream.use { it.write(bytes) }
+            }
+            val code = connection.responseCode
+            check(code in 200..299) {
+                when (code) {
+                    401 -> "GitHub rejected the credential"
+                    403 -> "GitHub denied access or rate-limited the request"
+                    404 -> "Repository, branch or file not found, or access denied"
+                    409, 422 -> "GitHub rejected the commit (conflict, existing file, or branch protection). Pull again before retrying."
+                    429 -> "GitHub rate limit reached"
+                    else -> "GitHub request failed (HTTP $code)"
+                }
+            }
+            return connection.inputStream.use { input ->
+                val result = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException("GitHub request cancelled")
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    check(result.size() + count <= RESPONSE_LIMIT) { "GitHub response too large" }
+                    result.write(buffer, 0, count)
+                }
+                result.toString("UTF-8")
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
+
+internal class GitHubRepository(private val transport: GitHubTransport) {
+    fun list(target: GitHubTarget, directory: String): List<GitHubEntry> {
+        val array = JSONArray(transport.request("GET", target.contentsPath(directory, true)))
+        return (0 until array.length()).mapNotNull { index ->
+            val entry = array.getJSONObject(index)
+            val type = entry.optString("type")
+            val path = entry.getString("path")
+            // Do not browse into submodules or follow symlinks.
+            if (type !in listOf("dir", "file")) return@mapNotNull null
+            validateGitHubPath(path)
+            GitHubEntry(entry.getString("name"), path, type == "dir")
+        }.sortedWith(compareByDescending<GitHubEntry> { it.directory }.thenBy { it.name.lowercase(java.util.Locale.ROOT) })
+    }
+
+    fun pull(target: GitHubTarget, path: String): GitHubFile {
+        validateGitHubPath(path)
+        val json = JSONObject(transport.request("GET", target.contentsPath(path, true)))
+        require(json.optString("type") == "file" && json.optString("encoding") == "base64" &&
+            json.optString("path") == path && !json.has("target") && !json.has("submodule_git_url")) { "Only regular text files can be pulled" }
+        val size = json.getLong("size")
+        require(size in 0..GITHUB_FILE_LIMIT.toLong()) { "Text file exceeds the 256 KiB editor limit" }
+        val bytes = Base64.getDecoder().decode(json.getString("content").replace("\n", "").replace("\r", ""))
+        require(bytes.size.toLong() == size) { "Incomplete file response" }
+        val content = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
+        validateGitHubText(content)
+        val sha = checkedSha(json.getString("sha"))
+        return GitHubFile(target, path, sha, content)
+    }
+
+    /** A null SHA explicitly creates a new file; a pulled SHA protects existing files from stale edits. */
+    fun push(file: GitHubFile, newText: String, message: String): GitHubCommit {
+        validateGitHubPath(file.path)
+        require(message.isNotBlank() && message.length <= 250) { "Enter a commit message (up to 250 characters)" }
+        require(file.sha == null || newText != file.text) { "No changes to commit" }
+        val payload = JSONObject()
+            .put("message", message.trim())
+            .put("content", Base64.getEncoder().encodeToString(validateGitHubText(newText)))
+            .put("branch", file.target.branch)
+        file.sha?.let { payload.put("sha", checkedSha(it)) }
+        val result = JSONObject(transport.request("PUT", file.target.contentsPath(file.path, false), payload))
+        val nextSha = checkedSha(result.getJSONObject("content").getString("sha"))
+        val commitSha = checkedSha(result.getJSONObject("commit").getString("sha"))
+        return GitHubCommit(commitSha, file.copy(sha = nextSha, text = newText))
+    }
+
+    private fun checkedSha(sha: String): String {
+        require(sha.matches(Regex("[0-9a-fA-F]{40}"))) { "Invalid GitHub file revision" }
+        return sha
+    }
+}
