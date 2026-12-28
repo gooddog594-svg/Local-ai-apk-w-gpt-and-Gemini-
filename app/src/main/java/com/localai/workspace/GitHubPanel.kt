@@ -19,13 +19,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun GitHubPanel(onClose: () -> Unit, onAsk: (GitHubFile) -> Unit, latestAssistantReply: String?) {
+internal fun GitHubPanel(
+    onClose: () -> Unit, onAsk: (List<GitHubFile>) -> Unit, latestAssistantReply: String?,
+    staged: List<GitHubStagedFile>, onStaged: (List<GitHubStagedFile>) -> Unit,
+    contextFiles: List<GitHubFile>, onContextFiles: (List<GitHubFile>) -> Unit
+) {
     val context = LocalContext.current.applicationContext
     val prefs = remember { context.getSharedPreferences("github_workspace", Context.MODE_PRIVATE) }
     val keys = remember { ApiKeyStore(context) }
     val scope = rememberCoroutineScope()
-    var repository by remember { mutableStateOf(prefs.getString("repository", "").orEmpty()) }
-    var branch by remember { mutableStateOf(prefs.getString("branch", "main").orEmpty()) }
+    var repository by remember { mutableStateOf(staged.firstOrNull()?.original?.target?.repository ?: prefs.getString("repository", "").orEmpty()) }
+    var branch by remember { mutableStateOf(staged.firstOrNull()?.original?.target?.branch ?: prefs.getString("branch", "main").orEmpty()) }
     var token by remember { mutableStateOf("") }
     var path by remember { mutableStateOf(prefs.getString("path", "").orEmpty()) }
     var directory by remember { mutableStateOf("") }
@@ -38,7 +42,12 @@ internal fun GitHubPanel(onClose: () -> Unit, onAsk: (GitHubFile) -> Unit, lates
     var confirmPush by remember { mutableStateOf(false) }
     var confirmClose by remember { mutableStateOf(false) }
     var stageReplacement by remember { mutableStateOf<String?>(null) }
-    val dirty = file?.let { it.sha == null || it.text != editor } ?: false
+    var reviewBranch by remember { mutableStateOf("localai/review-" + System.currentTimeMillis()) }
+    var reviewMessage by remember { mutableStateOf("") }
+    var confirmReview by remember { mutableStateOf(false) }
+    val savedChange = file?.let { selected -> staged.firstOrNull { it.original.target == selected.target && it.original.path == selected.path } }
+    val hasChanges = file?.let { it.sha == null || it.text != editor } ?: false
+    val dirty = if (savedChange != null) editor != savedChange.replacement else hasChanges
     val target = runCatching { GitHubTarget(repository.trim(), branch.trim()) }.getOrNull()
     fun api(credential: String) = GitHubRepository(GitHubHttpsTransport(credential.trim().takeIf { it.isNotEmpty() }))
     fun reset() { file = null; editor = ""; entries = emptyList(); directory = ""; path = "" }
@@ -73,10 +82,11 @@ internal fun GitHubPanel(onClose: () -> Unit, onAsk: (GitHubFile) -> Unit, lates
         request {
             status = "Pulling file…"
             val result = withContext(Dispatchers.IO) { api(credential).pull(selected, selectedPath) }
-            file = result; path = result.path; editor = result.text; commitMessage = ""
+            val saved = staged.firstOrNull { it.original.target == result.target && it.original.path == result.path }
+            file = saved?.original ?: result; path = result.path; editor = saved?.replacement ?: result.text; commitMessage = ""
             prefs.edit().putString("path", result.path).apply()
             rememberTarget(selected)
-            status = "Pulled ${result.path} · ${result.sha?.take(8)}"
+            status = if (saved != null && saved.original.sha != result.sha) "Remote changed; staged original retained. Remove stage and pull again to rebase manually." else "Pulled ${result.path} · ${result.sha?.take(8)}"
         }
     }
     fun close() {
@@ -112,6 +122,24 @@ internal fun GitHubPanel(onClose: () -> Unit, onAsk: (GitHubFile) -> Unit, lates
         )
     }
 
+    if (confirmReview && staged.isNotEmpty()) AlertDialog(
+        onDismissRequest = { confirmReview = false },
+        title = { Text("Publish review branch?") },
+        text = { Text("${staged.first().original.target.repository}\nNew branch: $reviewBranch\n\n${staged.joinToString("\n") { it.original.path }}\n\nOne commit will be created. The source branch will not be changed.") },
+        confirmButton = { TextButton(onClick = {
+            confirmReview = false
+            val selectedChanges = staged.toList(); val credential = token
+            val chosenBranch = reviewBranch.trim(); val message = reviewMessage
+            request {
+                status = "Checking revisions and publishing review branch…"
+                val result = withContext(Dispatchers.IO) { GitHubReviewPublisher(GitHubHttpsTransport(credential.trim())).publish(selectedChanges, chosenBranch, message) }
+                onStaged(emptyList()); reset(); reviewMessage = ""
+                status = "Published ${result.branch} · ${result.commitSha.take(10)}"
+            }
+        }) { Text("Publish branch") } },
+        dismissButton = { TextButton(onClick = { confirmReview = false }) { Text("Cancel") } }
+    )
+
     if (confirmPush) {
         val selected = file
         if (selected != null) AlertDialog(
@@ -143,9 +171,9 @@ internal fun GitHubPanel(onClose: () -> Unit, onAsk: (GitHubFile) -> Unit, lates
                     TextButton(enabled = !busy, onClick = { close() }) { Text("Close") }
                 }
                 OutlinedTextField(repository, { repository = it; reset() }, label = { Text("Owner/repository") },
-                    enabled = !busy && !dirty, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    enabled = !busy && !dirty && staged.isEmpty(), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(branch, { branch = it; reset() }, label = { Text("Branch") },
-                    enabled = !busy && !dirty, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    enabled = !busy && !dirty && staged.isEmpty(), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(token, { token = it }, label = { Text("GitHub access token") },
                     visualTransformation = PasswordVisualTransformation(), enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row {
@@ -158,6 +186,38 @@ internal fun GitHubPanel(onClose: () -> Unit, onAsk: (GitHubFile) -> Unit, lates
                     }) { Text("Forget token") }
                 }
                 Text("Public pulls can work without a token. Push requires write permission. Text files up to 256 KiB.", style = MaterialTheme.typography.bodySmall)
+                HorizontalDivider()
+                if (contextFiles.isNotEmpty()) {
+                    Text("AI context · ${contextFiles.size}/$GITHUB_CONTEXT_LIMIT", style = MaterialTheme.typography.titleMedium)
+                    contextFiles.forEach { item ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("${item.target.repository}/${item.path}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            TextButton(enabled = !busy, onClick = { onContextFiles(contextFiles.filterNot { it.target == item.target && it.path == item.path }) }) { Text("Remove") }
+                        }
+                    }
+                    Button(enabled = !busy && !dirty, onClick = { onAsk(contextFiles) }) { Text("Ask AI about selected files") }
+                }
+                if (staged.isNotEmpty()) {
+                    Text("Change set · ${staged.size}/$GITHUB_STAGE_LIMIT", style = MaterialTheme.typography.titleMedium)
+                    staged.forEach { change ->
+                        Row(Modifier.fillMaxWidth()) {
+                            TextButton(enabled = !busy && !dirty, modifier = Modifier.weight(1f), onClick = {
+                                file = change.original; editor = change.replacement; path = change.original.path; commitMessage = ""
+                            }) { Text(change.original.path) }
+                            TextButton(enabled = !busy && !dirty, onClick = {
+                                if (file?.path == change.original.path) { file = null; editor = "" }
+                                onStaged(staged.filterNot { it.original.path == change.original.path })
+                            }) { Text("Remove") }
+                        }
+                    }
+                    OutlinedTextField(reviewBranch, { reviewBranch = it }, label = { Text("New review branch") }, enabled = !busy,
+                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(reviewMessage, { reviewMessage = it }, label = { Text("Review commit message") }, enabled = !busy,
+                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Button(enabled = !busy && !dirty && token.isNotBlank() && reviewMessage.isNotBlank() && reviewBranch.isNotBlank(),
+                        onClick = { confirmReview = true }) { Text("Review & publish change set") }
+                    Text("Staged files stay in this app session when you return to chat. Publishing creates a new branch, not a change to the source branch.", style = MaterialTheme.typography.bodySmall)
+                }
                 HorizontalDivider()
                 Row {
                     Button(enabled = target != null && !dirty && !busy, onClick = { browse("") }) { Text("Browse repository") }
@@ -194,7 +254,13 @@ internal fun GitHubPanel(onClose: () -> Unit, onAsk: (GitHubFile) -> Unit, lates
                 }
                 file?.let { selected ->
                     Text("Editing ${selected.path}", style = MaterialTheme.typography.titleMedium)
-                    TextButton(enabled = !dirty && !busy, onClick = { onAsk(selected) }) { Text("Ask AI about this file") }
+                    TextButton(enabled = !dirty && !busy, onClick = { onAsk(listOf(selected.copy(text = editor))) }) { Text("Ask AI about this file") }
+                    TextButton(enabled = !busy, onClick = {
+                        try {
+                            onContextFiles(addGitHubContext(contextFiles, selected.copy(text = editor)))
+                            status = "Added file to AI context"
+                        } catch (e: Exception) { status = e.message ?: "Could not add context" }
+                    }) { Text("Add to AI context") }
                     TextButton(enabled = !dirty && !busy && latestAssistantReply != null, onClick = {
                         val proposed = latestAssistantReply?.let { githubReplacementFromReply(it) }
                         if (proposed == null) status = "The latest AI reply must contain one complete fenced code block"
@@ -205,11 +271,23 @@ internal fun GitHubPanel(onClose: () -> Unit, onAsk: (GitHubFile) -> Unit, lates
                         minLines = 4, maxLines = 12, label = { Text("File contents") })
                     OutlinedTextField(commitMessage, { commitMessage = it }, enabled = !busy, modifier = Modifier.fillMaxWidth(),
                         label = { Text("Commit message") }, singleLine = true)
+                    if (hasChanges) {
+                        val preview = remember(selected.text, editor) { githubDiffPreview(selected.text, editor) }
+                        Text("Change preview (changed region)", style = MaterialTheme.typography.labelLarge)
+                        SelectionContainerPreview(preview)
+                    }
+                    TextButton(enabled = hasChanges && dirty && !busy, onClick = {
+                        try {
+                            onStaged(stageGitHubFile(staged, GitHubStagedFile(selected, editor)))
+                            status = "Staged for review branch"
+                        } catch (e: Exception) { status = e.message ?: "Could not stage file" }
+                    }) { Text("Stage file in change set") }
                     Row {
-                        Button(enabled = dirty && !busy && token.isNotBlank() && commitMessage.isNotBlank(),
+                        Button(enabled = hasChanges && savedChange == null && !busy && token.isNotBlank() && commitMessage.isNotBlank(),
                             onClick = { confirmPush = true }) { Text("Commit & push") }
                         TextButton(enabled = dirty && !busy, onClick = {
-                            if (selected.sha == null) { file = null; editor = "" } else editor = selected.text
+                            if (savedChange != null) editor = savedChange.replacement
+                            else if (selected.sha == null) { file = null; editor = "" } else editor = selected.text
                             commitMessage = ""; status = "Local edits discarded"
                         }) { Text("Discard edits") }
                     }
@@ -217,6 +295,17 @@ internal fun GitHubPanel(onClose: () -> Unit, onAsk: (GitHubFile) -> Unit, lates
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(status, style = MaterialTheme.typography.bodySmall)
             }
+        }
+    }
+}
+
+@Composable
+private fun SelectionContainerPreview(preview: GitHubDiffPreview) {
+    androidx.compose.foundation.text.selection.SelectionContainer {
+        Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState())) {
+            preview.removed.forEach { Text("- $it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            preview.added.forEach { Text("+ $it", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall) }
+            if (preview.omitted) Text("Preview shortened · review full file in editor", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

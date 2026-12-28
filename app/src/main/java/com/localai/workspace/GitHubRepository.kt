@@ -27,12 +27,12 @@ internal data class GitHubTarget(val repository: String, val branch: String) {
     private val base get() = "/repos/$repository/contents"
     fun contentsPath(path: String, includeRef: Boolean): String {
         validateGitHubPath(path, allowRoot = true)
-        val suffix = if (path.isEmpty()) "" else "/" + path.split('/').joinToString("/") { encode(it) }
-        return base + suffix + if (includeRef) "?ref=" + encode(branch) else ""
+        val suffix = if (path.isEmpty()) "" else "/" + path.split('/').joinToString("/") { encodeGitHubComponent(it) }
+        return base + suffix + if (includeRef) "?ref=" + encodeGitHubComponent(branch) else ""
     }
 }
 
-private fun encode(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+internal fun encodeGitHubComponent(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
 internal fun validateGitHubPath(path: String, allowRoot: Boolean = false) {
     if (path.isEmpty() && allowRoot) return
@@ -59,7 +59,7 @@ internal interface GitHubTransport {
 /** Fixed HTTPS origin, no redirects or logging of headers, tokens or file content. */
 internal class GitHubHttpsTransport(private val token: String?) : GitHubTransport {
     override fun request(method: String, path: String, body: JSONObject?): String {
-        require(method == "GET" || method == "PUT")
+        require(method in listOf("GET", "PUT", "POST"))
         require(path.startsWith("/repos/") && !path.startsWith("//"))
         require(token == null || token.length <= 512 && token.none { it.isWhitespace() || it.isISOControl() }) {
             "Invalid GitHub token"

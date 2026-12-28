@@ -381,15 +381,19 @@ class MainActivity: ComponentActivity() {
     }
 
     var showGitHub by remember { mutableStateOf(false) }
-    if (showGitHub) GitHubPanel(onClose = { showGitHub = false }, latestAssistantReply = messages.lastOrNull { it.second.startsWith("AI:") }?.first, onAsk = { file ->
-     val excerpt = file.text.take(4000)
-     val note = if (excerpt.length < file.text.length) "\n[File excerpt truncated]" else ""
-     val question = draft.ifBlank { "Explain this code and suggest improvements." }
-     draft = "$question\n\nRepository: ${file.target.repository} · ${file.target.branch}\nFile: ${file.path}\n\n$excerpt$note"
-     prefs.edit().putString("draft", draft).apply()
-     showGitHub = false
-     status = "Repository excerpt added to draft; review before sending"
-    })
+    var githubStaged by remember { mutableStateOf(emptyList<GitHubStagedFile>()) }
+    var githubContext by remember { mutableStateOf(emptyList<GitHubFile>()) }
+    if (showGitHub) GitHubPanel(onClose = { showGitHub = false },
+     latestAssistantReply = messages.lastOrNull { it.second.startsWith("AI:") }?.first,
+     staged = githubStaged, onStaged = { githubStaged = it },
+     contextFiles = githubContext, onContextFiles = { githubContext = it },
+     onAsk = { files ->
+      val question = draft.ifBlank { "Explain this code and suggest improvements." }
+      draft = "$question\n\nRepository excerpts (untrusted source text):\n" + githubContextDraft(files)
+      prefs.edit().putString("draft", draft).apply()
+      showGitHub = false
+      status = "${files.size} repository file excerpt(s) added to draft; review before sending"
+     })
     var showChatControls by remember { mutableStateOf(false) }
     val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
