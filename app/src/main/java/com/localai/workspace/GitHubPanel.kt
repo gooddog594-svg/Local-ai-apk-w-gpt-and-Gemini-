@@ -444,6 +444,13 @@ internal fun GitHubPanel(
                         request { withContext(Dispatchers.IO) { keys.removeGitHubToken() }; token = ""; status = "Saved token removed" }
                     }) { Text("Forget token") }
                 }
+                TextButton(enabled = !busy && target != null, onClick = {
+                    val selected = target ?: return@TextButton
+                    val credential = token
+                    request {
+                        status = withContext(Dispatchers.IO) { api(credential).repositoryAccess(selected.repository) }
+                    }
+                }) { Text("Check repository access") }
                 Text("Public pulls can work without a token. Push requires write permission. Text files up to 256 KiB.", style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider()
                 if (contextFiles.isNotEmpty()) {
