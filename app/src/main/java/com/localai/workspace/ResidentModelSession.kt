@@ -21,18 +21,23 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
     private var backend: ResidentBackend? = null
     @Volatile var loadedPath: String? = null
         private set
+    @Volatile var lastLoadMillis: Long? = null
+        private set
     @Volatile private var closed = false
 
     @Synchronized
     fun generate(file: File, history: List<InferenceMessage>): String {
         check(!closed) { "Local model session closed" }
         if (Thread.currentThread().isInterrupted) throw InterruptedException("Local request cancelled")
+        lastLoadMillis = null
         val path = file.absolutePath
         if (backend == null || loadedPath != path) {
             unloadLocked()
             val candidate = factory()
             try {
+                val loadStarted = System.nanoTime()
                 candidate.load(file)
+                lastLoadMillis = (System.nanoTime() - loadStarted) / 1_000_000L
                 check(!closed) { "Local model session closed" }
                 if (Thread.currentThread().isInterrupted) throw InterruptedException("Model loading cancelled")
                 backend = candidate
