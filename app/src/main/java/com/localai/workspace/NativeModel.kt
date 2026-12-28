@@ -25,6 +25,7 @@ class NativeModel : AutoCloseable {
     internal var backendDescription: String? = null
         private set
     private var gpuJournal: GpuOperationJournal? = null
+    private var gpuWeightBytes = 0L
     private var handle = 0L
     private var context = 0L
     private var activeOptions: InferenceOptions? = null
@@ -32,7 +33,7 @@ class NativeModel : AutoCloseable {
     private external fun modelMemoryShape(handle: Long): LongArray
     private external fun freeContext(context: Long)
     private external fun open(path: String): Long
-    private external fun openAccelerated(path: String, layers: Int): Long
+    private external fun openAcceleratedMeasured(path: String, layers: Int, allocation: LongArray): Long
     private external fun release(handle: Long)
     private external fun generateNative(
         model: Long, context: Long, roles: IntArray, bodies: Array<ByteArray>,
@@ -79,7 +80,7 @@ class NativeModel : AutoCloseable {
                 val journal = AndroidGpuJournal.get(androidContext)
                 val options = journal.run { loadAdaptiveAttempt(file, androidContext, profile, before, cpus, layers) }
                 gpuJournal = journal
-                backendDescription = "Vulkan model buffers allocated (${if (offload == GpuOffloadProfile.FULL) "all layers requested" else "$layers layers requested"})"
+                backendDescription = "Vulkan model buffers allocated (${if (offload == GpuOffloadProfile.FULL) "all layers requested" else "$layers layers requested"}) · ~%.1f MiB GPU weight buffers".format(gpuWeightBytes / 1048576.0)
                 return options
             } catch (e: IllegalStateException) {
                 // Only retry a normal loader/context rejection, not Java OOM,
@@ -150,7 +151,12 @@ class NativeModel : AutoCloseable {
             throw IllegalStateException("Native inference library is not included in this build", e)
         }
         close()
-        handle = if (gpuLayers > 0) openAccelerated(file.absolutePath, gpuLayers) else open(file.absolutePath)
+        if (gpuLayers > 0) {
+            val allocation = LongArray(1)
+            handle = openAcceleratedMeasured(file.absolutePath, gpuLayers, allocation)
+            gpuWeightBytes = allocation[0]
+            check(handle == 0L || gpuWeightBytes > 0) { "GPU allocation report missing" }
+        } else handle = open(file.absolutePath)
         check(handle != 0L) { "Native model loading failed" }
     }
 
@@ -165,6 +171,7 @@ class NativeModel : AutoCloseable {
     @Synchronized override fun close() {
         activeOptions = null
         gpuJournal = null
+        gpuWeightBytes = 0L
         backendDescription = null
         lastStats = null
         if (context != 0L) {
