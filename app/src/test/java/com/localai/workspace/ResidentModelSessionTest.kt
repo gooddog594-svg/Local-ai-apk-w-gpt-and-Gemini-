@@ -12,6 +12,7 @@ class ResidentModelSessionTest {
         var fail = false
         var cancel = false
         var failLoad = false
+        override var backendDescription: String? = "CPU"
         override fun load(file: File) {
             loads++
             check(!failLoad) { "load failed" }
@@ -127,6 +128,27 @@ class ResidentModelSessionTest {
         assertNull(session.loadedPath)
         try { session.generate(first, history); fail("Expected closed session") }
         catch (_: IllegalStateException) {}
+    }
+
+    @Test fun backendStatusFollowsResidentLifetime() {
+        val engines = mutableListOf<FakeBackend>()
+        ResidentModelSession {
+            FakeBackend().also {
+                it.backendDescription = if (engines.isEmpty()) "Vulkan offload requested (8 layers)" else "CPU (GPU load rejected)"
+                engines.add(it)
+            }
+        }.use { session ->
+            assertNull(session.backendDescription)
+            session.preload(first)
+            assertEquals("Vulkan offload requested (8 layers)", session.backendDescription)
+            engines.single().cancel = true
+            assertThrows(InterruptedException::class.java) { session.generate(first, history) }
+            assertEquals("Vulkan offload requested (8 layers)", session.backendDescription)
+            session.preload(second)
+            assertEquals("CPU (GPU load rejected)", session.backendDescription)
+            session.unload()
+            assertNull(session.backendDescription)
+        }
     }
 
     @Test fun displayNameHidesStorageUuidOnly() {
