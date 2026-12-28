@@ -21,8 +21,9 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun GitHubPanel(
     onClose: () -> Unit, onAsk: (List<GitHubFile>) -> Unit, latestAssistantReply: String?,
-    staged: List<GitHubStagedFile>, onStaged: (List<GitHubStagedFile>) -> Unit,
-    contextFiles: List<GitHubFile>, onContextFiles: (List<GitHubFile>) -> Unit
+    staged: List<GitHubStagedFile>, onStaged: suspend (List<GitHubStagedFile>) -> Unit,
+    contextFiles: List<GitHubFile>, onContextFiles: suspend (List<GitHubFile>) -> Unit,
+    cacheError: String?, onClearWorkspace: suspend () -> Unit
 ) {
     val context = LocalContext.current.applicationContext
     val prefs = remember { context.getSharedPreferences("github_workspace", Context.MODE_PRIVATE) }
@@ -40,6 +41,7 @@ internal fun GitHubPanel(
     var busy by remember { mutableStateOf(true) }
     var status by remember { mutableStateOf("Reading saved GitHub settings…") }
     var confirmPush by remember { mutableStateOf(false) }
+    var confirmClearWorkspace by remember { mutableStateOf(false) }
     var confirmClose by remember { mutableStateOf(false) }
     var stageReplacement by remember { mutableStateOf<String?>(null) }
     var reviewBranch by remember { mutableStateOf("localai/review-" + System.currentTimeMillis()) }
@@ -50,6 +52,8 @@ internal fun GitHubPanel(
     var prTitle by remember { mutableStateOf("") }
     var prBody by remember { mutableStateOf("") }
     var prDraft by remember { mutableStateOf(true) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchResult by remember { mutableStateOf<GitHubPathSearch?>(null) }
     var branchChoices by remember { mutableStateOf<List<GitHubBranchInfo>?>(null) }
     var activityTarget by remember { mutableStateOf<GitHubTarget?>(null) }
     var commits by remember { mutableStateOf<List<GitHubCommitInfo>?>(null) }
@@ -61,7 +65,7 @@ internal fun GitHubPanel(
     val dirty = if (savedChange != null) editor != savedChange.replacement else hasChanges
     val target = runCatching { GitHubTarget(repository.trim(), branch.trim()) }.getOrNull()
     fun api(credential: String) = GitHubRepository(GitHubHttpsTransport(credential.trim().takeIf { it.isNotEmpty() }))
-    fun reset() { file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; activityTarget = null; commits = null; openPrs = null; runs = null }
+    fun reset() { file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null }
     fun openWeb(url: String) {
         try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
         catch (_: Exception) { status = url }
@@ -118,6 +122,16 @@ internal fun GitHubPanel(
         finally { busy = false }
     }
 
+    if (confirmClearWorkspace) AlertDialog(
+        onDismissRequest = { confirmClearWorkspace = false },
+        title = { Text("Clear saved repository workspace?") },
+        text = { Text("This removes selected context and staged edits from this device. It does not change any remote repository or remove your saved access token.") },
+        confirmButton = { TextButton(onClick = { confirmClearWorkspace = false; request {
+            onClearWorkspace(); reset(); status = "Saved repository workspace cleared"
+        } }) { Text("Clear local workspace") } },
+        dismissButton = { TextButton(onClick = { confirmClearWorkspace = false }) { Text("Cancel") } }
+    )
+
     if (confirmClose) AlertDialog(
         onDismissRequest = { confirmClose = false },
         title = { Text("Discard uncommitted edits?") },
@@ -149,7 +163,10 @@ internal fun GitHubPanel(
                 status = "Checking revisions and publishing review branch…"
                 val result = withContext(Dispatchers.IO) { GitHubReviewPublisher(GitHubHttpsTransport(credential.trim())).publish(selectedChanges, chosenBranch, message) }
                 publishedReview = result; pullRequest = null; prTitle = message; prBody = ""; prDraft = true
-                onStaged(emptyList()); reset(); reviewMessage = ""
+                try { onStaged(emptyList()) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { status = "Published ${result.branch}, but could not clear saved staging. Inspect it before retrying."; return@request }
+                reset(); reviewMessage = ""
                 status = "Published ${result.branch} · ${result.commitSha.take(10)}"
             }
         }) { Text("Publish branch") } },
@@ -205,6 +222,9 @@ internal fun GitHubPanel(
                     Text("GitHub", style = MaterialTheme.typography.headlineSmall)
                     TextButton(enabled = !busy, onClick = { close() }) { Text("Close") }
                 }
+                if (cacheError != null) Text(cacheError, color = MaterialTheme.colorScheme.error)
+                TextButton(enabled = !busy && !dirty, onClick = { confirmClearWorkspace = true }) { Text("Clear saved workspace") }
+                Text("Selected context and staged edits are saved privately on this device. Unstaged edits still need to be staged.", style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(repository, { repository = it; reset() }, label = { Text("Owner/repository") },
                     enabled = !busy && !dirty && staged.isEmpty(), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(branch, { branch = it; reset() }, label = { Text("Branch") },
@@ -257,7 +277,7 @@ internal fun GitHubPanel(
                     contextFiles.forEach { item ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("${item.target.repository}/${item.path}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                            TextButton(enabled = !busy, onClick = { onContextFiles(contextFiles.filterNot { it.target == item.target && it.path == item.path }) }) { Text("Remove") }
+                            TextButton(enabled = !busy && cacheError == null, onClick = { request { onContextFiles(contextFiles.filterNot { it.target == item.target && it.path == item.path }); status = "Context removed" } }) { Text("Remove") }
                         }
                     }
                     Button(enabled = !busy && !dirty, onClick = { onAsk(contextFiles) }) { Text("Ask AI about selected files") }
@@ -291,8 +311,11 @@ internal fun GitHubPanel(
                                 file = change.original; editor = change.replacement; path = change.original.path; commitMessage = ""
                             }) { Text(change.original.path) }
                             TextButton(enabled = !busy && !dirty, onClick = {
-                                if (file?.path == change.original.path) { file = null; editor = "" }
-                                onStaged(staged.filterNot { it.original.path == change.original.path })
+                                request {
+                                    onStaged(staged.filterNot { it.original.path == change.original.path })
+                                    if (file?.path == change.original.path) { file = null; editor = "" }
+                                    status = "Removed staged file"
+                                }
                             }) { Text("Remove") }
                         }
                     }
@@ -302,7 +325,7 @@ internal fun GitHubPanel(
                         singleLine = true, modifier = Modifier.fillMaxWidth())
                     Button(enabled = !busy && !dirty && token.isNotBlank() && reviewMessage.isNotBlank() && reviewBranch.isNotBlank(),
                         onClick = { confirmReview = true }) { Text("Review & publish change set") }
-                    Text("Staged files stay in this app session when you return to chat. Publishing creates a new branch, not a change to the source branch.", style = MaterialTheme.typography.bodySmall)
+                    Text("Staged files are saved on this device, including across app restarts. Publishing creates a new branch, not a change to the source branch.", style = MaterialTheme.typography.bodySmall)
                 }
                 HorizontalDivider()
                 Text("Repository activity", style = MaterialTheme.typography.titleMedium)
@@ -361,6 +384,27 @@ internal fun GitHubPanel(
                         }
                     }
                 }
+                OutlinedTextField(searchQuery, { searchQuery = it; searchResult = null }, label = { Text("Find text file by path") },
+                    enabled = !busy && !dirty, singleLine = true, modifier = Modifier.fillMaxWidth())
+                TextButton(enabled = !busy && !dirty && target != null && searchQuery.isNotBlank(), onClick = {
+                    val selected = target ?: return@TextButton
+                    val needle = searchQuery; val credential = token
+                    request {
+                        searchResult = null
+                        val result = withContext(Dispatchers.IO) { api(credential).searchPaths(selected, needle) }
+                        searchResult = result
+                        status = "${result.paths.size} file matches" + if (result.incomplete) " · incomplete results" else ""
+                    }
+                }) { Text("Search repository") }
+                searchResult?.let { result ->
+                    Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+                        if (result.paths.isEmpty()) Text("No matching files")
+                        if (result.incomplete) Text("Limited results; browse folders for more", style = MaterialTheme.typography.bodySmall)
+                        result.paths.forEach { item ->
+                            TextButton(enabled = !busy && !dirty, onClick = { pull(item) }) { Text(item) }
+                        }
+                    }
+                }
                 OutlinedTextField(path, { path = it; if (file?.path != it) { file = null; editor = ""; commitMessage = "" } }, label = { Text("File path") }, enabled = !busy && !dirty,
                     singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row {
@@ -382,11 +426,11 @@ internal fun GitHubPanel(
                 file?.let { selected ->
                     Text("Editing ${selected.path}", style = MaterialTheme.typography.titleMedium)
                     TextButton(enabled = !dirty && !busy, onClick = { onAsk(listOf(selected.copy(text = editor))) }) { Text("Ask AI about this file") }
-                    TextButton(enabled = !busy, onClick = {
-                        try {
+                    TextButton(enabled = !busy && cacheError == null, onClick = {
+                        request {
                             onContextFiles(addGitHubContext(contextFiles, selected.copy(text = editor)))
-                            status = "Added file to AI context"
-                        } catch (e: Exception) { status = e.message ?: "Could not add context" }
+                            status = "Added and saved file to AI context"
+                        }
                     }) { Text("Add to AI context") }
                     TextButton(enabled = !dirty && !busy && latestAssistantReply != null, onClick = {
                         val proposed = latestAssistantReply?.let { githubReplacementFromReply(it) }
@@ -403,11 +447,11 @@ internal fun GitHubPanel(
                         Text("Change preview (changed region)", style = MaterialTheme.typography.labelLarge)
                         SelectionContainerPreview(preview)
                     }
-                    TextButton(enabled = hasChanges && dirty && !busy, onClick = {
-                        try {
+                    TextButton(enabled = hasChanges && dirty && !busy && cacheError == null, onClick = {
+                        request {
                             onStaged(stageGitHubFile(staged, GitHubStagedFile(selected, editor)))
-                            status = "Staged for review branch"
-                        } catch (e: Exception) { status = e.message ?: "Could not stage file" }
+                            status = "Saved change for review branch"
+                        }
                     }) { Text("Stage file in change set") }
                     Row {
                         Button(enabled = hasChanges && savedChange == null && !busy && token.isNotBlank() && commitMessage.isNotBlank(),

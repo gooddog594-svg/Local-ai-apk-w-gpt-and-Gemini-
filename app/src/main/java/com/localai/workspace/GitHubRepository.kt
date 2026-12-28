@@ -54,6 +54,7 @@ internal data class GitHubCommit(val sha: String, val file: GitHubFile)
 internal data class GitHubBranchInfo(val name: String, val protected: Boolean)
 internal data class GitHubCommitInfo(val sha: String, val title: String)
 internal data class GitHubPrInfo(val number: Int, val title: String, val draft: Boolean)
+internal data class GitHubPathSearch(val paths: List<String>, val incomplete: Boolean)
 internal data class GitHubRunInfo(val id: Long, val name: String, val status: String, val conclusion: String?)
 
 internal interface GitHubTransport {
@@ -155,6 +156,30 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
             if (id <= 0L) null else GitHubRunInfo(id, item.optString("name", "Workflow").take(100),
                 item.getString("status"), if (item.isNull("conclusion")) null else item.optString("conclusion"))
         }
+    }
+
+    /** Search a single immutable tree revision by path, without downloading file contents. */
+    fun searchPaths(target: GitHubTarget, query: String): GitHubPathSearch {
+        require(query.isNotBlank() && query.length <= 200) { "Enter a file name or path fragment" }
+        val base = "/repos/${target.repository}/git"
+        val ref = "$base/ref/heads/" + target.branch.split('/').joinToString("/") { encodeGitHubComponent(it) }
+        val commit = checkedSha(JSONObject(transport.request("GET", ref)).getJSONObject("object").getString("sha"))
+        val tree = checkedSha(JSONObject(transport.request("GET", "$base/commits/$commit")).getJSONObject("tree").getString("sha"))
+        val res = JSONObject(transport.request("GET", "$base/trees/$tree?recursive=1"))
+        val entries = res.getJSONArray("tree")
+        val paths = mutableListOf<String>()
+        var limited = res.optBoolean("truncated")
+        for (i in 0 until entries.length()) {
+            val entry = entries.getJSONObject(i)
+            if (entry.optString("type") != "blob" || entry.optString("mode") !in listOf("100644", "100755") ||
+                entry.optLong("size", Long.MAX_VALUE) !in 0..GITHUB_FILE_LIMIT.toLong()) continue
+            val path = entry.getString("path")
+            if (!path.contains(query.trim(), ignoreCase = true)) continue
+            if (runCatching { validateGitHubPath(path) }.isFailure) continue
+            if (paths.size == 100) { limited = true; break }
+            paths.add(path)
+        }
+        return GitHubPathSearch(paths.sorted(), limited)
     }
 
     fun list(target: GitHubTarget, directory: String): List<GitHubEntry> {

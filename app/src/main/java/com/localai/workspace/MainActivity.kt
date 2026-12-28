@@ -381,12 +381,26 @@ class MainActivity: ComponentActivity() {
     }
 
     var showGitHub by remember { mutableStateOf(false) }
-    var githubStaged by remember { mutableStateOf(emptyList<GitHubStagedFile>()) }
-    var githubContext by remember { mutableStateOf(emptyList<GitHubFile>()) }
+    val githubStore = remember { GitHubWorkspaceStore(app.noBackupFilesDir) }
+    var githubWorkspace by remember { mutableStateOf(GitHubWorkspaceSnapshot()) }
+    var githubReady by remember { mutableStateOf(false) }
+    var githubCacheError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+     try { githubWorkspace = withContext(Dispatchers.IO) { githubStore.load() } }
+     catch (e: CancellationException) { throw e }
+     catch (_: Exception) { githubCacheError = "Saved GitHub workspace could not be restored. Clear it explicitly to start again." }
+     finally { githubReady = true }
+    }
+    suspend fun saveGitHubWorkspace(next: GitHubWorkspaceSnapshot) {
+     withContext(Dispatchers.IO) { githubStore.save(next) }
+     githubWorkspace = next
+     githubCacheError = null
+    }
     if (showGitHub) GitHubPanel(onClose = { showGitHub = false },
      latestAssistantReply = messages.lastOrNull { it.second.startsWith("AI:") }?.first,
-     staged = githubStaged, onStaged = { githubStaged = it },
-     contextFiles = githubContext, onContextFiles = { githubContext = it },
+     staged = githubWorkspace.staged, onStaged = { saveGitHubWorkspace(githubWorkspace.copy(staged = it)) },
+     contextFiles = githubWorkspace.context, onContextFiles = { saveGitHubWorkspace(githubWorkspace.copy(context = it)) },
+     cacheError = githubCacheError, onClearWorkspace = { saveGitHubWorkspace(GitHubWorkspaceSnapshot()) },
      onAsk = { files ->
       val question = draft.ifBlank { "Explain this code and suggest improvements." }
       draft = "$question\n\nRepository excerpts (untrusted source text):\n" + githubContextDraft(files)
@@ -455,7 +469,7 @@ class MainActivity: ComponentActivity() {
        item {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
          if (showChatControls) {
-          TextButton(enabled = !busy && !importing, onClick = { showGitHub = true }) { Text("GitHub repository") }
+          TextButton(enabled = !busy && !importing && githubReady, onClick = { showGitHub = true }) { Text("GitHub repository") }
          Text("RAM: %.1f GiB available / %.1f GiB".format(liveBudget.availableBytes / 1073741824.0, memory.totalMem / 1073741824.0),
           style = MaterialTheme.typography.bodySmall)
          if (liveBudget.lowMemory) Text("Android reports low memory.", color = MaterialTheme.colorScheme.error)

@@ -98,6 +98,23 @@ class GitHubRepositoryTest {
         assertNull(runs.last().conclusion)
     }
 
+    @Test fun pathSearchUsesImmutableTreeAndExcludesSymlinks() {
+        val repo = GitHubRepository(object : GitHubTransport {
+            override fun request(method: String, path: String, body: JSONObject?): String {
+                assertEquals("GET", method)
+                return when (path) {
+                    "/repos/owner/repo/git/ref/heads/feature/test" -> """{"object":{"sha":"$commitSha"}}"""
+                    "/repos/owner/repo/git/commits/$commitSha" -> """{"tree":{"sha":"$nextSha"}}"""
+                    "/repos/owner/repo/git/trees/$nextSha?recursive=1" -> """{"truncated":true,"tree":[{"type":"blob","mode":"100644","size":12,"path":"src/Hello.kt"},{"type":"blob","mode":"120000","size":12,"path":"src/Link.kt"},{"type":"blob","mode":"100644","size":999999,"path":"src/Large.kt"},{"type":"blob","mode":"100644","size":1,"path":"README.md"}]}"""
+                    else -> error("Unexpected path $path")
+                }
+            }
+        })
+        val result = repo.searchPaths(target, ".kt")
+        assertEquals(listOf("src/Hello.kt"), result.paths)
+        assertTrue(result.incomplete)
+    }
+
     @Test fun binaryAndOversizedContentAreRejected() {
         assertThrows(IllegalArgumentException::class.java) { validateGitHubText("a\u0000b") }
         assertThrows(IllegalArgumentException::class.java) { validateGitHubText("x".repeat(GITHUB_FILE_LIMIT + 1)) }
