@@ -385,7 +385,7 @@ class MainActivity: ComponentActivity() {
          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
           TextButton(onClick = { showChatControls = !showChatControls }) { Text(if (showChatControls) "Hide menu" else "☰ Menu") }
           Text(provider, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-          TextButton(onClick = { showModels = true }) { Text("Models") }
+          TextButton(enabled = !busy && !importing, onClick = { showModels = true }) { Text("Models") }
          }
          if (showChatControls) {
          Text("RAM: %.1f GiB available / %.1f GiB".format(liveBudget.availableBytes / 1073741824.0, memory.totalMem / 1073741824.0),
@@ -487,7 +487,7 @@ class MainActivity: ComponentActivity() {
         TextButton(enabled = !busy && !importing, onClick = { unloadModel() }) { Text("Unload model") }
        }
       }
-      val canSend = draft.isNotBlank() && !busy && !importing &&
+      val canSend = draft.isNotBlank() && !attachmentBusy && !busy && !importing &&
        (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory))
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
        var attachmentMenu by remember { mutableStateOf(false) }
@@ -508,6 +508,9 @@ class MainActivity: ComponentActivity() {
       }
       downloadPercent?.let { percent ->
        LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+      }
+      if (importing && importJob?.isActive == true) {
+       TextButton(onClick = { importJob?.cancel() }, modifier = Modifier.align(Alignment.End)) { Text(if (downloadPercent != null) "Cancel download" else "Cancel import") }
       }
       val modeLabel = if (provider == "Local") { if (modelResident) "Offline · loaded" else "Offline" } else provider
       Text("$modeLabel · $status", modifier = Modifier.fillMaxWidth().clickable { showStatus = true }.padding(bottom = 6.dp),
