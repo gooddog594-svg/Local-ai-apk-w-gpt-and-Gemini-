@@ -404,7 +404,7 @@ class MainActivity: ComponentActivity() {
           Button(enabled = !importing && !busy, onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) }) {
            Text(if (importing) "Importing…" else "Import GGUF")
           }
-          TextButton(onClick = { showModels = true }) { Text("Models: ${models.size}") }
+          TextButton(enabled = !busy && !importing, onClick = { showModels = true }) { Text("Models: ${models.size}") }
          }
          if (importing && importJob?.isActive == true) TextButton(onClick = { importJob?.cancel() }) {
           Text(if (downloadPercent != null) "Cancel download" else "Cancel import")
@@ -511,6 +511,9 @@ class MainActivity: ComponentActivity() {
       }
       if (importing && importJob?.isActive == true) {
        TextButton(onClick = { importJob?.cancel() }, modifier = Modifier.align(Alignment.End)) { Text(if (downloadPercent != null) "Cancel download" else "Cancel import") }
+      }
+      if (messages.isNotEmpty() && !busy) {
+       TextButton(onClick = { scope.launch { chatListState.animateScrollToItem(messages.size) } }, modifier = Modifier.align(Alignment.End)) { Text("Latest message") }
       }
       val modeLabel = if (provider == "Local") { if (modelResident) "Offline · loaded" else "Offline" } else provider
       Text("$modeLabel · $status", modifier = Modifier.fillMaxWidth().clickable { showStatus = true }.padding(bottom = 6.dp),
