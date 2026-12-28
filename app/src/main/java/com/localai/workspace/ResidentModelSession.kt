@@ -4,6 +4,7 @@ import java.io.File
 
 internal interface ResidentBackend : AutoCloseable {
     val stats: InferenceStats? get() = null
+    val backendDescription: String? get() = null
     fun load(file: File)
     fun generate(history: List<InferenceMessage>): String
 }
@@ -12,6 +13,7 @@ internal class AndroidResidentBackend(private val context: android.content.Conte
     private val profile: LocalMemoryProfile = LocalMemoryProfile.BALANCED) : ResidentBackend {
     private val engine = NativeModel()
     override val stats: InferenceStats? get() = engine.lastStats
+    override val backendDescription: String? get() = engine.backendDescription
     override fun load(file: File) { engine.loadAdaptive(file, context, profile) }
     override fun generate(history: List<InferenceMessage>) = engine.generate(history)
     override fun close() { engine.close() }
@@ -23,6 +25,8 @@ internal class AndroidResidentBackend(private val context: android.content.Conte
 internal class ResidentModelSession(private val factory: () -> ResidentBackend) : AutoCloseable {
     private var backend: ResidentBackend? = null
     @Volatile var loadedPath: String? = null
+        private set
+    @Volatile var backendDescription: String? = null
         private set
     @Volatile var lastStats: InferenceStats? = null
         private set
@@ -80,6 +84,7 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
                 check(!closed) { "Local model session closed" }
                 if (Thread.currentThread().isInterrupted) throw InterruptedException("Model loading cancelled")
                 backend = candidate
+                backendDescription = candidate.backendDescription
                 loadedPath = path
                 lastLoadMillis = loadMillis
             } catch (error: Throwable) {
@@ -100,6 +105,7 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
         val previous = backend
         backend = null
         loadedPath = null
+        backendDescription = null
         lastStats = null
         lastLoadMillis = null
         previous?.close()
