@@ -86,7 +86,7 @@ jobs:
         run: |
           java -cp build/native-smoke/classes com.localai.workspace.NativeModel "$PWD/build/native-smoke/liblocalai.so" "$PWD/build/native-smoke/models/qwen35.gguf" "$PWD/build/native-smoke/models/qwen25.gguf"
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: [build, native-model-smoke]
     runs-on: ubuntu-latest
     permissions:
@@ -103,7 +103,7 @@ jobs:
           TARGET_SHA: ${{ github.sha }}
         run: |
           sha256sum -c SHA256SUMS.txt
-          if gh release view v0.5.7-preview --repo "$GH_REPO" >/dev/null 2>&1; then
+          if gh release view v0.5.8-preview --repo "$GH_REPO" >/dev/null 2>&1; then
             exit 0
           fi
-          gh release create v0.5.7-preview Local-AI-w-GPT-and-Gemini.apk SHA256SUMS.txt --target "$TARGET_SHA" --prerelease --title "v0.5.7 Persistent GitHub Workspace" --notes "One ARM64 Android debug APK contains both existing online chat and native llama.cpp offline inference. Model weights are not bundled. CI verifies APK packaging, Android compilation, lint and unit tests, and runs real Qwen2.5 and Qwen3.5 models through the production JNI bridge on Linux. Adds GitHub branch selection, recent commits, pull requests and workflow status. Adds persistent on-device staging and context with explicit local clearing, plus bounded repository path search. Existing GitHub review-branch publishing and draft pull request creation remain available. Physical Android and live GitHub account behavior still need verification."
+          gh release create v0.5.8-preview Local-AI-w-GPT-and-Gemini.apk SHA256SUMS.txt --target "$TARGET_SHA" --prerelease --title "v0.5.8 AI Multi-File Review" --notes "One ARM64 Android debug APK contains both existing online chat and native llama.cpp offline inference. Model weights are not bundled. CI verifies APK packaging, Android compilation, lint and unit tests, and runs real Qwen2.5 and Qwen3.5 models through the production JNI bridge on Linux. Adds GitHub branch selection, recent commits, pull requests and workflow status. Adds persistent on-device staging and context with explicit local clearing, plus bounded repository path search. Adds structured multi-file AI edits, restricted to selected and verified original blobs, with a local preview and confirmation. Existing GitHub review-branch publishing and draft pull request creation remain available. Physical Android and live GitHub account behavior still need verification."

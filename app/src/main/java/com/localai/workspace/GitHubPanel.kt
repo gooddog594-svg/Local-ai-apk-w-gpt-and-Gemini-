@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun GitHubPanel(
-    onClose: () -> Unit, onAsk: (List<GitHubFile>) -> Unit, latestAssistantReply: String?,
+    onClose: () -> Unit, onAsk: (List<GitHubFile>) -> Unit, onAskEdit: (List<GitHubFile>) -> Unit, latestAssistantReply: String?,
     staged: List<GitHubStagedFile>, onStaged: suspend (List<GitHubStagedFile>) -> Unit,
     contextFiles: List<GitHubFile>, onContextFiles: suspend (List<GitHubFile>) -> Unit,
     cacheError: String?, onClearWorkspace: suspend () -> Unit
@@ -41,6 +41,7 @@ internal fun GitHubPanel(
     var busy by remember { mutableStateOf(true) }
     var status by remember { mutableStateOf("Reading saved GitHub settings…") }
     var confirmPush by remember { mutableStateOf(false) }
+    var proposedChanges by remember { mutableStateOf<List<GitHubStagedFile>?>(null) }
     var confirmClearWorkspace by remember { mutableStateOf(false) }
     var confirmClose by remember { mutableStateOf(false) }
     var stageReplacement by remember { mutableStateOf<String?>(null) }
@@ -120,6 +121,34 @@ internal fun GitHubPanel(
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { status = "Could not read saved token; enter a new one" }
         finally { busy = false }
+    }
+
+    proposedChanges?.let { changes ->
+        AlertDialog(onDismissRequest = { proposedChanges = null },
+            title = { Text("Review AI multi-file changes") },
+            text = {
+                Column(Modifier.heightIn(max = 350.dp).verticalScroll(rememberScrollState())) {
+                    Text("These changes are staged locally only. Review the complete files before publishing.")
+                    changes.forEach { change ->
+                        Text(change.original.path, style = MaterialTheme.typography.titleSmall)
+                        val preview = remember(change) { githubDiffPreview(change.original.text, change.replacement) }
+                        SelectionContainerPreview(preview)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = {
+                proposedChanges = null
+                request {
+                    var next = staged
+                    changes.forEach { next = stageGitHubFile(next, it) }
+                    onStaged(next)
+                    val source = changes.first().original.target
+                    repository = source.repository; branch = source.branch; reset(); rememberTarget(source)
+                    status = "Saved ${changes.size} AI changes for review; nothing uploaded"
+                }
+            }) { Text("Stage changes") } },
+            dismissButton = { TextButton(onClick = { proposedChanges = null }) { Text("Cancel") } }
+        )
     }
 
     if (confirmClearWorkspace) AlertDialog(
@@ -281,6 +310,12 @@ internal fun GitHubPanel(
                         }
                     }
                     Button(enabled = !busy && !dirty, onClick = { onAsk(contextFiles) }) { Text("Ask AI about selected files") }
+                    TextButton(enabled = !busy && !dirty && cacheError == null && githubFullContextFits(contextFiles), onClick = { onAskEdit(contextFiles) }) { Text("Prepare multi-file edit prompt") }
+                    if (!githubFullContextFits(contextFiles)) Text("Multi-file edits need complete context. Select fewer or smaller files.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(enabled = !busy && !dirty && cacheError == null && latestAssistantReply != null, onClick = {
+                        try { proposedChanges = githubChangesFromReply(requireNotNull(latestAssistantReply), contextFiles, staged) }
+                        catch (e: Exception) { status = e.message ?: "Invalid multi-file edit" }
+                    }) { Text("Review latest AI change set") }
                 }
                 publishedReview?.let { review ->
                     Text("Published review", style = MaterialTheme.typography.titleMedium)
@@ -426,9 +461,9 @@ internal fun GitHubPanel(
                 file?.let { selected ->
                     Text("Editing ${selected.path}", style = MaterialTheme.typography.titleMedium)
                     TextButton(enabled = !dirty && !busy, onClick = { onAsk(listOf(selected.copy(text = editor))) }) { Text("Ask AI about this file") }
-                    TextButton(enabled = !busy && cacheError == null, onClick = {
+                    TextButton(enabled = !busy && !dirty && cacheError == null && selected.sha != null, onClick = {
                         request {
-                            onContextFiles(addGitHubContext(contextFiles, selected.copy(text = editor)))
+                            onContextFiles(addGitHubContext(contextFiles, selected))
                             status = "Added and saved file to AI context"
                         }
                     }) { Text("Add to AI context") }

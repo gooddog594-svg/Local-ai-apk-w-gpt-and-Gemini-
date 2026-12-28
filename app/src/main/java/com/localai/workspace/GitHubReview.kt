@@ -142,3 +142,48 @@ internal class GitHubReviewPublisher(private val transport: GitHubTransport) {
         return value
     }
 }
+
+/** Check that a context excerpt actually contains the original full Git blob before staging AI edits. */
+internal fun githubBlobSha(text: String): String {
+    val bytes = validateGitHubText(text)
+    val digest = java.security.MessageDigest.getInstance("SHA-1")
+    digest.update("blob ${bytes.size}\u0000".toByteArray(Charsets.UTF_8))
+    return digest.digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+}
+
+internal fun githubFullContextFits(files: List<GitHubFile>, maxChars: Int = 4000): Boolean {
+    if (files.isEmpty() || files.size > GITHUB_CONTEXT_LIMIT) return false
+    val each = maxChars / files.size
+    return files.all { file ->
+        val header = "${file.target.repository} · ${file.target.branch}\nFile: ${file.path}\n"
+        file.text.length <= (each - header.length - "\n[Excerpt truncated]".length - 2).coerceAtLeast(0)
+    }
+}
+
+/** Only existing selected files may be changed; no inferred paths, commands or automatic network writes. */
+internal fun githubChangesFromReply(reply: String, context: List<GitHubFile>, staged: List<GitHubStagedFile>): List<GitHubStagedFile> {
+    val block = githubReplacementFromReply(reply) ?: throw IllegalArgumentException("Expected one complete fenced JSON block")
+    val root = JSONObject(block)
+    require(root.keys().asSequence().toSet() == setOf("changes")) { "Expected a JSON object containing only changes" }
+    val changes = root.getJSONArray("changes")
+    require(changes.length() in 1..GITHUB_CONTEXT_LIMIT) { "Select up to $GITHUB_CONTEXT_LIMIT file changes" }
+    require(context.isNotEmpty() && context.map { it.target }.distinct().size == 1) { "Select context from one repository branch" }
+    require(githubFullContextFits(context)) { "Selected files exceed the full AI context budget. Use fewer or smaller files." }
+    val result = mutableListOf<GitHubStagedFile>()
+    var combined = staged
+    for (i in 0 until changes.length()) {
+        val item = changes.getJSONObject(i)
+        require(item.keys().asSequence().toSet() == setOf("path", "content")) { "Each change must contain only path and content" }
+        val path = item.getString("path")
+        val original = context.singleOrNull { it.path == path } ?: throw IllegalArgumentException("File is not in selected context: $path")
+        require(original.sha != null && original.sha.equals(githubBlobSha(original.text), ignoreCase = true)) {
+            "Pull the complete original file and add it to context again: $path"
+        }
+        require(combined.none { it.original.target == original.target && it.original.path == path }) { "Remove the existing staged change before applying another: $path" }
+        val replacement = item.getString("content")
+        val change = GitHubStagedFile(original, replacement)
+        combined = stageGitHubFile(combined, change)
+        result.add(change)
+    }
+    return result
+}
