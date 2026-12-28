@@ -27,6 +27,17 @@ internal object McpProtocol {
         return request(id, method, params)
     }
 
+    fun readResource(id: Int, uri: String): JSONObject {
+        require(uri.isNotBlank() && uri.length <= 4096 && uri.none { it.isISOControl() })
+        return request(id, "resources/read", JSONObject().put("uri", uri))
+    }
+
+    fun getPrompt(id: Int, name: String, arguments: JSONObject): JSONObject {
+        require(name.isNotBlank() && name.length <= 128 && name.none { it.isISOControl() })
+        require(arguments.toString().toByteArray(Charsets.UTF_8).size <= 8192)
+        return request(id, "prompts/get", JSONObject().put("name", name).put("arguments", arguments))
+    }
+
     /** Constructs a request only. The caller must obtain approval before sending it. */
     fun callTool(id: Int, name: String, arguments: JSONObject): JSONObject {
         require(name.isNotBlank() && name.length <= 128 && name.none { it.isISOControl() }) { "Invalid MCP tool name" }

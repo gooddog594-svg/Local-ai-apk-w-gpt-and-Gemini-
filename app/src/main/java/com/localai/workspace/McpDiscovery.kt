@@ -140,8 +140,28 @@ internal class McpDiscovery(
         return McpToolResult.parse(proposal.name, response)
     }
 
-    /** Capability-aware discovery. Optional catalogs cannot invalidate an otherwise usable tool catalog. */
-    fun discover(includeExtras: Boolean = true): JSONObject {
+    /** Retrieve only the explicitly reviewed catalog item, after a fresh metadata check. */
+    fun fetchReviewedContext(review: McpContextReview): McpContextResult {
+        require(review.endpoint == url.toExternalForm()) { "Server changed" }
+        val capabilities = initializeSession()
+        val catalog = when (review.kind) {
+            "resources" -> {
+                require(capabilities.optJSONObject("resources") != null)
+                listCatalog("resources", 11, McpProtocol::listResources)
+            }
+            "prompts" -> {
+                require(capabilities.optJSONObject("prompts") != null)
+                listCatalog("prompts", 27, McpProtocol::listPrompts)
+            }
+            else -> error("Unsupported context catalog")
+        }
+        review.checkCatalog(catalog)
+        discoveryDeadline = System.nanoTime() + 30_000_000_000L
+        val response = McpProtocol.result(post(JSONObject(review.requestJson)), 40)
+        return McpContextResult.parse(review, response)
+    }
+
+    private fun initializeSession(): JSONObject {
         session = null
         version = null
         discoveryDeadline = System.nanoTime() + 45_000_000_000L
@@ -150,6 +170,12 @@ internal class McpDiscovery(
         version = "2025-03-26"
         val capabilities = initialized.getJSONObject("capabilities")
         post(McpProtocol.initialized(), notification = true)
+        return capabilities
+    }
+
+    /** Capability-aware discovery. Optional catalogs cannot invalidate an otherwise usable tool catalog. */
+    fun discover(includeExtras: Boolean = true): JSONObject {
+        val capabilities = initializeSession()
         val output = JSONObject().put("tools", JSONArray())
         if (capabilities.optJSONObject("tools") != null) {
             val tools = listCatalog("tools", 2, McpProtocol::listTools)

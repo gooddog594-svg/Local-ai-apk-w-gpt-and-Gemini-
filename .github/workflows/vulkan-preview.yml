@@ -125,10 +125,10 @@ jobs:
           TARGET_SHA: ${{ github.sha }}
         run: |
           sha256sum -c SHA256SUMS.txt
-          if gh release view v0.5.15-vulkan-preview --repo "$GH_REPO" >/dev/null 2>&1; then
+          if gh release view v0.5.16-vulkan-preview --repo "$GH_REPO" >/dev/null 2>&1; then
             exit 0
           fi
-          if gh release create v0.5.15-vulkan-preview Local-AI-vulkan-experimental.apk SHA256SUMS.txt --target "$TARGET_SHA" --prerelease --title "v0.5.15 Experimental Vulkan preview" --notes "Unified ARM64 local and online developer APK for Android API 28+. GPU acceleration is off by default; enable it in Options and select 4, 8, 16 or all requested layers. Includes memory headroom and CPU fallback, resident model status, and interrupted GPU operation recovery. This prerelease requires Android Vulkan compilation and software Vulkan JNI model smoke tests. It does not verify physical Android GPU performance, full-layer offload, or NPU support. The standard CPU preview is published separately."; then
+          if gh release create v0.5.16-vulkan-preview Local-AI-vulkan-experimental.apk SHA256SUMS.txt --target "$TARGET_SHA" --prerelease --title "v0.5.16 Experimental Vulkan preview" --notes "Unified ARM64 local and online developer APK for Android API 28+. GPU acceleration is off by default; enable it in Options and select 4, 8, 16 or all requested layers. Includes the MCP preview, memory headroom and CPU fallback, resident model status, and interrupted GPU operation recovery. This prerelease requires Android Vulkan compilation and software Vulkan JNI model smoke tests. It does not verify physical Android GPU performance, full-layer offload, or NPU support. The standard CPU preview is published separately."; then
             exit 0
           fi
-          gh release view v0.5.15-vulkan-preview --repo "$GH_REPO" >/dev/null
+          gh release view v0.5.16-vulkan-preview --repo "$GH_REPO" >/dev/null

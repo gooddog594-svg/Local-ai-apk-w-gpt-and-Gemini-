@@ -74,6 +74,12 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
     var trustedApproval by remember(discoveryResult, selectedTools, proposalText, reviewText) { mutableStateOf(false) }
     var toolResult by remember(discoveryResult, selectedTools, proposalText) { mutableStateOf<McpToolResult?>(null) }
     var executing by remember { mutableStateOf(false) }
+    var contextKind by remember(discoveryResult) { mutableStateOf("") }
+    var contextItem by remember(discoveryResult) { mutableStateOf<org.json.JSONObject?>(null) }
+    var contextArgs by remember(discoveryResult, contextItem) { mutableStateOf("{}") }
+    var contextReview by remember(discoveryResult, contextItem, contextArgs) { mutableStateOf<McpContextReview?>(null) }
+    var contextApproved by remember(contextReview) { mutableStateOf(false) }
+    var contextResult by remember(discoveryResult, contextItem, contextArgs) { mutableStateOf<McpContextResult?>(null) }
     var importing by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -176,14 +182,83 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                         catch (_: Exception) { discoveryError = "Discovery failed. Check HTTPS endpoint and JSON MCP compatibility." }
                         finally { discoveryBusy = false }
                     }
-                }) { Text(if (executing) "Running approved tool…" else if (discoveryBusy) "Connecting…" else "Discover server") }
+                }) { Text(if (executing) "Approved request in progress…" else if (discoveryBusy) "Connecting…" else "Discover server") }
                 if (discoveryError.isNotEmpty()) Text(discoveryError, color = MaterialTheme.colorScheme.error)
                 discoveryResult?.let { result ->
                     val tools = result.getJSONArray("tools")
                     Text("Discovered tools: " + tools.length())
-                    McpCatalogPreview(result, "resources", "Resources", "uri")
+                    val selectContext: (String, org.json.JSONObject) -> Unit = { kind, item ->
+                        contextKind = kind
+                        contextItem = item
+                        contextReview = null
+                        contextApproved = false
+                        contextResult = null
+                        discoveryError = ""
+                    }
+                    McpCatalogPreview(result, "resources", "Resources", "uri", !discoveryBusy, selectContext)
                     McpCatalogPreview(result, "resourceTemplates", "Resource templates", "uriTemplate")
-                    McpCatalogPreview(result, "prompts", "Prompts")
+                    McpCatalogPreview(result, "prompts", "Prompts", enabled = !discoveryBusy, onSelect = selectContext)
+                    contextItem?.let { item ->
+                        Text("Selected context: " + item.optString("name").take(128), style = MaterialTheme.typography.titleSmall)
+                        if (contextKind == "prompts") OutlinedTextField(
+                            enabled = !discoveryBusy, value = contextArgs,
+                            onValueChange = { contextArgs = it.take(8192) },
+                            label = { Text("Prompt arguments (JSON object of strings)") }, maxLines = 4
+                        )
+                        TextButton(enabled = !discoveryBusy, onClick = {
+                            try {
+                                contextResult = null
+                                contextApproved = false
+                                contextReview = McpContextReview.prepare(java.net.URL(endpoint).toExternalForm(), contextKind, item, contextArgs)
+                                discoveryError = ""
+                            } catch (_: Exception) {
+                                contextReview = null
+                                discoveryError = "Invalid context metadata or prompt arguments."
+                            }
+                        }) { Text("Review context request") }
+                    }
+                    contextReview?.let { review ->
+                        Text("Exact context request (sent only on approval)")
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(review.preview(), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Row {
+                            Checkbox(checked = contextApproved, enabled = !discoveryBusy, onCheckedChange = { contextApproved = it })
+                            Text("I trust this server and approve this context request.")
+                        }
+                        Button(enabled = contextApproved && !discoveryBusy, onClick = {
+                            val target = endpoint
+                            val token = bearerToken
+                            contextApproved = false
+                            contextReview = null
+                            contextResult = null
+                            discoveryError = ""
+                            discoveryBusy = true
+                            executing = true
+                            scope.launch {
+                                try {
+                                    contextResult = withContext(Dispatchers.IO) {
+                                        McpDiscovery(target, token).fetchReviewedContext(review)
+                                    }
+                                } catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { discoveryError = "Context retrieval failed. Review metadata and try again if appropriate." }
+                                finally {
+                                    discoveryBusy = false
+                                    executing = false
+                                }
+                            }
+                        }) { Text("Retrieve approved context once") }
+                    }
+                    contextResult?.let { output ->
+                        Text("Retrieved context (untrusted text)", style = MaterialTheme.typography.titleSmall)
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(output.text.ifBlank { "(No text returned)" }, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (output.omitted) Text("Some content was omitted or truncated.")
+                        if (onPrepareChat != null) TextButton(enabled = !discoveryBusy, onClick = { onPrepareChat(output.chatDraft()) }) {
+                            Text("Add context to chat draft")
+                        }
+                    }
                     result.optJSONArray("catalogWarnings")?.let { warnings ->
                         for (i in 0 until warnings.length()) Text(warnings.getString(i), color = MaterialTheme.colorScheme.error)
                     }
@@ -293,7 +368,8 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
 
 /** Metadata only; URI strings are displayed, never opened or fetched automatically. */
 @Composable
-private fun McpCatalogPreview(catalog: org.json.JSONObject, key: String, title: String, uriKey: String? = null) {
+private fun McpCatalogPreview(catalog: org.json.JSONObject, key: String, title: String, uriKey: String? = null,
+    enabled: Boolean = true, onSelect: ((String, org.json.JSONObject) -> Unit)? = null) {
     val entries = catalog.optJSONArray(key) ?: return
     var visible by remember(catalog, key) { mutableStateOf(0) }
     Text("$title: ${entries.length()}", style = MaterialTheme.typography.titleSmall)
@@ -308,6 +384,7 @@ private fun McpCatalogPreview(catalog: org.json.JSONObject, key: String, title: 
         if (uriKey != null) Text(item.optString(uriKey).take(300), style = MaterialTheme.typography.bodySmall)
         val description = item.optString("description").take(500)
         if (description.isNotBlank()) Text(description, style = MaterialTheme.typography.bodySmall)
+        if (onSelect != null) TextButton(enabled = enabled, onClick = { onSelect(key, item) }) { Text("Select for review") }
         if (key == "prompts") {
             item.optJSONArray("arguments")?.let { args ->
                 for (j in 0 until minOf(args.length(), 16)) {
@@ -321,5 +398,5 @@ private fun McpCatalogPreview(catalog: org.json.JSONObject, key: String, title: 
     if (visible > 0 && visible < entries.length()) {
         TextButton(onClick = { visible = minOf(visible + 10, entries.length()) }) { Text("Show 10 more") }
     }
-    if (visible > 0) Text("Metadata preview only; contents have not been retrieved.", style = MaterialTheme.typography.bodySmall)
+    if (visible > 0) Text("Catalog metadata only; selecting an item does not retrieve contents.", style = MaterialTheme.typography.bodySmall)
 }
