@@ -29,6 +29,21 @@ class McpSseTest {
         assertTrue(runCatching { parse("x".repeat(1024 * 1024 + 1)) }.isFailure)
     }
 
+    @Test fun interruptedStreamStopsBeforeReading() {
+        val input = ByteArrayInputStream("data: {}\n\n".toByteArray())
+        val available = input.available()
+        try {
+            Thread.currentThread().interrupt()
+            val failure = runCatching {
+                McpSse.readResponse(input, 7, System.nanoTime() + 5_000_000_000L)
+            }.exceptionOrNull()
+            assertTrue(failure is java.io.InterruptedIOException)
+            assertEquals(available, input.available())
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
     @Test fun rejectsExpiredDeadline() {
         assertTrue(runCatching {
             McpSse.readResponse(ByteArrayInputStream("data: {}\n\n".toByteArray()), 7, System.nanoTime() - 1)
