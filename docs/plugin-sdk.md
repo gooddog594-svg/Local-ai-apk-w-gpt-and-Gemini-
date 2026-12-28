@@ -21,7 +21,7 @@ Run the Android unit tests to validate the parser and permission checks.
 
 ## MCP preview (0.5.16)
 
-Open Options → Plugin Hub, enter a trusted HTTPS MCP endpoint, and choose Discover server. The preview uses the 2025-03-26 Streamable HTTP protocol, supports JSON and SSE response bodies (LF, CRLF and CR), closes server-assigned sessions on a best-effort basis, and accepts an optional in-memory bearer token. Tokens are not saved. Catalogs support bounded pagination for tools, resources, resource templates and prompts.
+Open Menu → Plugin Hub, enter a trusted HTTPS MCP endpoint, and choose Discover server. The preview uses the 2025-03-26 Streamable HTTP protocol, supports JSON and SSE response bodies (LF, CRLF and CR), closes server-assigned sessions on a best-effort basis, and accepts an optional in-memory bearer token. Tokens are not saved. Catalogs support bounded pagination for tools, resources, resource templates and prompts.
 
 ### Try a tool
 1. Select a tool and preview the AI instructions; add them to a chat draft if desired.

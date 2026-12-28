@@ -34,7 +34,7 @@ Use Default branch or Find branches to select the source, and inspect recent com
 
 ## MCP preview
 
-Open **Menu → Options → Plugin Hub** to add a trusted HTTPS MCP server. Server addresses can be saved; optional bearer credentials remain in memory only. Discover tools, resources, resource templates and prompts. Tool and context requests require explicit review of the endpoint, selected metadata and exact arguments. Read-only tool execution is limited to servers that explicitly declare read-only, non-destructive and closed-world hints; these declarations are not guarantees. No AI reply automatically invokes a tool.
+Open **Menu → Plugin Hub** to add a trusted HTTPS MCP server. Server addresses can be saved; optional bearer credentials remain in memory only. Discover tools, resources, resource templates and prompts. Tool and context requests require explicit review of the endpoint, selected metadata and exact arguments. Read-only tool execution is limited to servers that explicitly declare read-only, non-destructive and closed-world hints; these declarations are not guarantees. No AI reply automatically invokes a tool.
 
 Review text results before optionally adding them to your existing chat draft. No content is automatically sent to a model, and no resource URI is opened directly. Resource templates are listed but not expanded. The preview supports the pinned 2025-03-26 HTTPS Streamable HTTP protocol, not all MCP deployments.
 
