@@ -34,15 +34,15 @@ internal class McpDiscovery(endpoint: String, private val bearerToken: String = 
                 return ""
             }
             require(code == 200) { "MCP HTTP status $code" }
-            require(connection.contentType?.substringBefore(';')?.trim()?.equals("application/json", true) == true) {
-                "Only JSON MCP responses are supported; streaming is not implemented"
-            }
+            val media = connection.contentType?.substringBefore(';')?.trim()?.lowercase(java.util.Locale.ROOT)
+            require(media == "application/json" || media == "text/event-stream") { "Unsupported MCP response type" }
             connection.getHeaderField("Mcp-Session-Id")?.let {
                 require(it.length in 1..256 && it.all { ch -> ch.code in 33..126 })
                 require(session == null || session == it)
                 session = it
             }
             return connection.inputStream.use { input ->
+                if (media == "text/event-stream") return@use readEventResponse(input, body.getInt("id"))
                 val output = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
                 while (true) {
@@ -54,6 +54,39 @@ internal class McpDiscovery(endpoint: String, private val bearerToken: String = 
                 Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(output.toByteArray())).toString()
             }
         } finally { connection.disconnect() }
+    }
+
+    /** Bounded SSE parsing, returning as soon as the matching JSON-RPC response arrives. */
+    private fun readEventResponse(input: java.io.InputStream, id: Int): String {
+        val stream = input.buffered()
+        val line = java.io.ByteArrayOutputStream()
+        val data = StringBuilder()
+        var count = 0
+        val deadline = android.os.SystemClock.elapsedRealtime() + 30000
+        while (count < 1024 * 1024) {
+            require(android.os.SystemClock.elapsedRealtime() < deadline) { "MCP stream deadline exceeded" }
+            val byte = stream.read()
+            if (byte < 0) break
+            count++
+            if (byte != 10) {
+                line.write(byte)
+                continue
+            }
+            val text = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(line.toByteArray())).toString().removeSuffix("\r")
+            line.reset()
+            if (text.isEmpty()) {
+                if (data.isNotEmpty()) {
+                    val raw = data.toString()
+                    data.setLength(0)
+                    val message = JSONObject(raw)
+                    if (message.opt("id") == id && !message.has("method")) return raw
+                }
+            } else if (text.startsWith("data:")) {
+                if (data.isNotEmpty()) data.append('\n')
+                data.append(text.substring(5).removePrefix(" "))
+            }
+        }
+        throw IllegalStateException("MCP stream ended without a matching response")
     }
 
     /** Returns up to eight pages; callers must display it as untrusted metadata. */
