@@ -67,6 +67,8 @@ internal fun PluginHubPanel(onClose: () -> Unit) {
     var discoveryBusy by remember { mutableStateOf(false) }
     var discoveryResult by remember { mutableStateOf<org.json.JSONObject?>(null) }
     var discoveryError by remember { mutableStateOf("") }
+    var selectedTools by remember(discoveryResult) { mutableStateOf(emptySet<Int>()) }
+    var promptPreview by remember(discoveryResult, selectedTools) { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -176,11 +178,25 @@ internal fun PluginHubPanel(onClose: () -> Unit) {
                     Text("Discovered tools: " + tools.length())
                     for (i in 0 until tools.length()) {
                         val tool = tools.optJSONObject(i) ?: continue
-                        Text(tool.optString("name").take(128))
+                        Row {
+                            Checkbox(checked = i in selectedTools, enabled = i in selectedTools || selectedTools.size < 16,
+                                onCheckedChange = { checked -> selectedTools = if (checked) selectedTools + i else selectedTools - i })
+                            Text(tool.optString("name").take(128))
+                        }
                         Text(tool.optString("description").take(500), style = MaterialTheme.typography.bodySmall)
                     }
                     if (result.has("nextCursor")) Text("Discovery reached the page limit; more tools may exist.")
-                    Text("Discovery only. Tools cannot execute yet.")
+                    Button(enabled = selectedTools.isNotEmpty(), onClick = {
+                        try {
+                            promptPreview = McpAiProposal.instruction(selectedTools.sorted().map { tools.getJSONObject(it) })
+                            discoveryError = ""
+                        } catch (_: Exception) { discoveryError = "Selected tool metadata is invalid or too large." }
+                    }) { Text("Preview AI tool instructions") }
+                    if (promptPreview.isNotEmpty()) {
+                        Text("Review only. Nothing is sent to an AI provider.")
+                        Text(promptPreview, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("Discovery and AI instruction preview only. Tools cannot execute yet.")
                 }
                 HorizontalDivider()
                 Text("Saved plugin metadata (${saved.size}/32)")
