@@ -1,13 +1,23 @@
 package com.localai.workspace
 
+/** Requested model layers, not a guarantee of actual GPU compute placement. */
+enum class GpuOffloadProfile(val layerCap: Int, val extraHeadroomMiB: Long, val label: String) {
+    LOW(4, 512, "4 layers"),
+    BALANCED(8, 512, "8 layers"),
+    HIGH(16, 1024, "16 layers"),
+    FULL(1024, 1536, "All layers requested");
+
+    companion object {
+        fun fromSaved(value: String?): GpuOffloadProfile = entries.firstOrNull { it.name == value } ?: BALANCED
+    }
+}
+
 /** Conservative experimental Vulkan eligibility on shared-memory Android GPUs.
  * This is a planning heuristic, not a measurement of VRAM or actual GPU placement.
  */
 internal object GpuLoadPolicy {
     private const val MIB = 1024L * 1024
     private const val MAX_MODEL_BYTES = 1024 * MIB
-    private const val EXTRA_GPU_HEADROOM = 512 * MIB
-    private const val INITIAL_GPU_LAYERS = 8
 
     enum class Reason(val description: String) {
         ELIGIBLE("Eligible"),
@@ -24,7 +34,8 @@ internal object GpuLoadPolicy {
     data class Decision(val layers: Int, val reason: Reason)
 
     fun decide(buildEnabled: Boolean, vulkanAdvertised: Boolean, modelBytes: Long,
-        budget: MemoryBudget, cpuCount: Int, profile: LocalMemoryProfile): Decision {
+        budget: MemoryBudget, cpuCount: Int, profile: LocalMemoryProfile,
+        offload: GpuOffloadProfile = GpuOffloadProfile.BALANCED): Decision {
         fun reject(reason: Reason) = Decision(0, reason)
         if (!buildEnabled) return reject(Reason.DISABLED)
         if (!vulkanAdvertised) return reject(Reason.NO_VULKAN)
@@ -35,11 +46,12 @@ internal object GpuLoadPolicy {
         val cpuPlan = LocalModelPlanner.choose(modelBytes, budget, cpuCount, profile)
             ?: return reject(Reason.CPU_PLAN_UNAVAILABLE)
         val peak = LocalModelPlanner.estimatedBytes(modelBytes, cpuPlan.contextTokens)
-        return if (budget.fits(peak + EXTRA_GPU_HEADROOM)) Decision(INITIAL_GPU_LAYERS, Reason.ELIGIBLE)
+        return if (budget.fits(peak + offload.extraHeadroomMiB * MIB)) Decision(offload.layerCap, Reason.ELIGIBLE)
             else reject(Reason.EXTRA_HEADROOM)
     }
 
     fun layers(buildEnabled: Boolean, vulkanAdvertised: Boolean, modelBytes: Long,
-        budget: MemoryBudget, cpuCount: Int, profile: LocalMemoryProfile): Int =
-        decide(buildEnabled, vulkanAdvertised, modelBytes, budget, cpuCount, profile).layers
+        budget: MemoryBudget, cpuCount: Int, profile: LocalMemoryProfile,
+        offload: GpuOffloadProfile = GpuOffloadProfile.BALANCED): Int =
+        decide(buildEnabled, vulkanAdvertised, modelBytes, budget, cpuCount, profile, offload).layers
 }
