@@ -102,6 +102,15 @@ internal class McpDiscovery(endpoint: String, private val bearerToken: String = 
             .put("inputSchema", schema)
     }
 
+    /** Recheck reviewed metadata against a fresh session without executing any tool. */
+    fun revalidateReview(proposal: McpAiProposal, reviewed: JSONObject): JSONObject {
+        require(reviewed.getString("endpoint") == url.toExternalForm()) { "Server changed" }
+        val current = prepareReview(proposal, discover())
+        require(current.getJSONObject("request").toString() == reviewed.getJSONObject("request").toString()) { "Request changed" }
+        require(current.getJSONObject("inputSchema").toString() == reviewed.getJSONObject("inputSchema").toString()) { "Tool schema changed; review again" }
+        return current
+    }
+
     /** Returns up to eight pages; callers must display it as untrusted metadata. */
     fun discover(): JSONObject {
         session = null
