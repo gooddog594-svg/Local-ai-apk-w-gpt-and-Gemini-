@@ -66,6 +66,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
         servers = next
     }
     var discoveryBusy by remember { mutableStateOf(false) }
+    var mcpJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var discoveryResult by remember { mutableStateOf<org.json.JSONObject?>(null) }
     var discoveryError by remember { mutableStateOf("") }
     var selectedTools by remember(discoveryResult) { mutableStateOf(emptySet<Int>()) }
@@ -176,7 +177,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     discoveryBusy = true
                     discoveryResult = null
                     discoveryError = ""
-                    scope.launch {
+                    mcpJob = scope.launch {
                         try {
                             discoveryResult = runInterruptible(Dispatchers.IO) { McpDiscovery(target, token).discover() }
                         } catch (e: CancellationException) { throw e }
@@ -184,6 +185,10 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                         finally { discoveryBusy = false }
                     }
                 }) { Text(if (executing) "Approved request in progress…" else if (discoveryBusy) "Connecting…" else "Discover server") }
+                if (discoveryBusy) TextButton(onClick = {
+                    mcpJob?.cancel()
+                    discoveryError = "Cancellation requested. A dispatched server request may already have completed."
+                }) { Text("Cancel MCP request") }
                 if (discoveryError.isNotEmpty()) Text(discoveryError, color = MaterialTheme.colorScheme.error)
                 discoveryResult?.let { result ->
                     val tools = result.getJSONArray("tools")
@@ -236,7 +241,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             discoveryError = ""
                             discoveryBusy = true
                             executing = true
-                            scope.launch {
+                            mcpJob = scope.launch {
                                 try {
                                     contextResult = runInterruptible(Dispatchers.IO) {
                                         McpDiscovery(target, token).fetchReviewedContext(review)
@@ -327,7 +332,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                                     discoveryError = ""
                                     discoveryBusy = true
                                     executing = true
-                                    scope.launch {
+                                    mcpJob = scope.launch {
                                         try {
                                             toolResult = runInterruptible(Dispatchers.IO) {
                                                 McpDiscovery(target, token).executeReviewedReadOnly(proposal, reviewed)
