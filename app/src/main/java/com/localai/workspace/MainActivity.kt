@@ -47,6 +47,7 @@ class MainActivity: ComponentActivity() {
   store = ChatStore(applicationContext).apply { setWriteAheadLoggingEnabled(true) }
   val app = applicationContext
   val prefs = getSharedPreferences("workspace", MODE_PRIVATE)
+  val recoveredGpu = BuildConfig.VULKAN_ENABLED && AndroidGpuJournal.get(app).recoverOnStartup()
   residentSession = ResidentModelSession {
    AndroidResidentBackend(app, LocalMemoryProfile.fromSaved(prefs.getString("local_memory_profile", null)),
     BuildConfig.VULKAN_ENABLED && prefs.getBoolean("experimental_vulkan", false))
@@ -339,7 +340,7 @@ class MainActivity: ComponentActivity() {
      } catch (e: CancellationException) { throw e }
      catch (e: Exception) { status = "Could not restore model library" }
     }
-    LaunchedEffect(Unit) { try { messages = withContext(Dispatchers.IO) { store.load() }; status = "Saved workspace loaded" } catch(e: Exception) { status = "Could not load: ${e.message}" } finally { busy = false } }
+    LaunchedEffect(Unit) { try { messages = withContext(Dispatchers.IO) { store.load() }; status = if (recoveredGpu) "GPU disabled after an interrupted operation · CPU mode is available. Re-enable Vulkan in Options to retry." else "Saved workspace loaded" } catch(e: Exception) { status = "Could not load: ${e.message}" } finally { busy = false } }
     var downloadEntry by remember { mutableStateOf<CatalogModel?>(null) }
     var downloadFilename by remember { mutableStateOf("") }
     var downloadPercent by remember { mutableStateOf<Int?>(null) }
