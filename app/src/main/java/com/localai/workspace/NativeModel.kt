@@ -74,7 +74,7 @@ class NativeModel : AutoCloseable {
         if (layers > 0) {
             try {
                 val options = loadAdaptiveAttempt(file, androidContext, profile, before, cpus, layers)
-                backendDescription = "Vulkan offload requested ($layers layers)"
+                backendDescription = "Vulkan model buffers allocated ($layers layers requested)"
                 return options
             } catch (e: IllegalStateException) {
                 // Only retry a normal loader/context rejection, not Java OOM,
