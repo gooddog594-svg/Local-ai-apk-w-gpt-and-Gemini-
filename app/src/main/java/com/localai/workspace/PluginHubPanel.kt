@@ -58,6 +58,7 @@ internal fun PluginHubPanel(onClose: () -> Unit) {
     val serverPrefs = remember { context.getSharedPreferences("mcp_servers", android.content.Context.MODE_PRIVATE) }
     var servers by remember { mutableStateOf(serverPrefs.getStringSet("endpoints", emptySet())?.toSet() ?: emptySet()) }
     var endpoint by remember { mutableStateOf("") }
+    var bearerToken by remember { mutableStateOf("") }
     fun saveServers(next: Set<String>) {
         if (next.size > 16) return
         serverPrefs.edit().putStringSet("endpoints", next.toSet()).apply()
@@ -128,6 +129,7 @@ internal fun PluginHubPanel(onClose: () -> Unit) {
                 Text("Connect to a trusted HTTPS server. Only initialization and tool listing are sent; no chat or files are shared.")
                 OutlinedTextField(value = endpoint, onValueChange = {
                     endpoint = it.take(2048)
+                    bearerToken = ""
                     discoveryResult = null
                     discoveryError = ""
                 }, enabled = !discoveryBusy, label = { Text("HTTPS MCP endpoint") }, singleLine = true)
@@ -143,20 +145,26 @@ internal fun PluginHubPanel(onClose: () -> Unit) {
                     Row {
                         TextButton(enabled = !discoveryBusy, onClick = {
                             endpoint = server
+                            bearerToken = ""
                             discoveryResult = null
                             discoveryError = ""
                         }) { Text("Select") }
                         TextButton(enabled = !discoveryBusy, onClick = { saveServers(servers - server) }) { Text("Remove") }
                     }
                 }
+                OutlinedTextField(value = bearerToken, onValueChange = { bearerToken = it.take(8192); discoveryResult = null },
+                    enabled = !discoveryBusy, label = { Text("Optional access token") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                Text("Token is kept in memory only and cleared when switching servers.")
                 Button(enabled = !discoveryBusy && endpoint.startsWith("https://"), onClick = {
                     val target = endpoint
+                    val token = bearerToken
                     discoveryBusy = true
                     discoveryResult = null
                     discoveryError = ""
                     scope.launch {
                         try {
-                            discoveryResult = withContext(Dispatchers.IO) { McpDiscovery(target).discover() }
+                            discoveryResult = withContext(Dispatchers.IO) { McpDiscovery(target, token).discover() }
                         } catch (e: CancellationException) { throw e }
                         catch (_: Exception) { discoveryError = "Discovery failed. Check HTTPS endpoint and JSON MCP compatibility." }
                         finally { discoveryBusy = false }
