@@ -87,10 +87,19 @@ class MainActivity: ComponentActivity() {
        6 -> "Shutdown"
        else -> "Unknown"
       } else "Unavailable"
-      val ram = MemoryMonitor.snapshot(applicationContext)
+      var ram by remember { mutableStateOf(MemoryMonitor.snapshot(applicationContext)) }
+      var pss by remember { mutableStateOf(android.os.Debug.getPss()) }
+      LaunchedEffect(Unit) {
+       while (true) {
+        val sample = withContext(Dispatchers.IO) { MemoryMonitor.snapshot(applicationContext) to android.os.Debug.getPss() }
+        ram = sample.first
+        pss = sample.second
+        kotlinx.coroutines.delay(2000)
+       }
+      }
       Text("Thermal status: $thermal")
       Text("Available system RAM: %.2f GiB".format(ram.availableBytes / 1073741824.0))
-      Text("App memory (PSS): %.1f MiB".format(android.os.Debug.getPss() / 1024.0))
+      Text("App memory (PSS): %.1f MiB".format(pss / 1024.0))
       Text("Local model: " + if (residentSession.loadedPath != null) "Loaded" else "Not loaded")
      } },
      confirmButton = { TextButton(onClick = { showStatus = false }) { Text("Close") } })
