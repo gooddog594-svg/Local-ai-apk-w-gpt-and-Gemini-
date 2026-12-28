@@ -115,6 +115,10 @@ class NativeModel : AutoCloseable {
             var failure: Exception? = null
             for (options in candidates) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException("Model loading cancelled")
+                // Other apps may consume RAM between attempts. Recheck before each allocation.
+                val current = MemoryMonitor.snapshot(androidContext)
+                if (current.lowMemory) break
+                if (!current.fits(LocalModelPlanner.estimate(0, options.contextTokens, shape.usableBytesPerToken))) continue
                 try {
                     allocateContext(options)
                 } catch (e: IllegalStateException) {
