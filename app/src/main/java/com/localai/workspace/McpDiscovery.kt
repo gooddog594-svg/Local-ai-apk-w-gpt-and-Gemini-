@@ -52,10 +52,10 @@ internal class McpDiscovery(
                 session = it
             }
             return connection.inputStream.use { input ->
-                if (media == "text/event-stream") return@use readEventResponse(input, body.getInt("id"))
+                if (media == "text/event-stream") return@use McpSse.readResponse(input, body.getInt("id"), minOf(discoveryDeadline, System.nanoTime() + 30_000_000_000L))
                 val output = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
-                val deadline = System.nanoTime() + 30_000_000_000L
+                val deadline = minOf(discoveryDeadline, System.nanoTime() + 30_000_000_000L)
                 while (true) {
                     require(System.nanoTime() < deadline) { "MCP response deadline exceeded" }
                     val n = input.read(buffer)
@@ -66,39 +66,6 @@ internal class McpDiscovery(
                 Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(output.toByteArray())).toString()
             }
         } finally { connection.disconnect() }
-    }
-
-    /** Bounded SSE parsing, returning as soon as the matching JSON-RPC response arrives. */
-    private fun readEventResponse(input: java.io.InputStream, id: Int): String {
-        val stream = input.buffered()
-        val line = java.io.ByteArrayOutputStream()
-        val data = StringBuilder()
-        var count = 0
-        val deadline = System.nanoTime() + 30_000_000_000L
-        while (count < 1024 * 1024) {
-            require(System.nanoTime() < deadline) { "MCP stream deadline exceeded" }
-            val byte = stream.read()
-            if (byte < 0) break
-            count++
-            if (byte != 10) {
-                line.write(byte)
-                continue
-            }
-            val text = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(line.toByteArray())).toString().removeSuffix("\r")
-            line.reset()
-            if (text.isEmpty()) {
-                if (data.isNotEmpty()) {
-                    val raw = data.toString()
-                    data.setLength(0)
-                    val message = JSONObject(raw)
-                    if (message.opt("id") == id && !message.has("method")) return raw
-                }
-            } else if (text.startsWith("data:")) {
-                if (data.isNotEmpty()) data.append('\n')
-                data.append(text.substring(5).removePrefix(" "))
-            }
-        }
-        throw IllegalStateException("MCP stream ended without a matching response")
     }
 
     /** Review-only preparation: bind a proposal to a uniquely discovered tool schema. */
@@ -125,7 +92,12 @@ internal class McpDiscovery(
     /** Recheck reviewed metadata against a fresh session without executing any tool. */
     fun revalidateReview(proposal: McpAiProposal, reviewed: JSONObject): JSONObject {
         require(reviewed.getString("endpoint") == url.toExternalForm()) { "Server changed" }
-        val current = prepareReview(proposal, discover(includeExtras = false))
+        return checkReview(proposal, reviewed, discover(includeExtras = false))
+    }
+
+    private fun checkReview(proposal: McpAiProposal, reviewed: JSONObject, discovered: JSONObject): JSONObject {
+        require(reviewed.getString("endpoint") == url.toExternalForm()) { "Server changed" }
+        val current = prepareReview(proposal, discovered)
         require(McpReview.sameReview(reviewed, current)) { "Tool or request changed; review again" }
         return current
     }
@@ -133,32 +105,71 @@ internal class McpDiscovery(
     /** Only call after a fresh, explicit user confirmation of the exact review. */
     fun executeReviewedReadOnly(proposal: McpAiProposal, reviewed: JSONObject): McpToolResult {
         require(McpReview.isEligible(reviewed)) { "Tool does not meet read-only preview policy" }
-        val current = revalidateReview(proposal, reviewed)
-        require(McpReview.isEligible(current))
-        discoveryDeadline = System.nanoTime() + 30_000_000_000L
-        val response = McpProtocol.result(post(current.getJSONObject("request")), 10)
-        return McpToolResult.parse(proposal.name, response)
+        require(reviewed.getString("endpoint") == url.toExternalForm()) { "Server changed" }
+        return withSession { capabilities ->
+            val current = checkReview(proposal, reviewed, discoverInSession(capabilities, includeExtras = false))
+            require(McpReview.isEligible(current))
+            discoveryDeadline = System.nanoTime() + 30_000_000_000L
+            val response = McpProtocol.result(post(current.getJSONObject("request")), 10)
+            McpToolResult.parse(proposal.name, response)
+        }
     }
 
     /** Retrieve only the explicitly reviewed catalog item, after a fresh metadata check. */
     fun fetchReviewedContext(review: McpContextReview): McpContextResult {
         require(review.endpoint == url.toExternalForm()) { "Server changed" }
-        val capabilities = initializeSession()
-        val catalog = when (review.kind) {
-            "resources" -> {
-                require(capabilities.optJSONObject("resources") != null)
-                listCatalog("resources", 11, McpProtocol::listResources)
+        return withSession { capabilities ->
+            val catalog = when (review.kind) {
+                "resources" -> {
+                    require(capabilities.optJSONObject("resources") != null)
+                    listCatalog("resources", 11, McpProtocol::listResources)
+                }
+                "prompts" -> {
+                    require(capabilities.optJSONObject("prompts") != null)
+                    listCatalog("prompts", 27, McpProtocol::listPrompts)
+                }
+                else -> error("Unsupported context catalog")
             }
-            "prompts" -> {
-                require(capabilities.optJSONObject("prompts") != null)
-                listCatalog("prompts", 27, McpProtocol::listPrompts)
-            }
-            else -> error("Unsupported context catalog")
+            review.checkCatalog(catalog)
+            discoveryDeadline = System.nanoTime() + 30_000_000_000L
+            val response = McpProtocol.result(post(JSONObject(review.requestJson)), 40)
+            McpContextResult.parse(review, response)
         }
-        review.checkCatalog(catalog)
-        discoveryDeadline = System.nanoTime() + 30_000_000_000L
-        val response = McpProtocol.result(post(JSONObject(review.requestJson)), 40)
-        return McpContextResult.parse(review, response)
+    }
+
+    /** Release an assigned session even on failed discovery or review. Unsupported DELETE is harmless. */
+    private fun closeSession() {
+        val currentSession = session
+        val currentVersion = version
+        session = null
+        version = null
+        if (currentSession == null || testExchange != null) return
+        var connection: HttpsURLConnection? = null
+        try {
+            val conn = url.openConnection() as HttpsURLConnection
+            connection = conn
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = 3000
+            conn.readTimeout = 3000
+            conn.requestMethod = "DELETE"
+            conn.setRequestProperty("Mcp-Session-Id", currentSession)
+            currentVersion?.let { conn.setRequestProperty("MCP-Protocol-Version", it) }
+            if (bearerToken.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer $bearerToken")
+            // Best effort only: a server may decline client-initiated termination.
+            conn.responseCode
+        } catch (_: Exception) {
+            // Do not replace the outcome of the original request or retry.
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun <T> withSession(block: (JSONObject) -> T): T {
+        try {
+            return block(initializeSession())
+        } finally {
+            closeSession()
+        }
     }
 
     private fun initializeSession(): JSONObject {
@@ -174,8 +185,11 @@ internal class McpDiscovery(
     }
 
     /** Capability-aware discovery. Optional catalogs cannot invalidate an otherwise usable tool catalog. */
-    fun discover(includeExtras: Boolean = true): JSONObject {
-        val capabilities = initializeSession()
+    fun discover(includeExtras: Boolean = true): JSONObject = withSession { capabilities ->
+        discoverInSession(capabilities, includeExtras)
+    }
+
+    private fun discoverInSession(capabilities: JSONObject, includeExtras: Boolean): JSONObject {
         val output = JSONObject().put("tools", JSONArray())
         if (capabilities.optJSONObject("tools") != null) {
             val tools = listCatalog("tools", 2, McpProtocol::listTools)
