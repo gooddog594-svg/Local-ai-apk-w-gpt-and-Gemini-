@@ -66,6 +66,11 @@ jobs:
           test -n "$icd"
           echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
           echo "GGML_VK_VISIBLE_DEVICES=0" >> "$GITHUB_ENV"
+      - name: Test Vulkan buffer evidence parser
+        run: |
+          mkdir -p build/vulkan-smoke
+          c++ -std=c++17 -Wall -Wextra -Werror -Iapp/src/main/cpp scripts/native-smoke/VulkanBufferEvidenceTest.cpp -o build/vulkan-smoke/vulkan-evidence-test
+          build/vulkan-smoke/vulkan-evidence-test
       - name: Build host JNI with Vulkan enabled
         run: |
           vulkaninfo --summary
