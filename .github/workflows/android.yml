@@ -108,12 +108,12 @@ jobs:
           TARGET_SHA: ${{ github.sha }}
         run: |
           sha256sum -c SHA256SUMS.txt
-          if gh release view v0.5.14-preview --repo "$GH_REPO" >/dev/null 2>&1; then
+          if gh release view v0.5.15-preview --repo "$GH_REPO" >/dev/null 2>&1; then
             exit 0
           fi
-          if gh release create v0.5.14-preview Local-AI-w-GPT-and-Gemini.apk SHA256SUMS.txt --target "$TARGET_SHA" --prerelease --title "v0.5.14 Hardware foundations" --notes "Standard unified ARM64 CPU debug APK. Includes model residency and memory tools, GitHub workspace and reviewed multi-file changes, adaptive context and inference statistics. Adds backend status and conservative GPU eligibility, JNI CPU isolation and Vulkan allocation evidence regression checks. Vulkan remains an opt-in developer build in the separate Experimental Vulkan preview workflow; the standard APK does not enable GPU inference. Release waits for Android compilation, lint, unit tests, APK inspection and CPU Qwen2.5/Qwen3.5 JNI smoke tests. Real Android GPU performance, physical-device testing and NPU support remain unverified."; then
+          if gh release create v0.5.15-preview Local-AI-w-GPT-and-Gemini.apk SHA256SUMS.txt --target "$TARGET_SHA" --prerelease --title "v0.5.15 Stable CPU preview" --notes "Standard unified ARM64 APK, Android API 26+. Includes offline model residency, memory management, inference statistics, GitHub workspace, and updated GPU policy and recovery foundations. The separate Vulkan experiment is an opt-in build with GPU recovery and 4/8/16/all-layer request profiles; this standard APK uses CPU inference. Release requires Android compilation, lint, unit tests, packaging checks and real Qwen2.5/Qwen3.5 CPU smoke tests. Physical Android performance remains unverified."; then
             exit 0
           fi
           # Another successful run may have published this exact version in parallel.
           # Treat only an existing release as success; other publishing failures remain failures.
-          gh release view v0.5.14-preview --repo "$GH_REPO" >/dev/null
+          gh release view v0.5.15-preview --repo "$GH_REPO" >/dev/null
