@@ -31,7 +31,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Compile opt-in ARM64 Vulkan APK and run unit tests
-        run: gradle :app:assembleDebug :app:lintDebug :app:testDebugUnitTest -PenableVulkan=true --stacktrace
+        run: gradle :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :app:testDebugUnitTest -PenableVulkan=true --stacktrace
       - name: Verify experimental packaging
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk Local-AI-vulkan-experimental.apk
@@ -43,6 +43,8 @@ jobs:
                   out.write(library)
           PY
           readelf -d liblocalai-vulkan-check.so | grep -F 'libvulkan.so'
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Local-AI-vulkan-experimental.apk > APK-BADGING.txt
+          grep -Fx "sdkVersion:'28'" APK-BADGING.txt
           sha256sum Local-AI-vulkan-experimental.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -50,6 +52,11 @@ jobs:
           path: |
             Local-AI-vulkan-experimental.apk
             SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vulkan-device-smoke-test-arm64
+          path: app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
   software-vulkan-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 80
