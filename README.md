@@ -2,10 +2,9 @@
 
 Android development preview for chatting with imported local GGUF models or configured OpenAI and Gemini APIs in a shared conversation. Online requests require confirmation, valid credentials and a model ID. API access is not guaranteed to be free.
 
-## Build variants
+## Unified ARM64 APK
 
-- **ARM64 native preview:** includes llama.cpp CPU inference and supports compatible decoder-only instruct GGUF models. Import a model, select Local mode, then send a message. Models are mapped from app-private storage and kept loaded between successful requests. Use Load model to warm up the selected model before sending a message, and Unload model to free memory. The app releases the model when switching/deleting models, after genuine inference failure, or when the activity is destroyed. A clean Stop between native decode operations keeps the model loaded. Low RAM blocks new local requests but does not automatically unload a resident model.
-- **Cloud preview:** smaller fallback APK without a native engine. Supports cloud chat and private chat/file storage.
+The standard APK includes both the existing online chat backend and native llama.cpp CPU inference on ARM64 phones. No second installation or model weights are required. Import a compatible GGUF, select Local mode, and use Load model to warm up and Unload model to free memory. The model remains resident between successful requests and clean cancellation. Switching or deleting models, genuine inference failure, or activity destruction can release it. Low RAM blocks new requests without automatically unloading the model. Other CPU architectures are not supported by the standard APK.
 
 The two curated Qwen2.5 0.5B and Qwen3.5 0.8B default Q4 downloads are verified against the same SHA-256 values used in CI. Other filenames have size and GGUF header checks only. No model weights or API keys are bundled. Local generation has no network fallback. The current implementation returns a complete response rather than streaming live tokens. RAM fit is an estimate, not a guarantee.
 
@@ -19,19 +18,21 @@ Open **Menu → GitHub repository**. Enter the repository owner/name and branch,
 
 Public pull works without authentication; private repositories and pushes require an eligible GitHub token with the appropriate repository permissions. Saving the token is optional and uses Android Keystore encryption. The token is sent only as an authorization header to GitHub, never in commits or AI drafts. Models and chat history are not uploaded by this tool. Only selected text files up to 256 KiB are supported. Add up to four files to an AI context basket; excerpts are limited to 4,000 characters total. Stage up to eight changed files for one source branch, review their changed-region previews, and publish a single commit on a new review branch. The app verifies original blob revisions and checks that the source branch did not move while preparing the commit. It never updates the source branch in this mode. After publishing, create a draft or normal pull request with a title and description, after explicit confirmation. The app checks the published branch head first and can open the resulting pull request in your browser. Pull request creation requires the corresponding GitHub repository permission; no automatic merge is performed. The published review and pull request controls remain available until the GitHub panel is dismissed. Staged changes and context are held in memory across chat/repository navigation, but are not persisted across activity or process recreation. Unstaged edits are lost on dismissal. This is GitHub API-based sync, not full Git clone, merge, or a background coding agent.
 
+Use Default branch or Find branches to select the source, and inspect recent commits, open pull requests and workflow status directly from the panel. Each list is bounded to the first page (100 branches, 20 commits, pull requests or workflow runs). Results link to GitHub for full details.
+
 ## Build locally
 
 Install JDK 17, Gradle 8.9, Android SDK 35 and build tools 35.0.0. For the native build, also install Android NDK 27.2.12479018 and CMake 3.22.1.
 
 ```bash
-# Cloud preview
-gradle :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
-# ARM64 preview
+# Unified ARM64 preview (default)
 bash scripts/fetch-llama.sh
-gradle :app:assembleDebug :app:lintDebug :app:testDebugUnitTest -PenableNative=true
+gradle :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
+# Optional cloud-only developer build (not released)
+gradle :app:assembleDebug -PenableNative=false
 ```
 
-GitHub Actions builds both variants and checks APK contents before publishing a milestone preview. These debug APKs are for development, not production signing or distribution.
+GitHub Actions builds the unified ARM64 APK and checks both native and online backend packaging before publishing a milestone preview. These debug APKs are for development, not production signing or distribution.
 
 ## Current limitations
 

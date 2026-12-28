@@ -51,6 +51,10 @@ internal fun validateGitHubText(text: String): ByteArray {
 internal data class GitHubFile(val target: GitHubTarget, val path: String, val sha: String?, val text: String)
 internal data class GitHubEntry(val name: String, val path: String, val directory: Boolean)
 internal data class GitHubCommit(val sha: String, val file: GitHubFile)
+internal data class GitHubBranchInfo(val name: String, val protected: Boolean)
+internal data class GitHubCommitInfo(val sha: String, val title: String)
+internal data class GitHubPrInfo(val number: Int, val title: String, val draft: Boolean)
+internal data class GitHubRunInfo(val id: Long, val name: String, val status: String, val conclusion: String?)
 
 internal interface GitHubTransport {
     fun request(method: String, path: String, body: JSONObject? = null): String
@@ -111,6 +115,48 @@ internal class GitHubHttpsTransport(private val token: String?) : GitHubTranspor
 }
 
 internal class GitHubRepository(private val transport: GitHubTransport) {
+    fun defaultBranch(repository: String): String {
+        val target = GitHubTarget(repository, "main")
+        val branch = JSONObject(transport.request("GET", "/repos/${target.repository}")).getString("default_branch")
+        return GitHubTarget(repository, branch).branch
+    }
+
+    fun branches(repository: String): List<GitHubBranchInfo> {
+        val target = GitHubTarget(repository, "main")
+        val array = JSONArray(transport.request("GET", "/repos/${target.repository}/branches?per_page=100"))
+        return (0 until array.length()).map { index ->
+            val item = array.getJSONObject(index)
+            GitHubBranchInfo(GitHubTarget(repository, item.getString("name")).branch, item.optBoolean("protected"))
+        }
+    }
+
+    fun recentCommits(target: GitHubTarget): List<GitHubCommitInfo> {
+        val array = JSONArray(transport.request("GET", "/repos/${target.repository}/commits?per_page=20&sha=" + encodeGitHubComponent(target.branch)))
+        return (0 until array.length()).map { index ->
+            val item = array.getJSONObject(index)
+            GitHubCommitInfo(checkedSha(item.getString("sha")), item.getJSONObject("commit").getString("message").lineSequence().firstOrNull().orEmpty().take(200))
+        }
+    }
+
+    fun openPullRequests(target: GitHubTarget): List<GitHubPrInfo> {
+        val array = JSONArray(transport.request("GET", "/repos/${target.repository}/pulls?state=open&per_page=20&base=" + encodeGitHubComponent(target.branch)))
+        return (0 until array.length()).mapNotNull { index ->
+            val item = array.getJSONObject(index)
+            val number = item.getInt("number")
+            if (number <= 0) null else GitHubPrInfo(number, item.getString("title").take(200), item.optBoolean("draft"))
+        }
+    }
+
+    fun workflowRuns(target: GitHubTarget): List<GitHubRunInfo> {
+        val array = JSONObject(transport.request("GET", "/repos/${target.repository}/actions/runs?per_page=20&branch=" + encodeGitHubComponent(target.branch))).getJSONArray("workflow_runs")
+        return (0 until array.length()).mapNotNull { index ->
+            val item = array.getJSONObject(index)
+            val id = item.getLong("id")
+            if (id <= 0L) null else GitHubRunInfo(id, item.optString("name", "Workflow").take(100),
+                item.getString("status"), if (item.isNull("conclusion")) null else item.optString("conclusion"))
+        }
+    }
+
     fun list(target: GitHubTarget, directory: String): List<GitHubEntry> {
         val array = JSONArray(transport.request("GET", target.contentsPath(directory, true)))
         return (0 until array.length()).mapNotNull { index ->

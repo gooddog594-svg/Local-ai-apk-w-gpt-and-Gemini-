@@ -1,9 +1,9 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose") }
-val nativeEnabled = providers.gradleProperty("enableNative").orNull == "true"
+val nativeEnabled = providers.gradleProperty("enableNative").orNull != "false"
 android {
  namespace = "com.localai.workspace"
  compileSdk = 35
- defaultConfig { applicationId = "com.localai.workspace"; minSdk = 26; targetSdk = 35; versionCode = 12; versionName = "0.5.5-preview" }
+ defaultConfig { applicationId = "com.localai.workspace"; minSdk = 26; targetSdk = 35; versionCode = 13; versionName = "0.5.6-preview" }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  buildFeatures { compose = true; buildConfig = true }
  defaultConfig { testInstrumentationRunner = "com.localai.workspace.LocalSmokeRunner" }

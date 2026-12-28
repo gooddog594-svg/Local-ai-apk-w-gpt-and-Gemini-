@@ -9,16 +9,6 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - variant: cloud
-            native: 'false'
-            apk: Local-AI-w-GPT-and-Gemini.apk
-          - variant: native-arm64
-            native: 'true'
-            apk: Local-AI-w-GPT-and-Gemini-arm64.apk
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -26,45 +16,37 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Install Android SDK packages
-        env:
-          NATIVE: ${{ matrix.native }}
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           test -x "$SDKMANAGER"
-          "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0'
-          if [ "$NATIVE" = 'true' ]; then
-            "$SDKMANAGER" 'ndk;27.2.12479018' 'cmake;3.22.1'
-            bash scripts/fetch-llama.sh
-          fi
+          "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+          bash scripts/fetch-llama.sh
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
       - name: Build, lint and run unit tests
-        run: gradle :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :app:testDebugUnitTest -PenableNative=${{ matrix.native }} --stacktrace
-      - name: Verify APK contents
-        env:
-          NATIVE: ${{ matrix.native }}
-          APK: ${{ matrix.apk }}
+        run: gradle :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :app:testDebugUnitTest --stacktrace
+      - name: Verify unified APK contents
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk "$APK"
-          python3 - "$APK" "$NATIVE" <<'PY'
-          import sys, zipfile
-          with zipfile.ZipFile(sys.argv[1]) as apk:
+          cp app/build/outputs/apk/debug/app-debug.apk Local-AI-w-GPT-and-Gemini.apk
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("Local-AI-w-GPT-and-Gemini.apk") as apk:
               entries = apk.namelist()
-              native = "lib/arm64-v8a/liblocalai.so" in entries
-              assert native == (sys.argv[2] == "true"), "Unexpected local inference library packaging"
-              if native:
-                  assert all(p.startswith("lib/arm64-v8a/") for p in entries if p.startswith("lib/") and p.endswith(".so"))
+              assert "lib/arm64-v8a/liblocalai.so" in entries, "Missing local inference library"
+              assert all(p.startswith("lib/arm64-v8a/") for p in entries if p.startswith("lib/") and p.endswith(".so"))
+              cloud_classes = [b"OfficialCloudProvider", b"CloudTransport"]
+              dex = b"".join(apk.read(name) for name in entries if name.startswith("classes") and name.endswith(".dex"))
+              assert all(cls in dex for cls in cloud_classes), "Missing cloud backend"
           PY
-          sha256sum "$APK" > "SHA256SUMS-${{ matrix.variant }}.txt"
+          sha256sum Local-AI-w-GPT-and-Gemini.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Android-${{ matrix.variant }}
+          name: Android-unified-arm64
           path: |
-            ${{ matrix.apk }}
-            SHA256SUMS-${{ matrix.variant }}.txt
+            Local-AI-w-GPT-and-Gemini.apk
+            SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
-        if: matrix.native == 'true'
         with:
           name: Device-smoke-test-arm64
           path: app/build/outputs/apk/androidTest/debug/*.apk
@@ -72,7 +54,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Reports-${{ matrix.variant }}
+          name: Reports-unified-arm64
           path: app/build/reports/
           if-no-files-found: ignore
   native-model-smoke:
@@ -120,9 +102,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TARGET_SHA: ${{ github.sha }}
         run: |
-          sha256sum -c SHA256SUMS-cloud.txt
-          sha256sum -c SHA256SUMS-native-arm64.txt
-          if gh release view v0.5.5-preview --repo "$GH_REPO" >/dev/null 2>&1; then
+          sha256sum -c SHA256SUMS.txt
+          if gh release view v0.5.6-preview --repo "$GH_REPO" >/dev/null 2>&1; then
             exit 0
           fi
-          gh release create v0.5.5-preview Local-AI-w-GPT-and-Gemini.apk Local-AI-w-GPT-and-Gemini-arm64.apk SHA256SUMS-cloud.txt SHA256SUMS-native-arm64.txt --target "$TARGET_SHA" --prerelease --title "v0.5.5 GitHub Pull Requests" --notes "Both debug APK variants passed compilation, lint, unit tests and packaging checks. The production JNI bridge passed real-model generation and metric checks for Qwen3.5 0.8B and Qwen2.5 0.5B on Linux CPU. The ARM64 build includes native inference statistics, model preloading and manual unloading, resident model reuse, and SHA-256 checks for the two default Q4 downloads. Low RAM blocks requests without automatically unloading the resident model. Pressing Stop during clean native cancellation keeps the model loaded for the next request. Switching, deletion, genuine inference failure or activity destruction can release the model. Adds in-app GitHub folder browsing, text-file pull, AI context drafts, optional AI code staging and explicit revision-checked remote commits. Adds multi-file AI context, staged change sets and a single revision-checked commit published on a new review branch. Adds confirmed draft and regular pull request creation from published review branches, with no automatic merging. GitHub live-account integration has not been independently device-tested. No bundled model weights. Physical Android device inference, download behavior and airplane-mode checks still need verification. Use the ARM64 APK for offline chat."
+          gh release create v0.5.6-preview Local-AI-w-GPT-and-Gemini.apk SHA256SUMS.txt --target "$TARGET_SHA" --prerelease --title "v0.5.6 Unified ARM64 APK" --notes "One ARM64 Android debug APK contains both existing online chat and native llama.cpp offline inference. Model weights are not bundled. CI verifies APK packaging, Android compilation, lint and unit tests, and runs real Qwen2.5 and Qwen3.5 models through the production JNI bridge on Linux. Adds GitHub branch selection, recent commits, pull requests and workflow status. Existing GitHub review-branch publishing and draft pull request creation remain available. Physical Android and live GitHub account behavior still need verification."

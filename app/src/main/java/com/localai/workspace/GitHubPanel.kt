@@ -50,13 +50,22 @@ internal fun GitHubPanel(
     var prTitle by remember { mutableStateOf("") }
     var prBody by remember { mutableStateOf("") }
     var prDraft by remember { mutableStateOf(true) }
+    var branchChoices by remember { mutableStateOf<List<GitHubBranchInfo>?>(null) }
+    var activityTarget by remember { mutableStateOf<GitHubTarget?>(null) }
+    var commits by remember { mutableStateOf<List<GitHubCommitInfo>?>(null) }
+    var openPrs by remember { mutableStateOf<List<GitHubPrInfo>?>(null) }
+    var runs by remember { mutableStateOf<List<GitHubRunInfo>?>(null) }
     var confirmPr by remember { mutableStateOf(false) }
     val savedChange = file?.let { selected -> staged.firstOrNull { it.original.target == selected.target && it.original.path == selected.path } }
     val hasChanges = file?.let { it.sha == null || it.text != editor } ?: false
     val dirty = if (savedChange != null) editor != savedChange.replacement else hasChanges
     val target = runCatching { GitHubTarget(repository.trim(), branch.trim()) }.getOrNull()
     fun api(credential: String) = GitHubRepository(GitHubHttpsTransport(credential.trim().takeIf { it.isNotEmpty() }))
-    fun reset() { file = null; editor = ""; entries = emptyList(); directory = ""; path = "" }
+    fun reset() { file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; activityTarget = null; commits = null; openPrs = null; runs = null }
+    fun openWeb(url: String) {
+        try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (_: Exception) { status = url }
+    }
     fun request(block: suspend () -> Unit) {
         if (busy) return
         busy = true
@@ -200,6 +209,36 @@ internal fun GitHubPanel(
                     enabled = !busy && !dirty && staged.isEmpty(), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(branch, { branch = it; reset() }, label = { Text("Branch") },
                     enabled = !busy && !dirty && staged.isEmpty(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row {
+                    TextButton(enabled = !busy && !dirty && staged.isEmpty() && target != null, onClick = {
+                        val selected = target ?: return@TextButton
+                        val credential = token
+                        request {
+                            val result = withContext(Dispatchers.IO) { api(credential).defaultBranch(selected.repository) }
+                            branch = result; reset(); rememberTarget(GitHubTarget(selected.repository, result))
+                            status = "Default branch: $result"
+                        }
+                    }) { Text("Default branch") }
+                    TextButton(enabled = !busy && !dirty && staged.isEmpty() && target != null, onClick = {
+                        val selected = target ?: return@TextButton
+                        val credential = token
+                        request {
+                            branchChoices = withContext(Dispatchers.IO) { api(credential).branches(selected.repository) }
+                            status = "Showing up to 100 branches"
+                        }
+                    }) { Text("Find branches") }
+                }
+                branchChoices?.let { choices ->
+                    Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState())) {
+                        if (choices.isEmpty()) Text("No branches found")
+                        choices.forEach { item ->
+                            TextButton(enabled = !busy && !dirty && staged.isEmpty(), onClick = {
+                                branch = item.name; reset(); target?.let { rememberTarget(GitHubTarget(it.repository, item.name)) }
+                                status = "Selected ${item.name}"
+                            }) { Text(item.name + if (item.protected) " · protected" else "") }
+                        }
+                    }
+                }
                 OutlinedTextField(token, { token = it }, label = { Text("GitHub access token") },
                     visualTransformation = PasswordVisualTransformation(), enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row {
@@ -264,6 +303,47 @@ internal fun GitHubPanel(
                     Button(enabled = !busy && !dirty && token.isNotBlank() && reviewMessage.isNotBlank() && reviewBranch.isNotBlank(),
                         onClick = { confirmReview = true }) { Text("Review & publish change set") }
                     Text("Staged files stay in this app session when you return to chat. Publishing creates a new branch, not a change to the source branch.", style = MaterialTheme.typography.bodySmall)
+                }
+                HorizontalDivider()
+                Text("Repository activity", style = MaterialTheme.typography.titleMedium)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(enabled = !busy && target != null, onClick = {
+                        val selected = target ?: return@TextButton; val credential = token
+                        request { activityTarget = selected; commits = null; openPrs = null; runs = null
+                            commits = withContext(Dispatchers.IO) { api(credential).recentCommits(selected) }
+                            status = "Recent commits for ${selected.branch}"
+                        }
+                    }) { Text("Commits") }
+                    TextButton(enabled = !busy && target != null, onClick = {
+                        val selected = target ?: return@TextButton; val credential = token
+                        request { activityTarget = selected; commits = null; openPrs = null; runs = null
+                            openPrs = withContext(Dispatchers.IO) { api(credential).openPullRequests(selected) }
+                            status = "Open pull requests into ${selected.branch}"
+                        }
+                    }) { Text("Pull requests") }
+                    TextButton(enabled = !busy && target != null, onClick = {
+                        val selected = target ?: return@TextButton; val credential = token
+                        request { activityTarget = selected; commits = null; openPrs = null; runs = null
+                            runs = withContext(Dispatchers.IO) { api(credential).workflowRuns(selected) }
+                            status = "Recent workflow runs for ${selected.branch}"
+                        }
+                    }) { Text("Actions") }
+                }
+                activityTarget?.let { selected ->
+                    Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
+                        commits?.let { items ->
+                            if (items.isEmpty()) Text("No commits")
+                            items.forEach { item -> TextButton(onClick = { openWeb("https://github.com/${selected.repository}/commit/${item.sha}") }) { Text("${item.sha.take(8)} · ${item.title}") } }
+                        }
+                        openPrs?.let { items ->
+                            if (items.isEmpty()) Text("No open pull requests")
+                            items.forEach { item -> TextButton(onClick = { openWeb("https://github.com/${selected.repository}/pull/${item.number}") }) { Text("#${item.number} · ${if (item.draft) "Draft · " else ""}${item.title}") } }
+                        }
+                        runs?.let { items ->
+                            if (items.isEmpty()) Text("No workflow runs")
+                            items.forEach { item -> TextButton(onClick = { openWeb("https://github.com/${selected.repository}/actions/runs/${item.id}") }) { Text("${item.name} · ${item.conclusion ?: item.status}") } }
+                        }
+                    }
                 }
                 HorizontalDivider()
                 Row {

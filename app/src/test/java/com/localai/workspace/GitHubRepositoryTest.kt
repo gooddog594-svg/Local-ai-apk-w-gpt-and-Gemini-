@@ -74,6 +74,30 @@ class GitHubRepositoryTest {
         assertNull(githubReplacementFromReply("```kt\nx\n```\n```kt\ny\n```"))
     }
 
+    @Test fun activityUsesSelectedBranchAndValidatedIds() {
+        val repo = GitHubRepository(object : GitHubTransport {
+            override fun request(method: String, path: String, body: JSONObject?): String {
+                assertEquals("GET", method)
+                assertNull(body)
+                return when (path) {
+                    "/repos/owner/repo" -> """{"default_branch":"develop"}"""
+                    "/repos/owner/repo/branches?per_page=100" -> """[{"name":"feature/test","protected":true}]"""
+                    "/repos/owner/repo/commits?per_page=20&sha=feature%2Ftest" -> """[{"sha":"$commitSha","commit":{"message":"First line\nMore details"}}]"""
+                    "/repos/owner/repo/pulls?state=open&per_page=20&base=feature%2Ftest" -> """[{"number":12,"title":"Review","draft":true}]"""
+                    "/repos/owner/repo/actions/runs?per_page=20&branch=feature%2Ftest" -> """{"workflow_runs":[{"id":123,"name":"Android","status":"completed","conclusion":"success"},{"id":124,"name":"Android","status":"queued","conclusion":null}]}"""
+                    else -> error("Unexpected path $path")
+                }
+            }
+        })
+        assertEquals("develop", repo.defaultBranch("owner/repo"))
+        assertEquals(GitHubBranchInfo("feature/test", true), repo.branches("owner/repo").single())
+        assertEquals(GitHubCommitInfo(commitSha, "First line"), repo.recentCommits(target).single())
+        assertEquals(GitHubPrInfo(12, "Review", true), repo.openPullRequests(target).single())
+        val runs = repo.workflowRuns(target)
+        assertEquals("success", runs.first().conclusion)
+        assertNull(runs.last().conclusion)
+    }
+
     @Test fun binaryAndOversizedContentAreRejected() {
         assertThrows(IllegalArgumentException::class.java) { validateGitHubText("a\u0000b") }
         assertThrows(IllegalArgumentException::class.java) { validateGitHubText("x".repeat(GITHUB_FILE_LIMIT + 1)) }
