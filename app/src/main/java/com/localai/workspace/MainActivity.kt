@@ -432,6 +432,8 @@ class MainActivity: ComponentActivity() {
       confirmButton = { TextButton(onClick = { showModels = false }) { Text("Close") } })
     }
 
+    var showPlugins by remember { mutableStateOf(false) }
+    if (showPlugins) PluginHubPanel(onClose = { showPlugins = false })
     var showGitHub by remember { mutableStateOf(false) }
     val githubStore = remember { GitHubWorkspaceStore(app.noBackupFilesDir) }
     var githubWorkspace by remember { mutableStateOf(GitHubWorkspaceSnapshot()) }
@@ -568,6 +570,7 @@ class MainActivity: ComponentActivity() {
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
            TextButton(enabled = !busy && !importing && !attachmentBusy, onClick = { showMemoryOptions = true }) { Text("Options") }
            TextButton(enabled = !busy && !importing && githubReady, onClick = { showGitHub = true }) { Text("GitHub repository") }
+           TextButton(enabled = !busy && !importing, onClick = { showPlugins = true }) { Text("Plugin Hub") }
           }
          Text("RAM: %.1f GiB available / %.1f GiB".format(liveBudget.availableBytes / 1073741824.0, memory.totalMem / 1073741824.0),
           style = MaterialTheme.typography.bodySmall)
