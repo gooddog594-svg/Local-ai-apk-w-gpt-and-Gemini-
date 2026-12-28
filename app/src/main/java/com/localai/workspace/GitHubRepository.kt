@@ -55,6 +55,8 @@ internal data class GitHubBranchInfo(val name: String, val protected: Boolean)
 internal data class GitHubCommitInfo(val sha: String, val title: String)
 internal data class GitHubPrInfo(val number: Int, val title: String, val draft: Boolean)
 internal data class GitHubPathSearch(val paths: List<String>, val incomplete: Boolean)
+internal data class GitHubJobStep(val name: String, val status: String, val conclusion: String?)
+internal data class GitHubJobInfo(val id: Long, val name: String, val status: String, val conclusion: String?, val steps: List<GitHubJobStep>)
 internal data class GitHubRunInfo(val id: Long, val name: String, val status: String, val conclusion: String?)
 
 internal interface GitHubTransport {
@@ -156,6 +158,36 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
             if (id <= 0L) null else GitHubRunInfo(id, item.optString("name", "Workflow").take(100),
                 item.getString("status"), if (item.isNull("conclusion")) null else item.optString("conclusion"))
         }
+    }
+
+    fun workflowJobs(target: GitHubTarget, runId: Long): List<GitHubJobInfo> {
+        require(runId > 0)
+        val array = JSONObject(transport.request("GET", "/repos/${target.repository}/actions/runs/$runId/jobs?per_page=30&filter=latest")).getJSONArray("jobs")
+        return (0 until minOf(array.length(), 30)).mapNotNull { index ->
+            val job = array.getJSONObject(index)
+            val id = job.getLong("id")
+            if (id <= 0) return@mapNotNull null
+            val steps = job.optJSONArray("steps") ?: JSONArray()
+            GitHubJobInfo(id, job.getString("name").take(150), job.getString("status"),
+                if (job.isNull("conclusion")) null else job.optString("conclusion"),
+                (0 until minOf(steps.length(), 20)).map { i ->
+                    val step = steps.getJSONObject(i)
+                    GitHubJobStep(step.getString("name").take(150), step.getString("status"),
+                        if (step.isNull("conclusion")) null else step.optString("conclusion"))
+                })
+        }
+    }
+
+    /** Verify the selected run is still complete and failed/cancelled before requesting a retry. */
+    fun retryWorkflow(target: GitHubTarget, runId: Long, cancelled: Boolean) {
+        require(runId > 0)
+        val base = "/repos/${target.repository}/actions/runs/$runId"
+        val run = JSONObject(transport.request("GET", base))
+        check(run.getLong("id") == runId && run.optString("head_branch") == target.branch &&
+            run.getString("status") == "completed") { "Workflow changed or is still running. Refresh Actions first." }
+        val expected = if (cancelled) "cancelled" else "failure"
+        check(run.optString("conclusion") == expected) { "Workflow result changed. Refresh Actions first." }
+        transport.request("POST", base + if (cancelled) "/rerun" else "/rerun-failed-jobs", JSONObject())
     }
 
     /** Search a single immutable tree revision by path, without downloading file contents. */

@@ -115,6 +115,28 @@ class GitHubRepositoryTest {
         assertTrue(result.incomplete)
     }
 
+    @Test fun workflowJobsAndRetryUseVerifiedRun() {
+        val calls = mutableListOf<String>()
+        val repo = GitHubRepository(object : GitHubTransport {
+            override fun request(method: String, path: String, body: JSONObject?): String {
+                calls.add("$method $path")
+                return when (path) {
+                    "/repos/owner/repo/actions/runs/123/jobs?per_page=30&filter=latest" -> """{"jobs":[{"id":88,"name":"Build","status":"completed","conclusion":"failure","steps":[{"name":"Compile","status":"completed","conclusion":"failure"}]}]}"""
+                    "/repos/owner/repo/actions/runs/123" -> """{"id":123,"head_branch":"feature/test","status":"completed","conclusion":"failure"}"""
+                    "/repos/owner/repo/actions/runs/123/rerun-failed-jobs" -> { assertEquals("POST", method); "" }
+                    else -> error("Unexpected path $path")
+                }
+            }
+        })
+        assertEquals("failure", repo.workflowJobs(target, 123).single().steps.single().conclusion)
+        repo.retryWorkflow(target, 123, false)
+        assertTrue(calls.last().startsWith("POST "))
+        val count = calls.size
+        assertThrows(IllegalStateException::class.java) { repo.retryWorkflow(target, 123, true) }
+        assertEquals(count + 1, calls.size)
+        assertTrue(calls.last().startsWith("GET "))
+    }
+
     @Test fun binaryAndOversizedContentAreRejected() {
         assertThrows(IllegalArgumentException::class.java) { validateGitHubText("a\u0000b") }
         assertThrows(IllegalArgumentException::class.java) { validateGitHubText("x".repeat(GITHUB_FILE_LIMIT + 1)) }

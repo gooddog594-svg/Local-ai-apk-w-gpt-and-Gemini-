@@ -60,13 +60,16 @@ internal fun GitHubPanel(
     var commits by remember { mutableStateOf<List<GitHubCommitInfo>?>(null) }
     var openPrs by remember { mutableStateOf<List<GitHubPrInfo>?>(null) }
     var runs by remember { mutableStateOf<List<GitHubRunInfo>?>(null) }
+    var selectedRun by remember { mutableStateOf<GitHubRunInfo?>(null) }
+    var jobs by remember { mutableStateOf<List<GitHubJobInfo>?>(null) }
+    var confirmRetry by remember { mutableStateOf(false) }
     var confirmPr by remember { mutableStateOf(false) }
     val savedChange = file?.let { selected -> staged.firstOrNull { it.original.target == selected.target && it.original.path == selected.path } }
     val hasChanges = file?.let { it.sha == null || it.text != editor } ?: false
     val dirty = if (savedChange != null) editor != savedChange.replacement else hasChanges
     val target = runCatching { GitHubTarget(repository.trim(), branch.trim()) }.getOrNull()
     fun api(credential: String) = GitHubRepository(GitHubHttpsTransport(credential.trim().takeIf { it.isNotEmpty() }))
-    fun reset() { file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null }
+    fun reset() { file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null }
     fun openWeb(url: String) {
         try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
         catch (_: Exception) { status = url }
@@ -150,6 +153,26 @@ internal fun GitHubPanel(
             dismissButton = { TextButton(onClick = { proposedChanges = null }) { Text("Cancel") } }
         )
     }
+
+    val retryTarget = activityTarget
+    val retryRun = selectedRun
+    if (confirmRetry && retryTarget != null && retryRun != null) AlertDialog(
+        onDismissRequest = { confirmRetry = false },
+        title = { Text(if (retryRun.conclusion == "cancelled") "Retry cancelled workflow?" else "Retry failed jobs?") },
+        text = { Text("${retryTarget.repository} · ${retryRun.name}\nRun #${retryRun.id}\n\nThis starts GitHub Actions again and may consume repository Actions minutes. It does not edit files.") },
+        confirmButton = { TextButton(onClick = {
+            confirmRetry = false
+            val credential = token
+            request {
+                withContext(Dispatchers.IO) {
+                    api(credential).retryWorkflow(retryTarget, retryRun.id, retryRun.conclusion == "cancelled")
+                }
+                selectedRun = null; jobs = null; runs = null
+                status = "GitHub accepted retry. Refresh Actions for status."
+            }
+        }) { Text("Retry") } },
+        dismissButton = { TextButton(onClick = { confirmRetry = false }) { Text("Cancel") } }
+    )
 
     if (confirmClearWorkspace) AlertDialog(
         onDismissRequest = { confirmClearWorkspace = false },
@@ -367,21 +390,21 @@ internal fun GitHubPanel(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(enabled = !busy && target != null, onClick = {
                         val selected = target ?: return@TextButton; val credential = token
-                        request { activityTarget = selected; commits = null; openPrs = null; runs = null
+                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null
                             commits = withContext(Dispatchers.IO) { api(credential).recentCommits(selected) }
                             status = "Recent commits for ${selected.branch}"
                         }
                     }) { Text("Commits") }
                     TextButton(enabled = !busy && target != null, onClick = {
                         val selected = target ?: return@TextButton; val credential = token
-                        request { activityTarget = selected; commits = null; openPrs = null; runs = null
+                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null
                             openPrs = withContext(Dispatchers.IO) { api(credential).openPullRequests(selected) }
                             status = "Open pull requests into ${selected.branch}"
                         }
                     }) { Text("Pull requests") }
                     TextButton(enabled = !busy && target != null, onClick = {
                         val selected = target ?: return@TextButton; val credential = token
-                        request { activityTarget = selected; commits = null; openPrs = null; runs = null
+                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null
                             runs = withContext(Dispatchers.IO) { api(credential).workflowRuns(selected) }
                             status = "Recent workflow runs for ${selected.branch}"
                         }
@@ -399,7 +422,43 @@ internal fun GitHubPanel(
                         }
                         runs?.let { items ->
                             if (items.isEmpty()) Text("No workflow runs")
-                            items.forEach { item -> TextButton(onClick = { openWeb("https://github.com/${selected.repository}/actions/runs/${item.id}") }) { Text("${item.name} · ${item.conclusion ?: item.status}") } }
+                            items.forEach { item ->
+                                TextButton(enabled = !busy, onClick = {
+                                    val credential = token
+                                    request {
+                                        selectedRun = item; jobs = null
+                                        jobs = withContext(Dispatchers.IO) { api(credential).workflowJobs(selected, item.id) }
+                                        status = "Loaded jobs for ${item.name}"
+                                    }
+                                }) { Text("${item.name} · ${item.conclusion ?: item.status}") }
+                            }
+                        }
+                    }
+                }
+                selectedRun?.let { run ->
+                    activityTarget?.let { selected ->
+                        Text(run.name + " · " + (run.conclusion ?: run.status), style = MaterialTheme.typography.titleSmall)
+                        Row {
+                            TextButton(onClick = { openWeb("https://github.com/${selected.repository}/actions/runs/${run.id}") }) { Text("View run / logs") }
+                            if (run.status == "completed" && run.conclusion in listOf("failure", "cancelled")) {
+                                TextButton(enabled = !busy && token.isNotBlank(), onClick = { confirmRetry = true }) {
+                                    Text(if (run.conclusion == "cancelled") "Retry workflow" else "Retry failed jobs")
+                                }
+                            }
+                        }
+                        jobs?.let { items ->
+                            Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                                if (items.isEmpty()) Text("No jobs")
+                                items.forEach { job ->
+                                    TextButton(onClick = { openWeb("https://github.com/${selected.repository}/actions/runs/${run.id}/job/${job.id}") }) {
+                                        Text("${job.name} · ${job.conclusion ?: job.status}")
+                                    }
+                                    job.steps.forEach { step ->
+                                        Text("  ${step.name} · ${step.conclusion ?: step.status}", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                            Text("Showing up to 30 jobs and 20 steps per job", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
