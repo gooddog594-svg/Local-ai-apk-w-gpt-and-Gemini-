@@ -36,6 +36,16 @@ class PromptBudgetTest {
             PromptBudget.forLocalChat(listOf(msg("bad\u0000")))
         }
     }
+    @Test fun mergingReservesSpaceForLaterTurns() {
+        val assistant = InferenceMessage(InferenceMessage.Role.ASSISTANT, "cc")
+        val latest = msg("dd")
+        val result = PromptBudget.forLocalChat(listOf(msg("aa"), msg("bb"), assistant, latest), 8)
+        assertEquals(listOf(msg("bb"), assistant, latest), result)
+        assertTrue(result.sumOf { it.content.length } <= 8)
+    }
+    @Test fun mergingExactlyFitsBudget() {
+        assertEquals(listOf(msg("aa\n\nbb")), PromptBudget.forLocalChat(listOf(msg("aa"), msg("bb")), 6))
+    }
     @Test fun emptyHistory() {
         assertTrue(PromptBudget.recent(emptyList(), 4).isEmpty())
     }
