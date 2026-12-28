@@ -99,6 +99,11 @@ class MainActivity: ComponentActivity() {
         kotlinx.coroutines.delay(2000)
        }
       }
+      val hardware = remember { HardwareCapabilities.detect(applicationContext) }
+      Text("Inference backend: ${hardware.activeBackend}")
+      Text("CPU threads available: ${hardware.cpuThreads}")
+      Text("ARM64: ${if (hardware.arm64) "Yes" else "No"}")
+      Text("Vulkan hardware: ${if (hardware.vulkanAdvertised) "Detected (GPU inference not enabled)" else "Not advertised"}")
       Text("Thermal status: $thermal")
       Text("Available system RAM: %.2f GiB".format(ram.availableBytes / 1073741824.0))
       Text("Device RAM: %.2f GiB".format(memory.totalMem / 1073741824.0))
