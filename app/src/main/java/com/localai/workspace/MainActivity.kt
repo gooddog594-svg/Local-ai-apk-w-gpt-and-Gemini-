@@ -372,7 +372,9 @@ class MainActivity: ComponentActivity() {
         val elapsedMs = android.os.SystemClock.elapsedRealtime() - startedAt
         withContext(Dispatchers.IO) { store.save(response, "AI:Local") }
         messages = messages + (response to "AI:Local")
-        status = "Offline response saved · model kept loaded · %.2f s total".format(elapsedMs / 1000.0)
+        val loadMs = residentSession.lastLoadMillis
+        val loadLabel = if (loadMs == null) "model reused" else "load %.2f s".format(loadMs / 1000.0)
+        status = "Offline response saved · $loadLabel · %.2f s total".format(elapsedMs / 1000.0)
        } else {
         val selected = if (source == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
         val model = prefs.getString("model_${selected.name}", "") ?: ""
