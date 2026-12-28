@@ -1,0 +1,22 @@
+package com.localai.workspace
+
+import org.json.JSONObject
+
+/** Untrusted AI output is a proposal, never permission to execute a tool. */
+internal data class McpAiProposal(val name: String, val argumentsJson: String) {
+    companion object {
+        fun parse(raw: String, allowedNames: Set<String>): McpAiProposal {
+            require(raw.toByteArray(Charsets.UTF_8).size <= 64 * 1024) { "Tool proposal too large" }
+            val value = JSONObject(raw)
+            require(value.length() == 2 && value.has("name") && value.has("arguments")) { "Invalid tool proposal fields" }
+            val name = value.get("name") as? String ?: throw IllegalArgumentException("Invalid tool name")
+            require(name in allowedNames) { "Tool was not selected" }
+            val args = value.getJSONObject("arguments")
+            McpProtocol.callTool(1, name, args)
+            return McpAiProposal(name, args.toString())
+        }
+    }
+
+    /** For review only. Does not send a network request. */
+    fun requestPreview(id: Int): JSONObject = McpProtocol.callTool(id, name, JSONObject(argumentsJson))
+}
