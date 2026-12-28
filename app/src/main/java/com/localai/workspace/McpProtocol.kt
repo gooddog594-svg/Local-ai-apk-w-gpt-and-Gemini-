@@ -1,0 +1,36 @@
+package com.localai.workspace
+
+import org.json.JSONObject
+
+/** Protocol codec only; network connections and tool execution are not enabled. */
+internal object McpProtocol {
+    fun initialize(id: Int): JSONObject = request(id, "initialize", JSONObject()
+        .put("protocolVersion", "2025-03-26")
+        .put("capabilities", JSONObject())
+        .put("clientInfo", JSONObject().put("name", "Local AI").put("version", "0.1")))
+
+    fun initialized(): JSONObject = JSONObject().put("jsonrpc", "2.0")
+        .put("method", "notifications/initialized")
+
+    fun listTools(id: Int, cursor: String? = null): JSONObject {
+        require(cursor == null || cursor.length <= 4096)
+        val params = JSONObject()
+        if (cursor != null) params.put("cursor", cursor)
+        return request(id, "tools/list", params)
+    }
+
+    private fun request(id: Int, method: String, params: JSONObject): JSONObject {
+        require(id > 0)
+        return JSONObject().put("jsonrpc", "2.0").put("id", id)
+            .put("method", method).put("params", params)
+    }
+
+    fun result(raw: String, expectedId: Int): JSONObject {
+        require(raw.toByteArray(Charsets.UTF_8).size <= 1024 * 1024) { "MCP response too large" }
+        val response = JSONObject(raw)
+        require(response.getString("jsonrpc") == "2.0")
+        require(response.get("id") == expectedId) { "MCP response ID mismatch" }
+        require(!response.has("error")) { "MCP server returned an error" }
+        return response.getJSONObject("result")
+    }
+}
