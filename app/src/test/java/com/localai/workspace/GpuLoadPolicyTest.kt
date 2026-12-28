@@ -50,6 +50,30 @@ class GpuLoadPolicyTest {
         assertEquals(GpuLoadPolicy.Reason.EXTRA_HEADROOM, reason(budget = MemoryBudget(1_792 * mib, 768 * mib, false)))
     }
 
+    @Test fun offloadProfilesUseExplicitLayerCapsAndMoreHeadroom() {
+        fun decide(offload: GpuOffloadProfile, budget: MemoryBudget = ample,
+            memory: LocalMemoryProfile = LocalMemoryProfile.BALANCED) =
+            GpuLoadPolicy.decide(true, true, modelBytes, budget, 8, memory, offload)
+
+        assertEquals(4, decide(GpuOffloadProfile.LOW).layers)
+        assertEquals(8, decide(GpuOffloadProfile.BALANCED).layers)
+        assertEquals(16, decide(GpuOffloadProfile.HIGH).layers)
+        assertEquals(1024, decide(GpuOffloadProfile.FULL).layers)
+        assertEquals(0, decide(GpuOffloadProfile.FULL, memory = LocalMemoryProfile.LOW_RAM).layers)
+        val cpu = checkNotNull(LocalModelPlanner.choose(modelBytes, ample, 8))
+        val peak = LocalModelPlanner.estimatedBytes(modelBytes, cpu.contextTokens)
+        val limited = MemoryBudget(peak + 768 * mib + 512 * mib, 768 * mib, false)
+        assertEquals(8, decide(GpuOffloadProfile.BALANCED, limited).layers)
+        assertEquals(GpuLoadPolicy.Reason.EXTRA_HEADROOM, decide(GpuOffloadProfile.HIGH, limited).reason)
+        assertEquals(GpuLoadPolicy.Reason.EXTRA_HEADROOM, decide(GpuOffloadProfile.FULL, limited).reason)
+    }
+
+    @Test fun savedProfileDefaultsToBalanced() {
+        assertEquals(GpuOffloadProfile.BALANCED, GpuOffloadProfile.fromSaved(null))
+        assertEquals(GpuOffloadProfile.BALANCED, GpuOffloadProfile.fromSaved("invalid"))
+        assertEquals(GpuOffloadProfile.FULL, GpuOffloadProfile.fromSaved("FULL"))
+    }
+
     @Test fun unsafeInputsAndOversizeModelsStayOnCpu() {
         assertEquals(0, layers(bytes = 0))
         assertEquals(0, layers(bytes = 1_025 * mib))
