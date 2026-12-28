@@ -1,12 +1,20 @@
 # Native inference preview
 
-The ARM64 preview links llama.cpp at upstream commit `2afcdb9777b1bac79fa4bfe284b9bf23085b0469` (b8185). Run `bash scripts/fetch-llama.sh` from the repository root to obtain that exact source, then build with `-PenableNative=true`. CMake disables the network and GPU backends; no weights are bundled.
+The ARM64 preview links llama.cpp at upstream commit `2afcdb9777b1bac79fa4bfe284b9bf23085b0469` (b8185). Run `bash scripts/fetch-llama.sh` from the repository root to obtain that exact source, then build with `-PenableNative=true`. CMake disables network backends. The standard release disables GPU backends; no weights are bundled.
 
 Qwen3.5 (qwen35 and qwen35moe) is supported for text chat with a direct-answer ChatML prompt for the standard Qwen3.5 template. Vision and tools are not enabled. If model or context creation fails, native loader diagnostics are surfaced in the app and Android logcat (`LocalAI` tag).
 
 The JNI bridge opens a GGUF with mmap enabled and mlock disabled, creates a bounded single-sequence CPU context, applies the model's chat template, tokenizes the conversation, and samples at most the configured number of output tokens. The oldest turns are dropped when needed to fit the actual token budget. The latest user turn is not truncated. UTF-8 bytes are transferred rather than JNI modified UTF-8 strings.
 
-Cancellation is checked between prompt batches and generated tokens, so a model load or active decode batch may take time to finish. Samplers are freed after each request. The active model and context are retained between successful requests; token memory is reset and conversation history is re-evaluated each time. A model switch, deletion, manual unload, low-memory eviction, failed generation or activity destruction releases native resources. Generation is intentionally non-streaming in this milestone.
+Cancellation is checked between prompt batches and generated tokens, so a model load or active decode batch may take time to finish. Samplers are freed after each request. The active model and context are retained between successful requests; token memory is reset and conversation history is re-evaluated each time. A model switch, deletion, manual unload, failed generation or activity destruction releases native resources. Low RAM blocks new requests but does not deliberately evict a loaded model. Generation is intentionally non-streaming in this milestone.
+
+## Experimental Vulkan
+
+The optional developer build uses `gradle :app:assembleDebug -PenableVulkan=true` with the pinned NDK, native llama.cpp checkout and a host Vulkan shader compiler. The standard release remains CPU-only. The separate Experimental Vulkan preview workflow builds the experimental ARM64 APK, checks its Vulkan library linkage, and attempts generation using a software Vulkan driver on Linux. These tests do not prove Android GPU execution or a speedup.
+
+The Android loader attempts eight layers only when the experimental build is enabled, Android advertises Vulkan, the model is at most 1 GiB, Low RAM is not selected, and the estimated CPU plan leaves an additional 512 MiB of headroom. A normal load/context failure releases the failed model and recalculates available RAM before retrying CPU. Driver crashes and system OOM kills cannot be recovered by this in-process fallback. The pinned loader also requires a positive Vulkan device-buffer allocation report, excluding the Vulkan_Host buffer, before accepting a GPU load. This check depends on b8185's log format and must be revisited on upstream updates. It confirms allocated weights, not that every operation executes on GPU.
+
+Status shows the resident backend and requested layer cap. Compare median prefill and generation rates for the same model, prompt, context, and input on CPU and Vulkan, while monitoring RAM and thermal state. Keep both builds offline for local tests. Do not claim a GPU speedup, NPU support, or device compatibility without measurement.
 
 ## Manual validation checklist (not yet performed)
 
