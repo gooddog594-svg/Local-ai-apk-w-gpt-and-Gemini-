@@ -10,9 +10,15 @@ class ResidentModelSessionTest {
         var closes = 0
         var calls = 0
         var fail = false
-        override fun load(file: File) { loads++ }
+        var cancel = false
+        var failLoad = false
+        override fun load(file: File) {
+            loads++
+            check(!failLoad) { "load failed" }
+        }
         override fun generate(history: List<InferenceMessage>): String {
             calls++
+            if (cancel) throw InterruptedException("Generation cancelled")
             check(!fail) { "decode failed" }
             return "ok"
         }
@@ -60,6 +66,40 @@ class ResidentModelSessionTest {
             assertEquals(2, engines.size)
             assertEquals(1, engines.first().closes)
             assertEquals(0, engines.last().calls)
+        }
+    }
+
+    @Test fun failedPreloadClosesCandidateAndAllowsRetry() {
+        val engines = mutableListOf<FakeBackend>()
+        ResidentModelSession {
+            FakeBackend().also {
+                it.failLoad = engines.isEmpty()
+                engines.add(it)
+            }
+        }.use { session ->
+            assertThrows(IllegalStateException::class.java) { session.preload(first) }
+            assertNull(session.loadedPath)
+            assertNull(session.lastLoadMillis)
+            assertEquals(1, engines.single().closes)
+            assertNotNull(session.preload(first))
+            assertEquals("ok", session.generate(first, history))
+            assertEquals(2, engines.size)
+        }
+    }
+
+    @Test fun cleanCancellationKeepsResidentModelForNextRequest() {
+        val engines = mutableListOf<FakeBackend>()
+        ResidentModelSession { FakeBackend().also { engines.add(it) } }.use { session ->
+            session.generate(first, history)
+            engines.single().cancel = true
+            assertThrows(InterruptedException::class.java) { session.generate(first, history) }
+            assertEquals(first.absolutePath, session.loadedPath)
+            assertEquals(0, engines.single().closes)
+            assertNull(session.lastStats)
+            engines.single().cancel = false
+            assertEquals("ok", session.generate(first, history))
+            assertEquals(1, engines.single().loads)
+            assertEquals(3, engines.single().calls)
         }
     }
 

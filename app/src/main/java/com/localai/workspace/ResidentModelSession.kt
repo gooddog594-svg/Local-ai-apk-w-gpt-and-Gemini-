@@ -41,6 +41,11 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
             if (Thread.currentThread().isInterrupted) throw InterruptedException("Local request cancelled")
             lastStats = backend?.stats
             return response
+        } catch (cancelled: InterruptedException) {
+            // Native cancellation is checked between completed decode calls.
+            // The next request clears token memory; keep the mapped weights.
+            lastStats = null
+            throw cancelled
         } catch (error: Throwable) {
             // After partial/failed native evaluation, discard the context rather
             // than assume it is safe to reuse for the next request.

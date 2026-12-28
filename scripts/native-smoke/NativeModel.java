@@ -10,11 +10,11 @@ public final class NativeModel {
     private native long createContext(long model, int tokens, int threads);
     private native void freeContext(long context);
     private native byte[] generateNative(long model, long context, int[] roles,
-                                         byte[][] bodies, int maxOutput, int contextLimit, long[] metrics);
+                                         byte[][] bodies, int maxOutput, int contextLimit, long[] metrics) throws InterruptedException;
 
     private static byte[] bytes(String text) { return text.getBytes(StandardCharsets.UTF_8); }
 
-    private String generate(long model, long ctx, int[] roles, String... content) {
+    private String generate(long model, long ctx, int[] roles, String... content) throws InterruptedException {
         byte[][] bodies = new byte[content.length][];
         for (int i = 0; i < content.length; i++) bodies[i] = bytes(content[i]);
         long[] metrics = new long[6];
@@ -26,7 +26,7 @@ public final class NativeModel {
         return reply;
     }
 
-    private void smoke(String path) {
+    private void smoke(String path) throws InterruptedException {
         long model = open(path);
         if (model == 0) throw new AssertionError("Model failed to load: " + path);
         long ctx = 0;
@@ -34,6 +34,15 @@ public final class NativeModel {
             ctx = createContext(model, 512, 2);
             if (ctx == 0) throw new AssertionError("Context failed");
             String first = generate(model, ctx, new int[]{1}, "Reply briefly with the word hello.");
+            Thread.currentThread().interrupt();
+            try {
+                generate(model, ctx, new int[]{1}, "Cancelled request");
+                throw new AssertionError("Interrupted JNI generation did not cancel");
+            } catch (InterruptedException expected) {
+                System.out.println("PASS cancellation reported as InterruptedException");
+            } finally {
+                Thread.interrupted();
+            }
             String next = generate(model, ctx, new int[]{1, 2, 1},
                 "Reply briefly with the word hello.", first, "Now say goodbye.");
             System.out.println("PASS " + Path.of(path).getFileName()
@@ -44,7 +53,7 @@ public final class NativeModel {
         }
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws InterruptedException {
         if (args.length != 3) throw new IllegalArgumentException("Expected lib and two model paths");
         System.load(args[0]);
         NativeModel test = new NativeModel();

@@ -138,6 +138,10 @@ void fail(JNIEnv *env, const char *message) {
     }
 }
 
+struct GenerationCancelled : std::exception {
+    const char *what() const noexcept override { return "Generation cancelled"; }
+};
+
 // Called only on the Java thread owning this JNIEnv. runInterruptible interrupts
 // that thread on cancellation. Poll between prompt batches and sampled tokens.
 class InterruptCheck {
@@ -157,8 +161,9 @@ public:
     }
     ~InterruptCheck() { env->DeleteLocalRef(thread); }
     void check() const {
-        if (env->CallBooleanMethod(thread, interrupted) || env->ExceptionCheck())
-            throw std::runtime_error("Generation cancelled");
+        const bool cancelled = env->CallBooleanMethod(thread, interrupted);
+        if (env->ExceptionCheck()) throw std::runtime_error("Cannot observe worker cancellation");
+        if (cancelled) throw GenerationCancelled();
     }
 };
 }
@@ -312,6 +317,14 @@ Java_com_localai_workspace_NativeModel_generateNative(
         if (result && !output.empty())
             env->SetByteArrayRegion(result, 0, output.size(), reinterpret_cast<const jbyte *>(output.data()));
         return result;
+    } catch (const GenerationCancelled &error) {
+        // Interrupts are observed only between complete decode calls.
+        // The next request clears model token memory before evaluating.
+        if (!env->ExceptionCheck()) {
+            auto cls = env->FindClass("java/lang/InterruptedException");
+            if (cls) env->ThrowNew(cls, error.what());
+        }
+        return nullptr;
     } catch (const std::exception &error) {
         fail(env, error.what());
         return nullptr;
