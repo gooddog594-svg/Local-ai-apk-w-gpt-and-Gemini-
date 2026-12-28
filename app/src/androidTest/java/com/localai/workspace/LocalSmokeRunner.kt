@@ -41,7 +41,7 @@ class LocalSmokeRunner : Instrumentation() {
                 val secondStats = checkNotNull(engine.lastStats) { "Second turn statistics missing" }
                 check(engine.backendDescription == backend && engine.isLoaded()) { "Resident backend changed between turns" }
                 check(firstStats.promptTokens > 0 && firstStats.outputTokens > 0 && secondStats.promptTokens > 0 && secondStats.outputTokens > 0) { "Invalid token statistics" }
-                result.putString("stream", "Local generation and second-turn context smoke test passed.\nLoad: ${loaded - start} ms; generation: ${android.os.SystemClock.elapsedRealtime() - loaded} ms; context: ${options.contextTokens}; threads: ${options.threads}\n")
+                result.putString("stream", "Local generation and second-turn context smoke test passed.\nLoad: ${loaded - start} ms; generation: ${android.os.SystemClock.elapsedRealtime() - loaded} ms; context: ${options.contextTokens}; threads: ${options.threads}\nBackend: $backend\nTurn 1: ${firstStats.summary()}\nTurn 2: ${secondStats.summary()}\n")
             }
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
