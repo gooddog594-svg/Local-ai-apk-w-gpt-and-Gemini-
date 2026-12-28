@@ -55,7 +55,14 @@ internal fun PluginHubPanel(onClose: () -> Unit) {
             finally { saving = false }
         }
     }
+    val serverPrefs = remember { context.getSharedPreferences("mcp_servers", android.content.Context.MODE_PRIVATE) }
+    var servers by remember { mutableStateOf(serverPrefs.getStringSet("endpoints", emptySet())?.toSet() ?: emptySet()) }
     var endpoint by remember { mutableStateOf("") }
+    fun saveServers(next: Set<String>) {
+        if (next.size > 16) return
+        serverPrefs.edit().putStringSet("endpoints", next.toSet()).apply()
+        servers = next
+    }
     var discoveryBusy by remember { mutableStateOf(false) }
     var discoveryResult by remember { mutableStateOf<org.json.JSONObject?>(null) }
     var discoveryError by remember { mutableStateOf("") }
@@ -124,6 +131,24 @@ internal fun PluginHubPanel(onClose: () -> Unit) {
                     discoveryResult = null
                     discoveryError = ""
                 }, enabled = !discoveryBusy, label = { Text("HTTPS MCP endpoint") }, singleLine = true)
+                TextButton(enabled = !discoveryBusy && endpoint.isNotBlank() && servers.size < 16 && endpoint !in servers, onClick = {
+                    try {
+                        McpDiscovery(endpoint)
+                        saveServers(servers + endpoint)
+                        discoveryError = ""
+                    } catch (_: Exception) { discoveryError = "Enter a valid HTTPS endpoint without credentials or query parameters." }
+                }) { Text("Save server") }
+                servers.sorted().forEach { server ->
+                    Text(server, style = MaterialTheme.typography.bodySmall)
+                    Row {
+                        TextButton(enabled = !discoveryBusy, onClick = {
+                            endpoint = server
+                            discoveryResult = null
+                            discoveryError = ""
+                        }) { Text("Select") }
+                        TextButton(enabled = !discoveryBusy, onClick = { saveServers(servers - server) }) { Text("Remove") }
+                    }
+                }
                 Button(enabled = !discoveryBusy && endpoint.startsWith("https://"), onClick = {
                     val target = endpoint
                     discoveryBusy = true
@@ -146,7 +171,7 @@ internal fun PluginHubPanel(onClose: () -> Unit) {
                         Text(tool.optString("name").take(128))
                         Text(tool.optString("description").take(500), style = MaterialTheme.typography.bodySmall)
                     }
-                    if (result.has("nextCursor")) Text("Additional pages are not yet supported.")
+                    if (result.has("nextCursor")) Text("Discovery reached the page limit; more tools may exist.")
                     Text("Discovery only. Tools cannot execute yet.")
                 }
                 HorizontalDivider()
