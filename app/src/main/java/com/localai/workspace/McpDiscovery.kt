@@ -89,6 +89,19 @@ internal class McpDiscovery(endpoint: String, private val bearerToken: String = 
         throw IllegalStateException("MCP stream ended without a matching response")
     }
 
+    /** Review-only preparation: bind a proposal to a uniquely discovered tool schema. */
+    fun prepareReview(proposal: McpAiProposal, discovered: JSONObject): JSONObject {
+        val entries = discovered.getJSONArray("tools")
+        val matches = (0 until entries.length()).map { entries.getJSONObject(it) }
+            .filter { it.optString("name") == proposal.name }
+        require(matches.size == 1) { "Tool is missing or ambiguous" }
+        val schema = matches.single().getJSONObject("inputSchema")
+        require(schema.toString().toByteArray(Charsets.UTF_8).size <= 16 * 1024)
+        return JSONObject().put("endpoint", url.toExternalForm())
+            .put("request", proposal.requestPreview(10))
+            .put("inputSchema", schema)
+    }
+
     /** Returns up to eight pages; callers must display it as untrusted metadata. */
     fun discover(): JSONObject {
         session = null
