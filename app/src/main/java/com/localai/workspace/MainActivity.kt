@@ -50,7 +50,8 @@ class MainActivity: ComponentActivity() {
   val recoveredGpu = BuildConfig.VULKAN_ENABLED && AndroidGpuJournal.get(app).recoverOnStartup()
   residentSession = ResidentModelSession {
    AndroidResidentBackend(app, LocalMemoryProfile.fromSaved(prefs.getString("local_memory_profile", null)),
-    BuildConfig.VULKAN_ENABLED && prefs.getBoolean("experimental_vulkan", false))
+    BuildConfig.VULKAN_ENABLED && prefs.getBoolean("experimental_vulkan", false),
+    GpuOffloadProfile.fromSaved(prefs.getString("gpu_offload_profile", null)))
   }
   val memory = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
   setContent {
@@ -180,6 +181,7 @@ class MainActivity: ComponentActivity() {
     var removeModel by remember { mutableStateOf<java.io.File?>(null) }
     var memoryProfile by remember { mutableStateOf(LocalMemoryProfile.fromSaved(prefs.getString("local_memory_profile", null))) }
     var allowVulkan by remember { mutableStateOf(prefs.getBoolean("experimental_vulkan", false)) }
+    var gpuOffload by remember { mutableStateOf(GpuOffloadProfile.fromSaved(prefs.getString("gpu_offload_profile", null))) }
     var showMemoryOptions by remember { mutableStateOf(false) }
     var cleanupReport by remember { mutableStateOf<String?>(null) }
     var liveBudget by remember { mutableStateOf(MemoryMonitor.snapshot(applicationContext)) }
@@ -514,7 +516,20 @@ class MainActivity: ComponentActivity() {
          Spacer(Modifier.width(8.dp))
          Text(if (allowVulkan) "Try Vulkan when eligible" else "CPU only")
         }
-        Text("Experimental; Low RAM or insufficient headroom uses CPU. Unload and reload manually to change the current model's backend.", style = MaterialTheme.typography.bodySmall)
+        if (allowVulkan) {
+         Text("Requested GPU layers", style = MaterialTheme.typography.titleSmall)
+         GpuOffloadProfile.entries.forEach { profile ->
+          Row(verticalAlignment = Alignment.CenterVertically) {
+           RadioButton(selected = gpuOffload == profile, enabled = !busy && !importing, onClick = {
+            gpuOffload = profile
+            prefs.edit().putString("gpu_offload_profile", profile.name).apply()
+            status = "GPU offload profile saved · applies next time a model loads"
+           })
+           Text("${profile.label} · ${profile.extraHeadroomMiB} MiB extra RAM")
+          }
+         }
+        }
+        Text("Experimental; Low RAM or insufficient headroom uses CPU. Unload and reload manually to change the current model's backend or offload profile.", style = MaterialTheme.typography.bodySmall)
        }
        Button(enabled = !busy && !importing && !attachmentBusy && !showGitHub, onClick = { clearAppRam() }, modifier = Modifier.fillMaxWidth()) { Text("Clear RAM") }
        Text("Unloads the model and requests cleanup of unused app memory. Saved chats, models, files and GitHub changes are kept.", style = MaterialTheme.typography.bodySmall)
