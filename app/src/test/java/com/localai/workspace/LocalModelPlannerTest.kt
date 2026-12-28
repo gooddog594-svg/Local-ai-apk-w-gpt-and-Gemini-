@@ -7,7 +7,7 @@ class LocalModelPlannerTest {
     private val mib = 1024L * 1024
     @Test fun ampleMemory() {
         val options = LocalModelPlanner.choose(1024*mib, MemoryBudget(4096*mib, 768*mib, false), 8)
-        assertEquals(3072, options?.contextTokens)
+        assertEquals(3584, options?.contextTokens)
         assertEquals(4, options?.threads)
     }
     @Test fun smallerContext() {
@@ -48,6 +48,16 @@ class LocalModelPlannerTest {
         assertEquals(3072, LocalModelPlanner.candidates(600*mib, budget, 8, LocalMemoryProfile.LONG_CONTEXT, ModelMemoryShape(3072, 32768)).first().contextTokens)
         assertTrue(LocalModelPlanner.candidates(600*mib, budget.copy(lowMemory = true), 8, LocalMemoryProfile.LONG_CONTEXT, ModelMemoryShape(32768, 32768)).isEmpty())
         assertEquals(LocalModelPlanner.UNKNOWN_BYTES_PER_TOKEN, ModelMemoryShape(32768, Long.MAX_VALUE).usableBytesPerToken)
+    }
+    @Test fun fineGrainedContextUsesBudgetWithoutExceedingIt() {
+        val model = 600*mib
+        val shape = ModelMemoryShape(32768, 32768)
+        val reserve = 768*mib
+        val budget = MemoryBudget(LocalModelPlanner.estimate(model, 9216, shape.usableBytesPerToken) + reserve, reserve, false)
+        val candidates = LocalModelPlanner.candidates(model, budget, 8, LocalMemoryProfile.LONG_CONTEXT, shape)
+        assertEquals(9216, candidates.first().contextTokens)
+        assertTrue(candidates.all { budget.fits(LocalModelPlanner.estimate(model, it.contextTokens, shape.usableBytesPerToken)) })
+        assertFalse(budget.fits(LocalModelPlanner.estimate(model, 10240, shape.usableBytesPerToken)))
     }
     @Test fun largerContextRequiresMoreMemory() {
         val small = LocalModelPlanner.estimatedBytes(1024L * 1024, 256)
