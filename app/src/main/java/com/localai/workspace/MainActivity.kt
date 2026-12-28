@@ -112,7 +112,7 @@ class MainActivity: ComponentActivity() {
       Text("ARM64: ${if (hardware.arm64) "Yes" else "No"}")
       Text("Vulkan hardware: ${if (hardware.vulkanAdvertised) "Detected" else "Not advertised"}")
       Text("Vulkan build: ${if (BuildConfig.VULKAN_ENABLED) "Experimental" else "Disabled"}")
-      if (backendSnapshot?.startsWith("Vulkan") == true) Text("Requested layers do not prove actual GPU execution.", style = MaterialTheme.typography.bodySmall)
+      if (backendSnapshot?.startsWith("Vulkan") == true) Text("GPU weight-buffer MiB is approximate; it excludes context and scratch buffers. Allocated weights do not prove GPU execution or speedup.", style = MaterialTheme.typography.bodySmall)
       Text("Thermal status: $thermal")
       Text("Available system RAM: %.2f GiB".format(ram.availableBytes / 1073741824.0))
       Text("Device RAM: %.2f GiB".format(memory.totalMem / 1073741824.0))
