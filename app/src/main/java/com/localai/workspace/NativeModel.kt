@@ -62,7 +62,7 @@ class NativeModel : AutoCloseable {
             }
     }
 
-    @Synchronized fun loadAdaptive(file: File, androidContext: android.content.Context, profile: LocalMemoryProfile = LocalMemoryProfile.BALANCED, allowGpu: Boolean = false): InferenceOptions {
+    @Synchronized fun loadAdaptive(file: File, androidContext: android.content.Context, profile: LocalMemoryProfile = LocalMemoryProfile.BALANCED, allowGpu: Boolean = false, offload: GpuOffloadProfile = GpuOffloadProfile.BALANCED): InferenceOptions {
         require(file.isFile && file.canRead()) { "Model file is unavailable" }
         close()
         val before = MemoryMonitor.snapshot(androidContext)
@@ -71,7 +71,7 @@ class NativeModel : AutoCloseable {
         val decision = GpuLoadPolicy.decide(
             BuildConfig.VULKAN_ENABLED && allowGpu,
             BuildConfig.VULKAN_ENABLED && allowGpu && HardwareCapabilities.detect(androidContext).vulkanAdvertised,
-            file.length(), before, cpus, profile
+            file.length(), before, cpus, profile, offload
         )
         val layers = decision.layers
         if (layers > 0) {
@@ -79,7 +79,7 @@ class NativeModel : AutoCloseable {
                 val journal = AndroidGpuJournal.get(androidContext)
                 val options = journal.run { loadAdaptiveAttempt(file, androidContext, profile, before, cpus, layers) }
                 gpuJournal = journal
-                backendDescription = "Vulkan model buffers allocated ($layers layers requested)"
+                backendDescription = "Vulkan model buffers allocated (${if (offload == GpuOffloadProfile.FULL) "all layers requested" else "$layers layers requested"})"
                 return options
             } catch (e: IllegalStateException) {
                 // Only retry a normal loader/context rejection, not Java OOM,
