@@ -18,6 +18,10 @@ Open **Menu → Options**. Low RAM permits up to 2,048 tokens, Balanced up to 4,
 
 Tap the status line beneath the composer to see measured prefill and generation rates, prompt/output token counts, context usage, native first-token latency, RAM and thermal status. Native latency excludes model loading and UI rendering. Warm-up and total response time are shown separately in the status line. Timing is reported after completion, not streamed.
 
+### Experimental hardware acceleration
+
+The [Experimental Vulkan preview workflow](../../actions/workflows/vulkan-preview.yml) is separate from the normal CPU release. Its ARM64 artifact is a developer preview, not a device-tested release. If built with Vulkan, Options → Local inference offers a persistent GPU opt-in (off by default), applied only on the next model load. Low RAM mode retains CPU inference. The loader attempts eight layers for eligible models with extra RAM headroom and falls back to CPU after normal allocation failures. Status distinguishes CPU from confirmed Vulkan weight-buffer allocation, which does not guarantee faster GPU compute. See the native notes for device validation and limitations.
+
 ## GitHub workspace
 
 Open **Menu → GitHub repository**. Enter the repository owner/name and branch, browse folders, pull a regular UTF-8 text file, or create a new file. Use **Ask AI about this file** to insert a bounded excerpt into the chat draft; it is not sent automatically. After asking for a complete replacement in one fenced code block, reopen the GitHub workspace, pull the file and select Stage latest AI code. Confirm staging and inspect the entire replacement; nothing is committed until you explicitly push. You can also edit manually, enter a commit message and confirm **Commit & push**. The GitHub Contents API creates a remote commit using the original blob revision to reject conflicting modifications.
