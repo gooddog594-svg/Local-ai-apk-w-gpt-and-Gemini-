@@ -8,10 +8,12 @@ import java.io.File
 class LocalSmokeRunner : Instrumentation() {
     private var modelName = ""
     private var requestedBackend = "cpu"
+    private var requestedOffload = "BALANCED"
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         modelName = arguments?.getString("model").orEmpty()
         requestedBackend = arguments?.getString("backend") ?: "cpu"
+        requestedOffload = arguments?.getString("offload") ?: "BALANCED"
         start()
     }
     override fun onStart() {
@@ -19,6 +21,8 @@ class LocalSmokeRunner : Instrumentation() {
         try {
             require(BuildConfig.NATIVE_ENABLED) { "Native APK required" }
             require(requestedBackend in setOf("cpu", "vulkan")) { "backend must be cpu or vulkan" }
+            val offload = GpuOffloadProfile.entries.firstOrNull { it.name == requestedOffload }
+                ?: error("offload must be LOW, BALANCED, HIGH, or FULL")
             if (requestedBackend == "vulkan") require(BuildConfig.VULKAN_ENABLED) { "Vulkan-enabled APK required" }
             require(modelName.matches(Regex("[A-Za-z0-9._-]+\\.gguf"))) { "Supply a model filename" }
             val dir = File(targetContext.filesDir, "models").canonicalFile
@@ -26,10 +30,12 @@ class LocalSmokeRunner : Instrumentation() {
             require(model.parentFile == dir && model.isFile) { "Import the GGUF into app storage first" }
             NativeModel().use { engine ->
                 val start = android.os.SystemClock.elapsedRealtime()
-                val options = engine.loadAdaptive(model, targetContext, allowGpu = requestedBackend == "vulkan")
+                val options = engine.loadAdaptive(model, targetContext, allowGpu = requestedBackend == "vulkan", offload = offload)
                 val backend = checkNotNull(engine.backendDescription) { "No resident backend" }
                 if (requestedBackend == "vulkan") {
                     check(backend.startsWith("Vulkan model buffers allocated")) { "GPU request did not allocate Vulkan model weights: $backend" }
+                    val requestedLabel = if (offload == GpuOffloadProfile.FULL) "all layers requested" else "${offload.layerCap} layers requested"
+                    check(backend.contains(requestedLabel)) { "Unexpected GPU request: $backend" }
                 } else check(backend == "CPU") { "CPU request selected an unexpected backend: $backend" }
                 val loaded = android.os.SystemClock.elapsedRealtime()
                 val first = InferenceMessage(InferenceMessage.Role.USER, "Say hello in one short sentence.")
