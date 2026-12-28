@@ -45,6 +45,12 @@ internal fun GitHubPanel(
     var reviewBranch by remember { mutableStateOf("localai/review-" + System.currentTimeMillis()) }
     var reviewMessage by remember { mutableStateOf("") }
     var confirmReview by remember { mutableStateOf(false) }
+    var publishedReview by remember { mutableStateOf<GitHubReviewBranch?>(null) }
+    var pullRequest by remember { mutableStateOf<GitHubPullRequest?>(null) }
+    var prTitle by remember { mutableStateOf("") }
+    var prBody by remember { mutableStateOf("") }
+    var prDraft by remember { mutableStateOf(true) }
+    var confirmPr by remember { mutableStateOf(false) }
     val savedChange = file?.let { selected -> staged.firstOrNull { it.original.target == selected.target && it.original.path == selected.path } }
     val hasChanges = file?.let { it.sha == null || it.text != editor } ?: false
     val dirty = if (savedChange != null) editor != savedChange.replacement else hasChanges
@@ -133,11 +139,31 @@ internal fun GitHubPanel(
             request {
                 status = "Checking revisions and publishing review branch…"
                 val result = withContext(Dispatchers.IO) { GitHubReviewPublisher(GitHubHttpsTransport(credential.trim())).publish(selectedChanges, chosenBranch, message) }
+                publishedReview = result; pullRequest = null; prTitle = message; prBody = ""; prDraft = true
                 onStaged(emptyList()); reset(); reviewMessage = ""
                 status = "Published ${result.branch} · ${result.commitSha.take(10)}"
             }
         }) { Text("Publish branch") } },
         dismissButton = { TextButton(onClick = { confirmReview = false }) { Text("Cancel") } }
+    )
+
+    val published = publishedReview
+    if (confirmPr && published != null) AlertDialog(
+        onDismissRequest = { confirmPr = false },
+        title = { Text("Open pull request?") },
+        text = { Text("${published.target.repository}\n${published.branch} → ${published.target.branch}\n\n$prTitle\n\nThis opens a ${if (prDraft) "draft " else ""}pull request. It does not merge any changes.") },
+        confirmButton = { TextButton(onClick = {
+            confirmPr = false
+            val credential = token; val title = prTitle; val body = prBody; val draft = prDraft
+            request {
+                status = "Opening pull request…"
+                pullRequest = withContext(Dispatchers.IO) {
+                    GitHubReviewPublisher(GitHubHttpsTransport(credential.trim())).openPullRequest(published, title, body, draft)
+                }
+                status = "Opened pull request #${pullRequest?.number}"
+            }
+        }) { Text("Open pull request") } },
+        dismissButton = { TextButton(onClick = { confirmPr = false }) { Text("Cancel") } }
     )
 
     if (confirmPush) {
@@ -196,6 +222,27 @@ internal fun GitHubPanel(
                         }
                     }
                     Button(enabled = !busy && !dirty, onClick = { onAsk(contextFiles) }) { Text("Ask AI about selected files") }
+                }
+                publishedReview?.let { review ->
+                    Text("Published review", style = MaterialTheme.typography.titleMedium)
+                    Text("${review.target.repository} · ${review.branch}", style = MaterialTheme.typography.bodySmall)
+                    val opened = pullRequest
+                    if (opened == null) {
+                        OutlinedTextField(prTitle, { prTitle = it }, label = { Text("Pull request title") }, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(prBody, { prBody = it }, label = { Text("Description (optional)") }, enabled = !busy, maxLines = 5, modifier = Modifier.fillMaxWidth())
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Checkbox(checked = prDraft, onCheckedChange = { prDraft = it }, enabled = !busy)
+                            Text("Open as draft")
+                        }
+                        Button(enabled = !busy && token.isNotBlank() && prTitle.isNotBlank(), onClick = { confirmPr = true }) { Text("Create pull request") }
+                    } else {
+                        Text("Pull request #${opened.number}", style = MaterialTheme.typography.labelLarge)
+                        TextButton(onClick = {
+                            try {
+                                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(opened.url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                            } catch (_: Exception) { status = opened.url }
+                        }) { Text("View on GitHub") }
+                    }
                 }
                 if (staged.isNotEmpty()) {
                     Text("Change set · ${staged.size}/$GITHUB_STAGE_LIMIT", style = MaterialTheme.typography.titleMedium)

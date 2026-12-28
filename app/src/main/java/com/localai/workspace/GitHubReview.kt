@@ -8,6 +8,10 @@ internal const val GITHUB_CONTEXT_LIMIT = 4
 internal data class GitHubStagedFile(val original: GitHubFile, val replacement: String)
 internal data class GitHubReviewBranch(val target: GitHubTarget, val branch: String, val commitSha: String)
 
+internal data class GitHubPullRequest(val repository: String, val number: Int) {
+    val url: String get() = "https://github.com/$repository/pull/$number"
+}
+
 internal fun stageGitHubFile(existing: List<GitHubStagedFile>, change: GitHubStagedFile): List<GitHubStagedFile> {
     validateGitHubPath(change.original.path)
     validateGitHubText(change.replacement)
@@ -114,6 +118,23 @@ internal class GitHubReviewPublisher(private val transport: GitHubTransport) {
         val result = JSONObject(transport.request("POST", "$base/refs", JSONObject().put("ref", "refs/heads/${review.branch}").put("sha", commit)))
         check(result.getString("ref") == "refs/heads/${review.branch}" && result.getJSONObject("object").getString("sha") == commit) { "Could not verify the published branch" }
         return GitHubReviewBranch(target, review.branch, commit)
+    }
+
+    fun openPullRequest(review: GitHubReviewBranch, title: String, body: String, draft: Boolean = true): GitHubPullRequest {
+        val target = review.target
+        val head = GitHubTarget(target.repository, review.branch)
+        require(head.branch != target.branch) { "Review branch must differ from the source branch" }
+        require(title.isNotBlank() && title.length <= 250) { "Enter a pull request title" }
+        require(body.length <= 10000) { "Pull request description is too long" }
+        val path = "/repos/${target.repository}/git/ref/heads/" + head.branch.split('/').joinToString("/") { encodeGitHubComponent(it) }
+        val actual = sha(JSONObject(transport.request("GET", path)).getJSONObject("object").getString("sha"))
+        check(actual == sha(review.commitSha)) { "Review branch changed remotely; inspect it on GitHub before opening a pull request." }
+        val payload = JSONObject().put("head", head.branch).put("base", target.branch)
+            .put("title", title.trim()).put("body", body).put("draft", draft)
+        val result = JSONObject(transport.request("POST", "/repos/${target.repository}/pulls", payload))
+        val number = result.getInt("number")
+        check(number > 0) { "Invalid pull request number" }
+        return GitHubPullRequest(target.repository, number)
     }
 
     private fun sha(value: String): String {

@@ -105,6 +105,38 @@ class GitHubReviewTest {
         assertEquals(listOf("/trees", "/commits"), writes)
     }
 
+    @Test fun opensDraftPullRequestWithoutMerging() {
+        val calls = mutableListOf<String>()
+        val transport = object : GitHubTransport {
+            override fun request(method: String, path: String, body: JSONObject?): String {
+                calls.add("$method $path")
+                if (method == "GET") return JSONObject().put("object", JSONObject().put("sha", commit)).toString()
+                val payload = requireNotNull(body)
+                assertEquals("localai/review", payload.getString("head"))
+                assertEquals("main", payload.getString("base"))
+                assertEquals("Change title", payload.getString("title"))
+                assertEquals("Description", payload.getString("body"))
+                assertTrue(payload.getBoolean("draft"))
+                return JSONObject().put("number", 42).toString()
+            }
+        }
+        val result = GitHubReviewPublisher(transport).openPullRequest(GitHubReviewBranch(target, "localai/review", commit), "Change title", "Description")
+        assertEquals("https://github.com/owner/repo/pull/42", result.url)
+        assertEquals(listOf("GET /repos/owner/repo/git/ref/heads/localai/review", "POST /repos/owner/repo/pulls"), calls)
+    }
+
+    @Test fun changedReviewBranchBlocksPullRequest() {
+        val transport = object : GitHubTransport {
+            override fun request(method: String, path: String, body: JSONObject?): String {
+                assertEquals("GET", method)
+                return JSONObject().put("object", JSONObject().put("sha", old)).toString()
+            }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            GitHubReviewPublisher(transport).openPullRequest(GitHubReviewBranch(target, "localai/review", commit), "Change title", "")
+        }
+    }
+
     @Test fun sourceBranchCannotBePublishedOver() {
         val writes = mutableListOf<String>()
         assertThrows(IllegalArgumentException::class.java) {
