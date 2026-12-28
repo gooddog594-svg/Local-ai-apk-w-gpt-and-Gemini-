@@ -18,6 +18,7 @@ void fail(JNIEnv *env, const char *message);
 struct LoadDiagnostics {
     char details[1024] = {};
     size_t length = 0;
+    bool vulkan_weights = false;
     void add(const char *text) noexcept {
         if (!text) return;
         for (const unsigned char *p = reinterpret_cast<const unsigned char *>(text);
@@ -42,7 +43,18 @@ public:
     ~CaptureLoadErrors() { active_diagnostics = previous; }
 };
 void native_log(enum ggml_log_level level, const char *text, void *) {
-    if (!text || level != GGML_LOG_LEVEL_ERROR) return;
+    if (!text) return;
+    // b8185 emits one model-buffer size line per allocated backend buffer.
+    // Count only positive Vulkan device buffers, not Vulkan_Host staging RAM.
+    // Do not collect arbitrary info logs or generation/prompt text.
+    if (level == GGML_LOG_LEVEL_INFO && active_diagnostics) {
+        unsigned device = 0;
+        double mib = 0;
+        if (std::sscanf(text, "%*[^:]: Vulkan%u model buffer size = %lf MiB", &device, &mib) == 2 &&
+            mib > 0.0) active_diagnostics->vulkan_weights = true;
+        return;
+    }
+    if (level != GGML_LOG_LEVEL_ERROR) return;
     if (active_diagnostics) active_diagnostics->add(text);
 #ifdef __ANDROID__
     __android_log_write(ANDROID_LOG_ERROR, "LocalAI", text);
@@ -110,6 +122,11 @@ static jlong open_model(JNIEnv *env, jstring path, jint gpu_layers) {
         diagnostics.add("Unexpected C++ loader exception");
     }
     env->ReleaseStringUTFChars(path, name);
+    if (model && gpu_layers > 0 && !diagnostics.vulkan_weights) {
+        llama_model_free(model);
+        diagnostics.report(env, "Vulkan model-buffer allocation was not confirmed; CPU fallback required");
+        return 0;
+    }
     if (!model) diagnostics.report(env, "Cannot load GGUF with llama.cpp b8185");
     return reinterpret_cast<jlong>(model);
 }
