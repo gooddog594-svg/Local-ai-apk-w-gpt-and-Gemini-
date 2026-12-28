@@ -36,6 +36,8 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
         if (Thread.currentThread().isInterrupted) throw InterruptedException("Local request cancelled")
         lastStats = null
         lastLoadMillis = null
+        // Reject invalid input before loading or touching a resident native context.
+        PromptBudget.forLocalChat(history)
         ensureLoaded(file)
         try {
             val response = checkNotNull(backend).generate(history)
