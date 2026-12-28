@@ -24,6 +24,7 @@ class NativeModel : AutoCloseable {
         private set
     internal var backendDescription: String? = null
         private set
+    private var gpuJournal: GpuOperationJournal? = null
     private var handle = 0L
     private var context = 0L
     private var activeOptions: InferenceOptions? = null
@@ -53,8 +54,9 @@ class NativeModel : AutoCloseable {
         }.toIntArray()
         val bodies = prepared.map { it.content.toByteArray(Charsets.UTF_8) }.toTypedArray()
         val metrics = LongArray(6)
-        return generateNative(handle, context, roles, bodies, options.maxOutputTokens, options.contextTokens, metrics)
-            .toString(Charsets.UTF_8).also {
+        val generate = { generateNative(handle, context, roles, bodies, options.maxOutputTokens, options.contextTokens, metrics) }
+        val output = gpuJournal?.run(generate) ?: generate()
+        return output.toString(Charsets.UTF_8).also {
                 check(it.isNotBlank()) { "Model returned an empty response" }
                 lastStats = InferenceStats(metrics[0], metrics[1], metrics[2], metrics[3], metrics[4], metrics[5])
             }
@@ -74,7 +76,9 @@ class NativeModel : AutoCloseable {
         val layers = decision.layers
         if (layers > 0) {
             try {
-                val options = loadAdaptiveAttempt(file, androidContext, profile, before, cpus, layers)
+                val journal = AndroidGpuJournal.get(androidContext)
+                val options = journal.run { loadAdaptiveAttempt(file, androidContext, profile, before, cpus, layers) }
+                gpuJournal = journal
                 backendDescription = "Vulkan model buffers allocated ($layers layers requested)"
                 return options
             } catch (e: IllegalStateException) {
@@ -160,6 +164,7 @@ class NativeModel : AutoCloseable {
 
     @Synchronized override fun close() {
         activeOptions = null
+        gpuJournal = null
         backendDescription = null
         lastStats = null
         if (context != 0L) {
