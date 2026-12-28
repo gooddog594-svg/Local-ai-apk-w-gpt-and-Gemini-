@@ -34,6 +34,22 @@ class GpuLoadPolicyTest {
         assertEquals(0, layers(budget = tight))
     }
 
+    @Test fun reasonsDistinguishGpuIneligibility() {
+        fun reason(enabled: Boolean = true, vulkan: Boolean = true, bytes: Long = modelBytes,
+            budget: MemoryBudget = ample, cpus: Int = 8,
+            profile: LocalMemoryProfile = LocalMemoryProfile.BALANCED) =
+            GpuLoadPolicy.decide(enabled, vulkan, bytes, budget, cpus, profile).reason
+        assertEquals(GpuLoadPolicy.Reason.ELIGIBLE, reason())
+        assertEquals(GpuLoadPolicy.Reason.DISABLED, reason(enabled = false))
+        assertEquals(GpuLoadPolicy.Reason.NO_VULKAN, reason(vulkan = false))
+        assertEquals(GpuLoadPolicy.Reason.LOW_RAM_PROFILE, reason(profile = LocalMemoryProfile.LOW_RAM))
+        assertEquals(GpuLoadPolicy.Reason.MODEL_SIZE, reason(bytes = 1_025 * mib))
+        assertEquals(GpuLoadPolicy.Reason.INVALID_CPU_COUNT, reason(cpus = 0))
+        assertEquals(GpuLoadPolicy.Reason.MEMORY_PRESSURE, reason(budget = ample.copy(lowMemory = true)))
+        assertEquals(GpuLoadPolicy.Reason.CPU_PLAN_UNAVAILABLE, reason(budget = MemoryBudget(1_024 * mib, 768 * mib, false)))
+        assertEquals(GpuLoadPolicy.Reason.EXTRA_HEADROOM, reason(budget = MemoryBudget(1_792 * mib, 768 * mib, false)))
+    }
+
     @Test fun unsafeInputsAndOversizeModelsStayOnCpu() {
         assertEquals(0, layers(bytes = 0))
         assertEquals(0, layers(bytes = 1_025 * mib))
