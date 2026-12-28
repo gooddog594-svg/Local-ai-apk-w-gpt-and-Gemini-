@@ -45,6 +45,24 @@ class ResidentModelSessionTest {
         assertEquals(1, backends[1].closes)
     }
 
+    @Test fun preloadWarmsModelWithoutGeneratingAndNextRequestReusesIt() {
+        val engines = mutableListOf<FakeBackend>()
+        ResidentModelSession { FakeBackend().also { engines.add(it) } }.use { session ->
+            assertNotNull(session.preload(first))
+            assertEquals(first.absolutePath, session.loadedPath)
+            assertEquals(0, engines.single().calls)
+            assertNull(session.preload(first))
+            assertEquals("ok", session.generate(first, history))
+            assertNull(session.lastLoadMillis)
+            assertEquals(1, engines.single().loads)
+            assertEquals(1, engines.single().calls)
+            assertNotNull(session.preload(second))
+            assertEquals(2, engines.size)
+            assertEquals(1, engines.first().closes)
+            assertEquals(0, engines.last().calls)
+        }
+    }
+
     @Test fun failureDiscardsContextAndNextRequestReloads() {
         val engines = mutableListOf<FakeBackend>()
         ResidentModelSession { FakeBackend().also { engines.add(it) } }.use { session ->

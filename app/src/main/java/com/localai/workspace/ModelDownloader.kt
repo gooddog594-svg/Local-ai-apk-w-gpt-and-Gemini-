@@ -12,7 +12,9 @@ internal fun validateModelDownloadUrl(url: URL) {
 
 class ModelDownloader(private val library: ModelLibrary) {
     fun download(repository: String, filename: String, progress: (Long, Long) -> Unit): File {
-        require(repository in ModelCatalog.entries.map { it.repository })
+        val entry = ModelCatalog.entries.firstOrNull { it.repository == repository }
+            ?: throw IllegalArgumentException("Unknown model repository")
+        val expectedSha256 = entry.sha256.takeIf { filename == entry.suggestedFilename }
         require(filename.matches(Regex("[A-Za-z0-9._-]+\\.gguf")))
         var url = URL("https://huggingface.co/$repository/resolve/main/$filename")
         repeat(6) {
@@ -38,7 +40,7 @@ class ModelDownloader(private val library: ModelLibrary) {
                     val size = connection.contentLengthLong
                     check(size > 0) { "Model server did not provide a download size" }
                     return connection.inputStream.use { input ->
-                        library.importStream(input, filename, size) { received -> progress(received, size) }
+                        library.importStream(input, filename, size, expectedSha256) { received -> progress(received, size) }
                     }
                 }
             } finally {

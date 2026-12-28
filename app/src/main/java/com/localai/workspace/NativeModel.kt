@@ -3,9 +3,20 @@ package com.localai.workspace
 import java.io.File
 
 internal data class InferenceStats(val promptTokens: Long, val outputTokens: Long, val contextCapacity: Long, val prefillUs: Long, val generationUs: Long, val firstTokenUs: Long) {
-    fun summary(): String = "Prefill: %.1f tok/s · Generation: %.1f tok/s · Context: %d/%d tokens · First token: %.3f s".format(
-        promptTokens * 1e6 / prefillUs.coerceAtLeast(1), outputTokens * 1e6 / generationUs.coerceAtLeast(1),
-        promptTokens + outputTokens, contextCapacity, firstTokenUs / 1e6)
+    private fun rate(tokens: Long, elapsedUs: Long): Double? =
+        if (tokens >= 0 && elapsedUs > 0) tokens * 1e6 / elapsedUs else null
+
+    val prefillRate: Double? get() = rate(promptTokens, prefillUs)
+    val generationRate: Double? get() = rate(outputTokens, generationUs)
+    val firstTokenSeconds: Double? get() = firstTokenUs.takeIf { it >= 0 }?.div(1e6)
+    val usedTokens: Long get() = promptTokens + outputTokens
+    val contextFraction: Float get() = if (contextCapacity > 0)
+        (usedTokens.toDouble() / contextCapacity).coerceIn(0.0, 1.0).toFloat() else 0f
+
+    fun summary(): String = "Prefill: %s · Generation: %s · Context: %d/%d tokens · First token: %s".format(
+        prefillRate?.let { "%.1f tok/s".format(it) } ?: "Unavailable",
+        generationRate?.let { "%.1f tok/s".format(it) } ?: "Unavailable",
+        usedTokens, contextCapacity, firstTokenSeconds?.let { "%.3f s".format(it) } ?: "Unavailable")
 }
 
 class NativeModel : AutoCloseable {

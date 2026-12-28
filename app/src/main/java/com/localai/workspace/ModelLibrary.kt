@@ -44,10 +44,14 @@ class ModelLibrary(private val context: Context) {
         return source.use { importStream(it, metadata?.first.orEmpty(), metadata?.second) }
     }
 
-    @Synchronized fun importStream(source: java.io.InputStream, original: String, expectedBytes: Long? = null, progress: (Long) -> Unit = {}): File {
+    @Synchronized fun importStream(source: java.io.InputStream, original: String, expectedBytes: Long? = null, expectedSha256: String? = null, progress: (Long) -> Unit = {}): File {
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create model directory" }
         require(expectedBytes == null || expectedBytes > 0) { "Invalid model size" }
         if (expectedBytes != null) check(expectedBytes <= directory.usableSpace - 128L * 1024 * 1024) { "Insufficient storage space" }
+        val digest = expectedSha256?.let {
+            require(it.matches(Regex("[0-9a-f]{64}"))) { "Invalid expected SHA-256" }
+            java.security.MessageDigest.getInstance("SHA-256")
+        }
         val id = UUID.randomUUID().toString()
         val partial = File(directory, "$id.partial")
         val label = original.orEmpty().substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80).trim('.', '_').ifBlank { "model" }
@@ -70,6 +74,7 @@ class ModelLibrary(private val context: Context) {
                         written += count
                         check(expectedBytes == null || written <= expectedBytes) { "Download exceeds expected size" }
                         output.write(buffer, 0, count)
+                        digest?.update(buffer, 0, count)
                         progress(written)
                     }
                     check(expectedBytes == null || written == expectedBytes) { "Incomplete model download" }
@@ -77,6 +82,10 @@ class ModelLibrary(private val context: Context) {
                 }
             }
             if (Thread.currentThread().isInterrupted) throw InterruptedException("Model import cancelled")
+            if (digest != null) {
+                val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                check(actual == expectedSha256) { "Model checksum mismatch; download was not saved" }
+            }
             check(partial.renameTo(destination)) { "Cannot finalize model import" }
             return destination
         } finally {

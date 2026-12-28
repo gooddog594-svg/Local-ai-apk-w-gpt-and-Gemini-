@@ -35,23 +35,7 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
         if (Thread.currentThread().isInterrupted) throw InterruptedException("Local request cancelled")
         lastStats = null
         lastLoadMillis = null
-        val path = file.absolutePath
-        if (backend == null || loadedPath != path) {
-            unloadLocked()
-            val candidate = factory()
-            try {
-                val loadStarted = System.nanoTime()
-                candidate.load(file)
-                lastLoadMillis = (System.nanoTime() - loadStarted) / 1_000_000L
-                check(!closed) { "Local model session closed" }
-                if (Thread.currentThread().isInterrupted) throw InterruptedException("Model loading cancelled")
-                backend = candidate
-                loadedPath = path
-            } catch (error: Throwable) {
-                candidate.close()
-                throw error
-            }
-        }
+        ensureLoaded(file)
         try {
             val response = checkNotNull(backend).generate(history)
             if (Thread.currentThread().isInterrupted) throw InterruptedException("Local request cancelled")
@@ -62,6 +46,38 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
             // than assume it is safe to reuse for the next request.
             unloadLocked()
             throw error
+        }
+    }
+
+    /** Warm up a selected model without generating a chat response. */
+    @Synchronized
+    fun preload(file: File): Long? {
+        check(!closed) { "Local model session closed" }
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("Model loading cancelled")
+        lastLoadMillis = null
+        if (loadedPath != file.absolutePath) lastStats = null
+        ensureLoaded(file)
+        return lastLoadMillis
+    }
+
+    private fun ensureLoaded(file: File) {
+        val path = file.absolutePath
+        if (backend == null || loadedPath != path) {
+            unloadLocked()
+            val candidate = factory()
+            try {
+                val loadStarted = System.nanoTime()
+                candidate.load(file)
+                val loadMillis = (System.nanoTime() - loadStarted) / 1_000_000L
+                check(!closed) { "Local model session closed" }
+                if (Thread.currentThread().isInterrupted) throw InterruptedException("Model loading cancelled")
+                backend = candidate
+                loadedPath = path
+                lastLoadMillis = loadMillis
+            } catch (error: Throwable) {
+                candidate.close()
+                throw error
+            }
         }
     }
 
@@ -76,6 +92,8 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
         val previous = backend
         backend = null
         loadedPath = null
+        lastStats = null
+        lastLoadMillis = null
         previous?.close()
     }
 

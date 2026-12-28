@@ -59,14 +59,22 @@ class MainActivity: ComponentActivity() {
     if (showStatus) AlertDialog(onDismissRequest = { showStatus = false }, title = { Text("Status") },
      text = { Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Text(status)
-      residentSession.lastStats?.let { stats ->
-       Text("Last local inference", style = MaterialTheme.typography.titleMedium)
-       Text("Prefill: %.1f tokens/s (%d tokens)".format(stats.promptTokens * 1e6 / stats.prefillUs.coerceAtLeast(1), stats.promptTokens))
-       Text("Generation: %.1f tokens/s (%d tokens)".format(stats.outputTokens * 1e6 / stats.generationUs.coerceAtLeast(1), stats.outputTokens))
-       Text("First token (native): %.3f s".format(stats.firstTokenUs / 1e6))
-       Text("Context: ${stats.promptTokens + stats.outputTokens} / ${stats.contextCapacity} tokens")
-       LinearProgressIndicator(progress = { ((stats.promptTokens + stats.outputTokens).toFloat() / stats.contextCapacity.coerceAtLeast(1)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+      var statsSnapshot by remember { mutableStateOf(residentSession.lastStats) }
+      LaunchedEffect(Unit) {
+       while (true) {
+        statsSnapshot = residentSession.lastStats
+        kotlinx.coroutines.delay(500)
+       }
       }
+      statsSnapshot?.let { stats ->
+       Text("Last local inference", style = MaterialTheme.typography.titleMedium)
+       Text("Prefill: ${stats.prefillRate?.let { "%.1f tokens/s".format(it) } ?: "Unavailable"} (${stats.promptTokens} tokens)")
+       Text("Generation: ${stats.generationRate?.let { "%.1f tokens/s".format(it) } ?: "Unavailable"} (${stats.outputTokens} tokens)")
+       Text("First token (native): ${stats.firstTokenSeconds?.let { "%.3f s".format(it) } ?: "Unavailable"}")
+       Text("Context: ${stats.usedTokens} / ${stats.contextCapacity} tokens · %.0f%%".format(stats.contextFraction * 100))
+       LinearProgressIndicator(progress = { stats.contextFraction }, modifier = Modifier.fillMaxWidth())
+       Text("Native timing excludes model loading and screen rendering.", style = MaterialTheme.typography.bodySmall)
+      } ?: Text("No completed local inference statistics available.")
       HorizontalDivider()
       val power = getSystemService(android.os.PowerManager::class.java)
       val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) when (power.currentThermalStatus) {
@@ -155,6 +163,20 @@ class MainActivity: ComponentActivity() {
       try { withContext(Dispatchers.IO) { residentSession.unload() }; status = "Model unloaded" }
       catch (e: CancellationException) { throw e }
       catch (e: Exception) { status = "Model unload failed: ${e.message}" }
+      finally { residentPath = residentSession.loadedPath; busy = false }
+     }
+    }
+    fun preloadModel() {
+     val file = selectedModel ?: return
+     if (busy || importing || modelResident || !BuildConfig.NATIVE_ENABLED || liveBudget.lowMemory) return
+     busy = true
+     status = "Loading model into memory…"
+     sendJob = scope.launch {
+      try {
+       val millis = kotlinx.coroutines.runInterruptible(Dispatchers.IO) { residentSession.preload(file) }
+       status = if (millis == null) "Model already loaded" else "Model ready · %.2f s load".format(millis / 1000.0)
+      } catch (e: CancellationException) { status = "Model load cancelled"; throw e }
+      catch (e: Exception) { status = "Model load failed: ${e.message ?: "Unknown error"}" }
       finally { residentPath = residentSession.loadedPath; busy = false }
      }
     }
@@ -516,6 +538,12 @@ class MainActivity: ComponentActivity() {
        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(if (liveBudget.lowMemory) "Model loaded · low RAM" else "Model loaded · kept in memory", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
         TextButton(enabled = !busy && !importing, onClick = { unloadModel() }) { Text("Unload model") }
+       }
+      }
+      if (provider == "Local" && selectedModel != null && BuildConfig.NATIVE_ENABLED && residentPath == null && !busy && !importing) {
+       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Model not loaded", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+        TextButton(enabled = !liveBudget.lowMemory, onClick = { preloadModel() }) { Text("Load model") }
        }
       }
       val canSend = draft.isNotBlank() && !attachmentBusy && !busy && !importing &&

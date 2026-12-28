@@ -4,10 +4,14 @@ Android development preview for chatting with imported local GGUF models or conf
 
 ## Build variants
 
-- **ARM64 native preview:** includes llama.cpp CPU inference and supports compatible decoder-only instruct GGUF models. Import a model, select Local mode, then send a message. Models are mapped from app-private storage and kept loaded between successful requests. Use Unload to free memory; the app also releases the model when switching models, under low-memory pressure, after inference failure or when the activity is destroyed.
+- **ARM64 native preview:** includes llama.cpp CPU inference and supports compatible decoder-only instruct GGUF models. Import a model, select Local mode, then send a message. Models are mapped from app-private storage and kept loaded between successful requests. Use Load model to warm up the selected model before sending a message, and Unload model to free memory. The app releases the model when switching/deleting models, after inference failure or cancellation, or when the activity is destroyed. Low RAM blocks new local requests but does not automatically unload a resident model.
 - **Cloud preview:** smaller fallback APK without a native engine. Supports cloud chat and private chat/file storage.
 
-No model weights or API keys are bundled. Local generation has no network fallback. The current implementation returns a complete response rather than streaming live tokens. RAM fit is an estimate, not a guarantee.
+The two curated Qwen2.5 0.5B and Qwen3.5 0.8B default Q4 downloads are verified against the same SHA-256 values used in CI. Other filenames have size and GGUF header checks only. No model weights or API keys are bundled. Local generation has no network fallback. The current implementation returns a complete response rather than streaming live tokens. RAM fit is an estimate, not a guarantee.
+
+## Offline performance
+
+Tap the status line beneath the composer to see measured prefill and generation rates, prompt/output token counts, context usage, native first-token latency, RAM and thermal status. Native latency excludes model loading and UI rendering. Warm-up and total response time are shown separately in the status line. Timing is reported after completion, not streamed.
 
 ## Build locally
 
