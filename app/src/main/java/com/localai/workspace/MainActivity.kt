@@ -121,17 +121,6 @@ class MainActivity: ComponentActivity() {
     }
     var importing by remember { mutableStateOf(false) }
     var importJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    LaunchedEffect(liveBudget.lowMemory, busy, importing, residentPath) {
-     val loaded = residentPath
-     if (liveBudget.lowMemory && !busy && !importing && loaded != null) {
-      // Avoid unloading immediately after a reply because of a transient RAM spike.
-      kotlinx.coroutines.delay(5000)
-      if (!MemoryMonitor.snapshot(applicationContext).lowMemory) return@LaunchedEffect
-      withContext(Dispatchers.IO) { residentSession.unloadIf(loaded) }
-      residentPath = residentSession.loadedPath
-      if (!busy && !importing) status = "Model unloaded to free memory; it will reload on the next request."
-     }
-    }
     fun unloadModel() {
      if (busy || importing) return
      busy = true
@@ -492,6 +481,12 @@ class MainActivity: ComponentActivity() {
         TextButton(enabled = !busy, onClick = { selectedAttachment = null }) { Text("Remove") }
        }
       }
+      if (residentPath != null) {
+       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (liveBudget.lowMemory) "Model loaded · low RAM" else "Model loaded · kept in memory", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+        TextButton(enabled = !busy && !importing, onClick = { unloadModel() }) { Text("Unload model") }
+       }
+      }
       val canSend = draft.isNotBlank() && !busy && !importing &&
        (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory))
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -506,7 +501,7 @@ class MainActivity: ComponentActivity() {
        OutlinedTextField(value = draft, onValueChange = { draft = it; prefs.edit().putString("draft", it).apply() },
         modifier = Modifier.weight(1f), placeholder = { Text("Ask anything") }, shape = RoundedCornerShape(28.dp), enabled = !busy, minLines = 1, maxLines = 3)
        if (busy && sendJob?.isActive == true) {
-        TextButton(onClick = { sendJob?.cancel() }) { Text("Cancel") }
+        TextButton(onClick = { sendJob?.cancel() }) { Text("Stop") }
        } else {
         Button(enabled = canSend, onClick = { if (provider == "Local") send() else confirmOnline = true }) { Text("Send") }
        }
