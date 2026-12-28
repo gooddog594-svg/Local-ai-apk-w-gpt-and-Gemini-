@@ -37,6 +37,7 @@ internal object McpSse {
         }
         while (wireBytes < 1024 * 1024) {
             require(System.nanoTime() < deadlineNanos) { "MCP stream deadline exceeded" }
+            if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("MCP stream interrupted")
             val byte = stream.read()
             if (byte < 0) break
             wireBytes++
