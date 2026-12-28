@@ -39,6 +39,7 @@ class NativeModel : AutoCloseable {
         val options = checkNotNull(activeOptions) { "No native model loaded" }
         check(isLoaded()) { "No native model loaded" }
         if (Thread.currentThread().isInterrupted) throw InterruptedException("Generation cancelled")
+        lastStats = null
         val prepared = PromptBudget.forLocalChat(messages)
         val roles = prepared.map {
             when (it.role) {
@@ -48,7 +49,6 @@ class NativeModel : AutoCloseable {
             }
         }.toIntArray()
         val bodies = prepared.map { it.content.toByteArray(Charsets.UTF_8) }.toTypedArray()
-        lastStats = null
         val metrics = LongArray(6)
         return generateNative(handle, context, roles, bodies, options.maxOutputTokens, options.contextTokens, metrics)
             .toString(Charsets.UTF_8).also {
