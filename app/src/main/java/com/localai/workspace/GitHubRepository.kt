@@ -137,6 +137,20 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
         }
     }
 
+    /** Create a branch from the exact revision read from the selected source branch. */
+    fun createBranch(source: GitHubTarget, name: String): GitHubTarget {
+        val destination = GitHubTarget(source.repository, name)
+        require(destination.branch != source.branch) { "Choose a different branch name" }
+        val base = "/repos/${source.repository}/git"
+        val ref = "$base/ref/heads/" + source.branch.split('/').joinToString("/") { encodeGitHubComponent(it) }
+        val sha = checkedSha(JSONObject(transport.request("GET", ref)).getJSONObject("object").getString("sha"))
+        val result = JSONObject(transport.request("POST", "$base/refs", JSONObject()
+            .put("ref", "refs/heads/${destination.branch}").put("sha", sha)))
+        check(result.getString("ref") == "refs/heads/${destination.branch}" &&
+            checkedSha(result.getJSONObject("object").getString("sha")) == sha) { "Unexpected branch creation response; refresh branches" }
+        return destination
+    }
+
     fun recentCommits(target: GitHubTarget): List<GitHubCommitInfo> {
         val array = JSONArray(transport.request("GET", "/repos/${target.repository}/commits?per_page=20&sha=" + encodeGitHubComponent(target.branch)))
         return (0 until array.length()).map { index ->
