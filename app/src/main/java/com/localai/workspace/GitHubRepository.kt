@@ -21,6 +21,8 @@ internal data class GitHubTarget(val repository: String, val branch: String) {
         require(branch.length in 1..200 && branch.none { it.isWhitespace() || it.isISOControl() } &&
             branch.split('/').all { it.isNotEmpty() && it != "." && it != ".." } &&
             !branch.contains("..") && !branch.contains("@{") &&
+            branch != "@" && !branch.startsWith("-") && !branch.endsWith(".") &&
+            branch.split('/').none { it.startsWith(".") || it.endsWith(".lock") } &&
             branch.none { it in "~^:?*[\\" }) { "Enter a valid branch name" }
     }
 
