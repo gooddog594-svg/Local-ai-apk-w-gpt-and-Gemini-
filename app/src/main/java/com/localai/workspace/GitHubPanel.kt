@@ -23,7 +23,9 @@ internal fun GitHubPanel(
     onClose: () -> Unit, onAsk: (List<GitHubFile>) -> Unit, onAskEdit: (List<GitHubFile>) -> Unit, latestAssistantReply: String?,
     staged: List<GitHubStagedFile>, onStaged: suspend (List<GitHubStagedFile>) -> Unit,
     contextFiles: List<GitHubFile>, onContextFiles: suspend (List<GitHubFile>) -> Unit,
-    cacheError: String?, onClearWorkspace: suspend () -> Unit
+    cacheError: String?, onClearWorkspace: suspend () -> Unit,
+    savedReview: GitHubReviewBranch?, savedPullRequest: GitHubPullRequest?,
+    onPublished: suspend (GitHubReviewBranch) -> Unit, onPullRequest: suspend (GitHubPullRequest) -> Unit
 ) {
     val context = LocalContext.current.applicationContext
     val prefs = remember { context.getSharedPreferences("github_workspace", Context.MODE_PRIVATE) }
@@ -48,9 +50,9 @@ internal fun GitHubPanel(
     var reviewBranch by remember { mutableStateOf("localai/review-" + System.currentTimeMillis()) }
     var reviewMessage by remember { mutableStateOf("") }
     var confirmReview by remember { mutableStateOf(false) }
-    var publishedReview by remember { mutableStateOf<GitHubReviewBranch?>(null) }
-    var pullRequest by remember { mutableStateOf<GitHubPullRequest?>(null) }
-    var prTitle by remember { mutableStateOf("") }
+    var publishedReview by remember { mutableStateOf(savedReview) }
+    var pullRequest by remember { mutableStateOf(savedPullRequest) }
+    var prTitle by remember { mutableStateOf(savedReview?.let { "Review " + it.branch } ?: "") }
     var prBody by remember { mutableStateOf("") }
     var prDraft by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
@@ -182,7 +184,7 @@ internal fun GitHubPanel(
         title = { Text("Clear saved repository workspace?") },
         text = { Text("This removes selected context and staged edits from this device. It does not change any remote repository or remove your saved access token.") },
         confirmButton = { TextButton(onClick = { confirmClearWorkspace = false; request {
-            onClearWorkspace(); reset(); status = "Saved repository workspace cleared"
+            onClearWorkspace(); publishedReview = null; pullRequest = null; prTitle = ""; prBody = ""; reset(); status = "Saved repository workspace cleared"
         } }) { Text("Clear local workspace") } },
         dismissButton = { TextButton(onClick = { confirmClearWorkspace = false }) { Text("Cancel") } }
     )
@@ -218,7 +220,7 @@ internal fun GitHubPanel(
                 status = "Checking revisions and publishing review branch…"
                 val result = withContext(Dispatchers.IO) { GitHubReviewPublisher(GitHubHttpsTransport(credential.trim())).publish(selectedChanges, chosenBranch, message) }
                 publishedReview = result; pullRequest = null; prTitle = message; prBody = ""; prDraft = true
-                try { onStaged(emptyList()) }
+                try { onPublished(result) }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { status = "Published ${result.branch}, but could not clear saved staging. Inspect it before retrying."; return@request }
                 reset(); reviewMessage = ""
@@ -238,10 +240,14 @@ internal fun GitHubPanel(
             val credential = token; val title = prTitle; val body = prBody; val draft = prDraft
             request {
                 status = "Opening pull request…"
-                pullRequest = withContext(Dispatchers.IO) {
+                val opened = withContext(Dispatchers.IO) {
                     GitHubReviewPublisher(GitHubHttpsTransport(credential.trim())).openPullRequest(published, title, body, draft)
                 }
-                status = "Opened pull request #${pullRequest?.number}"
+                pullRequest = opened
+                try { onPullRequest(opened) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { status = "Opened #${opened.number}, but could not save its details. View on GitHub before retrying."; return@request }
+                status = "Opened pull request #${opened.number}"
             }
         }) { Text("Open pull request") } },
         dismissButton = { TextButton(onClick = { confirmPr = false }) { Text("Cancel") } }
@@ -332,6 +338,18 @@ internal fun GitHubPanel(
                     contextFiles.forEach { item ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("${item.target.repository}/${item.path}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            TextButton(enabled = !busy && !dirty && cacheError == null && item.sha != null &&
+                                staged.all { it.original.target == item.target }, onClick = {
+                                repository = item.target.repository; branch = item.target.branch; reset()
+                                val saved = staged.firstOrNull { it.original.target == item.target && it.original.path == item.path }
+                                val original = saved?.original ?: item
+                                if (original.sha == null || !original.sha.equals(githubBlobSha(original.text), ignoreCase = true)) {
+                                    status = "Cached text does not match the original Git revision; pull again."
+                                } else {
+                                    file = original; editor = saved?.replacement ?: original.text; path = original.path
+                                    rememberTarget(original.target); status = "Opened cached file offline · revision ${original.sha.take(8)}"
+                                }
+                            }) { Text("Edit cached") }
                             TextButton(enabled = !busy && cacheError == null, onClick = { request { onContextFiles(contextFiles.filterNot { it.target == item.target && it.path == item.path }); status = "Context removed" } }) { Text("Remove") }
                         }
                     }

@@ -28,6 +28,16 @@ class GitHubWorkspaceCodecTest {
             GitHubWorkspaceCodec.encode(GitHubWorkspaceSnapshot(context = listOf(file.copy(path = "../secret"))))
         }
     }
+    @Test fun remembersPublishedReviewAndPullRequest() {
+        val review = GitHubReviewBranch(target, "localai/review", "b".repeat(40))
+        val snapshot = GitHubWorkspaceSnapshot(published = review, pullRequest = GitHubPullRequest(target.repository, 42))
+        assertEquals(snapshot, GitHubWorkspaceCodec.decode(GitHubWorkspaceCodec.encode(snapshot)))
+        assertThrows(IllegalArgumentException::class.java) {
+            GitHubWorkspaceCodec.encode(snapshot.copy(pullRequest = GitHubPullRequest("other/repo", 42)))
+        }
+        assertEquals(GitHubWorkspaceSnapshot(), GitHubWorkspaceCodec.decode("""{"version":1,"staged":[],"context":[]}""".toByteArray()))
+    }
+
     @Test fun emptyWorkspaceRoundTrips() {
         assertEquals(GitHubWorkspaceSnapshot(), GitHubWorkspaceCodec.decode(GitHubWorkspaceCodec.encode(GitHubWorkspaceSnapshot())))
     }

@@ -5,7 +5,12 @@ import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class GitHubWorkspaceSnapshot(val staged: List<GitHubStagedFile> = emptyList(), val context: List<GitHubFile> = emptyList())
+internal data class GitHubWorkspaceSnapshot(
+    val staged: List<GitHubStagedFile> = emptyList(),
+    val context: List<GitHubFile> = emptyList(),
+    val published: GitHubReviewBranch? = null,
+    val pullRequest: GitHubPullRequest? = null
+)
 
 internal object GitHubWorkspaceCodec {
     const val MAX_BYTES = 32 * 1024 * 1024
@@ -15,8 +20,13 @@ internal object GitHubWorkspaceCodec {
         snapshot.staged.forEach { staged.put(JSONObject().put("original", encodeFile(it.original)).put("replacement", it.replacement)) }
         val context = JSONArray()
         snapshot.context.forEach { context.put(encodeFile(it)) }
-        return JSONObject().put("version", 1).put("staged", staged).put("context", context)
-            .toString().toByteArray(Charsets.UTF_8).also { require(it.size <= MAX_BYTES) { "Workspace is too large" } }
+        val root = JSONObject().put("version", 1).put("staged", staged).put("context", context)
+        snapshot.published?.let { review ->
+            root.put("published", JSONObject().put("repository", review.target.repository).put("base", review.target.branch)
+                .put("branch", review.branch).put("sha", review.commitSha))
+        }
+        snapshot.pullRequest?.let { pr -> root.put("pullRequest", JSONObject().put("repository", pr.repository).put("number", pr.number)) }
+        return root.toString().toByteArray(Charsets.UTF_8).also { require(it.size <= MAX_BYTES) { "Workspace is too large" } }
     }
     fun decode(bytes: ByteArray): GitHubWorkspaceSnapshot {
         require(bytes.size <= MAX_BYTES)
@@ -27,7 +37,9 @@ internal object GitHubWorkspaceCodec {
         require(staged.length() <= GITHUB_STAGE_LIMIT && context.length() <= GITHUB_CONTEXT_LIMIT)
         return GitHubWorkspaceSnapshot(
             (0 until staged.length()).map { index -> staged.getJSONObject(index).let { GitHubStagedFile(decodeFile(it.getJSONObject("original")), it.getString("replacement")) } },
-            (0 until context.length()).map { decodeFile(context.getJSONObject(it)) }
+            (0 until context.length()).map { decodeFile(context.getJSONObject(it)) },
+            root.optJSONObject("published")?.let { GitHubReviewBranch(GitHubTarget(it.getString("repository"), it.getString("base")), it.getString("branch"), it.getString("sha")) },
+            root.optJSONObject("pullRequest")?.let { GitHubPullRequest(it.getString("repository"), it.getInt("number")) }
         ).also { validate(it) }
     }
     private fun encodeFile(file: GitHubFile) = JSONObject()
@@ -38,6 +50,13 @@ internal object GitHubWorkspaceCodec {
         json.getString("path"), if (json.isNull("sha")) null else json.getString("sha"), json.getString("text"))
     private fun validate(snapshot: GitHubWorkspaceSnapshot) {
         require(snapshot.staged.size <= GITHUB_STAGE_LIMIT && snapshot.context.size <= GITHUB_CONTEXT_LIMIT)
+        snapshot.published?.let {
+            require(GitHubTarget(it.target.repository, it.branch).branch != it.target.branch)
+            require(it.commitSha.matches(Regex("[0-9a-fA-F]{40}")))
+        }
+        snapshot.pullRequest?.let {
+            require(it.number > 0 && snapshot.published?.target?.repository == it.repository)
+        }
         fun validateFile(file: GitHubFile) {
             validateGitHubPath(file.path)
             validateGitHubText(file.text)
