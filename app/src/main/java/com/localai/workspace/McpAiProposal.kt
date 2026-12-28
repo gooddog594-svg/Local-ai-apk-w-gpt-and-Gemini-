@@ -25,6 +25,22 @@ internal data class McpAiProposal(val name: String, val argumentsJson: String) {
                 "If no tool is suitable, answer normally. Selected tool metadata: " + metadata
         }
 
+        /** Recognise only a complete standalone proposal, never JSON embedded in prose. */
+        fun fromReply(reply: String, allowedNames: Set<String>): McpAiProposal? {
+            if (reply.length > 65536 || allowedNames.isEmpty()) return null
+            val trimmed = reply.trim()
+            val raw = if (trimmed.startsWith("```json\n") && trimmed.endsWith("\n```")) {
+                trimmed.removePrefix("```json\n").removeSuffix("\n```")
+            } else trimmed
+            if (!raw.startsWith("{") || !raw.endsWith("}")) return null
+            return try {
+                val tokenizer = org.json.JSONTokener(raw)
+                val value = tokenizer.nextValue()
+                if (value !is JSONObject || tokenizer.nextClean() != '\u0000') null
+                else parse(raw, allowedNames)
+            } catch (_: Exception) { null }
+        }
+
         fun parse(raw: String, allowedNames: Set<String>): McpAiProposal {
             require(raw.toByteArray(Charsets.UTF_8).size <= 64 * 1024) { "Tool proposal too large" }
             val value = JSONObject(raw)
