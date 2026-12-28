@@ -66,11 +66,12 @@ class NativeModel : AutoCloseable {
         val before = MemoryMonitor.snapshot(androidContext)
         val cpus = Runtime.getRuntime().availableProcessors()
         check(LocalModelPlanner.choose(file.length(), before, cpus, profile) != null) { "Insufficient available RAM for this model" }
-        val layers = GpuLoadPolicy.layers(
+        val decision = GpuLoadPolicy.decide(
             BuildConfig.VULKAN_ENABLED && allowGpu,
             BuildConfig.VULKAN_ENABLED && allowGpu && HardwareCapabilities.detect(androidContext).vulkanAdvertised,
             file.length(), before, cpus, profile
         )
+        val layers = decision.layers
         if (layers > 0) {
             try {
                 val options = loadAdaptiveAttempt(file, androidContext, profile, before, cpus, layers)
@@ -90,7 +91,7 @@ class NativeModel : AutoCloseable {
             }
         }
         val options = loadAdaptiveAttempt(file, androidContext, profile, before, cpus, 0)
-        backendDescription = "CPU"
+        backendDescription = if (BuildConfig.VULKAN_ENABLED && allowGpu) "CPU (${decision.reason.description})" else "CPU"
         return options
     }
 
