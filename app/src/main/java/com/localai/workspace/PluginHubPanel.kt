@@ -177,7 +177,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     discoveryBusy = true
                     discoveryResult = null
                     discoveryError = ""
-                    mcpJob = scope.launch {
+                    mcpJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                         try {
                             discoveryResult = runInterruptible(Dispatchers.IO) { McpDiscovery(target, token).discover() }
                         } catch (e: CancellationException) { throw e }
@@ -241,7 +241,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             discoveryError = ""
                             discoveryBusy = true
                             executing = true
-                            mcpJob = scope.launch {
+                            mcpJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                                 try {
                                     contextResult = runInterruptible(Dispatchers.IO) {
                                         McpDiscovery(target, token).fetchReviewedContext(review)
@@ -332,7 +332,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                                     discoveryError = ""
                                     discoveryBusy = true
                                     executing = true
-                                    mcpJob = scope.launch {
+                                    mcpJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                                         try {
                                             toolResult = runInterruptible(Dispatchers.IO) {
                                                 McpDiscovery(target, token).executeReviewedReadOnly(proposal, reviewed)
