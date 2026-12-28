@@ -218,7 +218,8 @@ Java_com_localai_workspace_NativeModel_createContext(JNIEnv *env, jobject, jlong
     params.n_batch = static_cast<uint32_t>(tokens < 128 ? tokens : 128);
     // Smaller physical microbatches reduce peak temporary compute buffers on mobile.
     // Keep the logical batch unchanged so prompt processing remains compatible.
-    params.n_ubatch = params.n_batch < 64u ? params.n_batch : 64u;
+    const uint32_t microbatch_cap = tokens <= 2048 ? 32u : 64u;
+    params.n_ubatch = params.n_batch < microbatch_cap ? params.n_batch : microbatch_cap;
     params.n_seq_max = 1;
     params.n_threads = threads;
     params.n_threads_batch = threads;
