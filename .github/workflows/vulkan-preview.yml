@@ -5,6 +5,15 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/vulkan-preview.yml'
+      - 'app/src/main/cpp/**'
+      - 'app/build.gradle.kts'
+      - 'app/src/main/java/com/localai/workspace/GpuLoadPolicy.kt'
+      - 'app/src/main/java/com/localai/workspace/NativeModel.kt'
+      - 'app/src/androidTest/java/com/localai/workspace/LocalSmokeRunner.kt'
+      - 'app/src/test/java/com/localai/workspace/GpuLoadPolicyTest.kt'
+      - 'scripts/fetch-vulkan-headers.sh'
+      - 'scripts/fetch-llama.sh'
+      - 'scripts/native-smoke/**'
 permissions:
   contents: read
 concurrency:
