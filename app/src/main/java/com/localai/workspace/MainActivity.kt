@@ -446,12 +446,32 @@ class MainActivity: ComponentActivity() {
          }
         }
        }
+       if (messages.isEmpty()) item {
+        Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+         Text("What can I help with?", style = MaterialTheme.typography.headlineSmall)
+        }
+       }
        items(messages) { (body, source) ->
         val assistant = source.startsWith("AI:")
         Column(Modifier.fillMaxWidth(), horizontalAlignment = if (assistant) Alignment.Start else Alignment.End) {
          if (assistant) {
           Text(source.removePrefix("AI:"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
           SelectionContainer { Text(body, modifier = Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodyLarge) }
+          Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+           TextButton(onClick = {
+            val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("AI response", body))
+            status = "Response copied"
+           }) { Text("Copy") }
+           TextButton(onClick = {
+            val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+             type = "text/plain"
+             putExtra(android.content.Intent.EXTRA_TEXT, body)
+            }
+            try { startActivity(android.content.Intent.createChooser(intent, "Share response")) }
+            catch (_: Exception) { status = "Could not open share menu" }
+           }) { Text("Share") }
+          }
          } else {
           Surface(modifier = Modifier.fillMaxWidth(0.80f), shape = RoundedCornerShape(24.dp), color = Color(0xFF151568), contentColor = Color.White) {
            SelectionContainer { Text(body, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyLarge) }
