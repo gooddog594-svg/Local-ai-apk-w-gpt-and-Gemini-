@@ -4,8 +4,9 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
 
-/** Read-only discovery. No credentials, redirects, or tool execution. */
-internal class McpDiscovery(endpoint: String) {
+/** Read-only discovery. Optional in-memory bearer authentication; no redirects or tool execution. */
+internal class McpDiscovery(endpoint: String, private val bearerToken: String = "") {
+    init { require(bearerToken.length <= 8192 && bearerToken.all { it.code in 33..126 }) }
     private val url = URL(endpoint).also {
         require(it.protocol == "https" && it.host.isNotBlank())
         require(it.userInfo == null && it.ref == null && it.query == null)
@@ -21,6 +22,7 @@ internal class McpDiscovery(endpoint: String) {
             connection.readTimeout = 15000
             connection.requestMethod = "POST"
             connection.doOutput = true
+            if (bearerToken.isNotEmpty()) connection.setRequestProperty("Authorization", "Bearer $bearerToken")
             connection.setRequestProperty("Content-Type", "application/json")
             connection.setRequestProperty("Accept", "application/json, text/event-stream")
             session?.let { connection.setRequestProperty("Mcp-Session-Id", it) }
