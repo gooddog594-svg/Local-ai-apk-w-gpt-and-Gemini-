@@ -1,4 +1,5 @@
 #include <jni.h>
+#include "vulkan_buffer_evidence.h"
 #include <llama.h>
 #include <mutex>
 #include <chrono>
@@ -48,10 +49,7 @@ void native_log(enum ggml_log_level level, const char *text, void *) {
     // Count only positive Vulkan device buffers, not Vulkan_Host staging RAM.
     // Do not collect arbitrary info logs or generation/prompt text.
     if (level == GGML_LOG_LEVEL_INFO && active_diagnostics) {
-        unsigned device = 0;
-        double mib = 0;
-        if (std::sscanf(text, "%*[^:]: Vulkan%u model buffer size = %lf MiB", &device, &mib) == 2 &&
-            mib > 0.0) active_diagnostics->vulkan_weights = true;
+        if (has_vulkan_weight_buffer(text)) active_diagnostics->vulkan_weights = true;
         return;
     }
     if (level != GGML_LOG_LEVEL_ERROR) return;
