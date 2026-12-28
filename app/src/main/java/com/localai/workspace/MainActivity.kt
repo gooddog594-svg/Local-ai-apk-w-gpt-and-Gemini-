@@ -47,7 +47,10 @@ class MainActivity: ComponentActivity() {
   store = ChatStore(applicationContext).apply { setWriteAheadLoggingEnabled(true) }
   val app = applicationContext
   val prefs = getSharedPreferences("workspace", MODE_PRIVATE)
-  residentSession = ResidentModelSession { AndroidResidentBackend(app, LocalMemoryProfile.fromSaved(prefs.getString("local_memory_profile", null))) }
+  residentSession = ResidentModelSession {
+   AndroidResidentBackend(app, LocalMemoryProfile.fromSaved(prefs.getString("local_memory_profile", null)),
+    BuildConfig.VULKAN_ENABLED && prefs.getBoolean("experimental_vulkan", false))
+  }
   val memory = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
   setContent {
    MaterialTheme(colorScheme = if(isSystemInDarkTheme()) darkColorScheme(background = Color.Black, surface = Color.Black, surfaceVariant = Color(0xFF303030), primary = Color(0xFFF1F1F1), onPrimary = Color.Black, onSurface = Color(0xFFF1F1F1)) else lightColorScheme(background = Color.White, surface = Color.White, surfaceVariant = Color(0xFFF0F0F0), primary = Color(0xFF252525), onPrimary = Color.White, onSurface = Color(0xFF202020))) {
@@ -175,6 +178,7 @@ class MainActivity: ComponentActivity() {
     var showModels by remember { mutableStateOf(false) }
     var removeModel by remember { mutableStateOf<java.io.File?>(null) }
     var memoryProfile by remember { mutableStateOf(LocalMemoryProfile.fromSaved(prefs.getString("local_memory_profile", null))) }
+    var allowVulkan by remember { mutableStateOf(prefs.getBoolean("experimental_vulkan", false)) }
     var showMemoryOptions by remember { mutableStateOf(false) }
     var cleanupReport by remember { mutableStateOf<String?>(null) }
     var liveBudget by remember { mutableStateOf(MemoryMonitor.snapshot(applicationContext)) }
@@ -478,7 +482,7 @@ class MainActivity: ComponentActivity() {
      })
     if (showMemoryOptions) AlertDialog(
      onDismissRequest = { if (!busy) showMemoryOptions = false },
-     title = { Text("Options · Memory") },
+     title = { Text("Options · Local inference") },
      text = {
       Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
        Text("Available RAM: %.2f GiB".format(liveBudget.availableBytes / 1073741824.0))
@@ -497,6 +501,20 @@ class MainActivity: ComponentActivity() {
         }
        }
        Text("Choose up to 10,240 tokens. Compatible models use architecture-aware RAM estimates; if memory is insufficient, a smaller context is selected. Changes apply on the next load; a loaded model is not interrupted.", style = MaterialTheme.typography.bodySmall)
+       if (BuildConfig.VULKAN_ENABLED) {
+        HorizontalDivider()
+        Text("Experimental GPU acceleration", style = MaterialTheme.typography.titleMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+         Switch(checked = allowVulkan, enabled = !busy && !importing, onCheckedChange = {
+          allowVulkan = it
+          prefs.edit().putBoolean("experimental_vulkan", it).apply()
+          status = "GPU preference saved · applies next time a model loads"
+         })
+         Spacer(Modifier.width(8.dp))
+         Text(if (allowVulkan) "Try Vulkan when eligible" else "CPU only")
+        }
+        Text("Experimental; Low RAM or insufficient headroom uses CPU. Unload and reload manually to change the current model's backend.", style = MaterialTheme.typography.bodySmall)
+       }
        Button(enabled = !busy && !importing && !attachmentBusy && !showGitHub, onClick = { clearAppRam() }, modifier = Modifier.fillMaxWidth()) { Text("Clear RAM") }
        Text("Unloads the model and requests cleanup of unused app memory. Saved chats, models, files and GitHub changes are kept.", style = MaterialTheme.typography.bodySmall)
        cleanupReport?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
