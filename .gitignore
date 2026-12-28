@@ -8,3 +8,5 @@ local.properties
 app/src/main/cpp/llama.cpp/
 app/src/main/cpp/.llama-fetch.*/
 **/.cxx/
+/app/src/main/cpp/vulkan-headers/
+/app/src/main/cpp/.vulkan-headers-fetch.*/
