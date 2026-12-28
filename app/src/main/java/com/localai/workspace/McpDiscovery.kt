@@ -20,14 +20,21 @@ internal class McpDiscovery(
     private var version: String? = null
     private var discoveryDeadline = Long.MAX_VALUE
 
+    private fun remainingTimeoutMillis(cap: Int): Int {
+        if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("MCP request interrupted")
+        val remaining = discoveryDeadline - System.nanoTime()
+        require(remaining > 0) { "MCP request deadline exceeded" }
+        return (remaining / 1_000_000L).coerceIn(1L, cap.toLong()).toInt()
+    }
+
     private fun post(body: JSONObject, notification: Boolean = false): String {
-        require(System.nanoTime() < discoveryDeadline) { "MCP discovery deadline exceeded" }
+        remainingTimeoutMillis(15000)
         testExchange?.let { return it(body, notification) }
         val connection = url.openConnection() as HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = 10000
-            connection.readTimeout = 15000
+            connection.connectTimeout = remainingTimeoutMillis(10000)
+            connection.readTimeout = remainingTimeoutMillis(15000)
             connection.requestMethod = "POST"
             connection.doOutput = true
             if (bearerToken.isNotEmpty()) connection.setRequestProperty("Authorization", "Bearer $bearerToken")
@@ -38,6 +45,7 @@ internal class McpDiscovery(
             val payload = body.toString().toByteArray(Charsets.UTF_8)
             connection.setFixedLengthStreamingMode(payload.size)
             connection.outputStream.use { it.write(payload) }
+            connection.readTimeout = remainingTimeoutMillis(15000)
             val code = connection.responseCode
             if (notification) {
                 require(code == 202 || code == 204) { "MCP notification rejected" }
@@ -58,6 +66,7 @@ internal class McpDiscovery(
                 val deadline = minOf(discoveryDeadline, System.nanoTime() + 30_000_000_000L)
                 while (true) {
                     require(System.nanoTime() < deadline) { "MCP response deadline exceeded" }
+                    if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("MCP response interrupted")
                     val n = input.read(buffer)
                     if (n < 0) break
                     require(output.size() + n <= 1024 * 1024) { "MCP response too large" }
@@ -203,6 +212,9 @@ internal class McpDiscovery(
                     val catalog = listCatalog(key, firstId, request)
                     output.put(key, catalog.getJSONArray(key))
                     if (catalog.has("nextCursor")) warnings.put("$key: additional pages not loaded")
+                } catch (e: java.io.InterruptedIOException) {
+                    if (Thread.currentThread().isInterrupted || e !is java.net.SocketTimeoutException) throw e
+                    warnings.put("$key: listing timed out")
                 } catch (_: Exception) {
                     warnings.put("$key: listing unavailable")
                 }
