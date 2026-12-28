@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <exception>
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -94,6 +95,48 @@ Java_com_localai_workspace_NativeModel_open(JNIEnv *env, jobject, jstring path) 
 extern "C" JNIEXPORT void JNICALL
 Java_com_localai_workspace_NativeModel_release(JNIEnv *, jobject, jlong handle) {
     if (handle) llama_model_free(reinterpret_cast<llama_model *>(handle));
+}
+
+// Use full-layer FP16 KV geometry with a 2x allowance for known model families.
+ // Unknown or ambiguous architecture returns zero so the Kotlin planner uses its conservative fallback.
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_com_localai_workspace_NativeModel_modelMemoryShape(JNIEnv *env, jobject, jlong handle) {
+    if (!handle) return nullptr;
+    auto *model = reinterpret_cast<llama_model *>(handle);
+    jlong result[2] = {llama_model_n_ctx_train(model), 0};
+    char arch[64] = {};
+    const int n = llama_model_meta_val_str(model, "general.architecture", arch, sizeof(arch));
+    if (n > 0 && n < static_cast<int>(sizeof(arch)) &&
+        (std::strcmp(arch, "llama") == 0 || std::strcmp(arch, "qwen2") == 0 ||
+         std::strcmp(arch, "qwen3") == 0 || std::strcmp(arch, "qwen35") == 0 || std::strcmp(arch, "qwen3next") == 0)) {
+        auto meta = [&](const char *suffix) -> long {
+            char key[128] = {}, value[64] = {};
+            std::snprintf(key, sizeof(key), "%s.%s", arch, suffix);
+            const int len = llama_model_meta_val_str(model, key, value, sizeof(value));
+            if (len <= 0 || len >= static_cast<int>(sizeof(value))) return 0;
+            char *end = nullptr;
+            const long v = std::strtol(value, &end, 10);
+            return end && *end == '\0' && v > 0 && v <= 65536 ? v : 0;
+        };
+        const long layers = llama_model_n_layer(model);
+        const long heads = llama_model_n_head(model);
+        const long embedding = llama_model_n_embd(model);
+        long kv = meta("attention.head_count_kv");
+        if (!kv) kv = llama_model_n_head_kv(model);
+        long key = meta("attention.key_length"), value = meta("attention.value_length");
+        const bool hybrid = llama_model_is_hybrid(model) || llama_model_is_recurrent(model);
+        if (!hybrid && heads > 0 && embedding > 0 && embedding % heads == 0) {
+            if (!key) key = embedding / heads;
+            if (!value) value = embedding / heads;
+        }
+        if (layers > 0 && layers <= 1024 && kv > 0 && kv <= 256 && key > 0 && key <= 4096 && value > 0 && value <= 4096) {
+            const jlong estimate = static_cast<jlong>(layers) * kv * (key + value) * 4;
+            result[1] = estimate < 32768 ? 32768 : estimate;
+        }
+    }
+    jlongArray output = env->NewLongArray(2);
+    if (output) env->SetLongArrayRegion(output, 0, 2, result);
+    return output;
 }
 
 extern "C" JNIEXPORT jlong JNICALL

@@ -1,32 +1,40 @@
 package com.localai.workspace
 
 enum class LocalMemoryProfile(val contextCap: Int, val label: String) {
-    BALANCED(2048, "Balanced"), LOW_RAM(512, "Low RAM");
+    LOW_RAM(2048, "Low RAM"), BALANCED(4096, "Balanced"), LONG_CONTEXT(10240, "Long context");
     companion object {
         fun fromSaved(value: String?): LocalMemoryProfile = entries.firstOrNull { it.name == value } ?: BALANCED
     }
 }
 
+/** The native bridge reports a conservative estimate, not measured allocated KV memory. */
+internal data class ModelMemoryShape(val trainingContext: Int, val bytesPerToken: Long) {
+    val usableBytesPerToken get() = bytesPerToken.takeIf { it in 1..(16L * 1024 * 1024) } ?: LocalModelPlanner.UNKNOWN_BYTES_PER_TOKEN
+}
+
 object LocalModelPlanner {
     private const val MIB = 1024L * 1024
-    fun estimatedBytes(modelBytes: Long, contextTokens: Int): Long {
-        require(modelBytes > 0 && contextTokens > 0)
-        return MemoryMonitor.estimatePeak(modelBytes, 384 * MIB, contextTokens * 512L * 1024)
+    internal const val UNKNOWN_BYTES_PER_TOKEN = 512L * 1024
+    fun estimatedBytes(modelBytes: Long, contextTokens: Int): Long = estimate(modelBytes, contextTokens, UNKNOWN_BYTES_PER_TOKEN)
+    internal fun estimate(modelBytes: Long, contextTokens: Int, bytesPerToken: Long): Long {
+        require(modelBytes >= 0 && contextTokens > 0 && bytesPerToken > 0)
+        return MemoryMonitor.estimatePeak(modelBytes, 384 * MIB, Math.multiplyExact(contextTokens.toLong(), bytesPerToken))
     }
-    // Planning heuristic, not an architecture-specific KV cache measurement.
-    fun choose(modelBytes: Long, budget: MemoryBudget, cpuCount: Int, profile: LocalMemoryProfile = LocalMemoryProfile.BALANCED): InferenceOptions? {
+
+    fun choose(modelBytes: Long, budget: MemoryBudget, cpuCount: Int, profile: LocalMemoryProfile = LocalMemoryProfile.BALANCED): InferenceOptions? =
+        candidates(modelBytes, budget, cpuCount, profile, null).firstOrNull()
+
+    internal fun candidates(modelBytes: Long, budget: MemoryBudget, cpuCount: Int, profile: LocalMemoryProfile,
+        shape: ModelMemoryShape?): List<InferenceOptions> {
         require(modelBytes > 0 && cpuCount > 0)
-        if (budget.lowMemory) return null
-        for (tokens in listOf(2048, 1024, 512, 256).filter { it <= profile.contextCap }) {
-            val peak = try {
-                estimatedBytes(modelBytes, tokens)
-            } catch (_: ArithmeticException) { return null }
-            if (budget.fits(peak)) return InferenceOptions(
-                contextTokens = tokens,
-                maxOutputTokens = minOf(256, tokens / 2),
-                threads = (cpuCount / 2).coerceIn(1, 4)
-            )
+        if (budget.lowMemory) return emptyList()
+        val cap = minOf(profile.contextCap, shape?.trainingContext?.takeIf { it > 0 } ?: profile.contextCap) / 256 * 256
+        val sizes = (listOf(cap, 10240, 8192, 4096, 2048, 1024, 512, 256)).distinct().filter { it in 256..cap }.sortedDescending()
+        val perToken = shape?.usableBytesPerToken ?: UNKNOWN_BYTES_PER_TOKEN
+        return sizes.mapNotNull { tokens ->
+            val peak = try { estimate(modelBytes, tokens, perToken) } catch (_: ArithmeticException) { return@mapNotNull null }
+            if (!budget.fits(peak)) null else InferenceOptions(contextTokens = tokens, maxOutputTokens = minOf(256, tokens / 2),
+                threads = (cpuCount / 2).coerceIn(1, 4))
         }
-        return null
     }
 }

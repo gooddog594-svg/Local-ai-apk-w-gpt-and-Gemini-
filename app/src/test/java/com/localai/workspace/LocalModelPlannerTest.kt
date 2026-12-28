@@ -21,10 +21,26 @@ class LocalModelPlannerTest {
     }
     @Test fun lowRamProfileCapsContextEvenWithAmpleMemory() {
         val budget = MemoryBudget(8192*mib, 768*mib, false)
-        assertEquals(512, LocalModelPlanner.choose(1024*mib, budget, 8, LocalMemoryProfile.LOW_RAM)?.contextTokens)
-        assertEquals(2048, LocalModelPlanner.choose(1024*mib, budget, 8, LocalMemoryProfile.BALANCED)?.contextTokens)
+        assertEquals(2048, LocalModelPlanner.choose(1024*mib, budget, 8, LocalMemoryProfile.LOW_RAM)?.contextTokens)
+        assertEquals(4096, LocalModelPlanner.choose(1024*mib, budget, 8, LocalMemoryProfile.BALANCED)?.contextTokens)
         assertEquals(LocalMemoryProfile.BALANCED, LocalMemoryProfile.fromSaved("invalid"))
         assertEquals(LocalMemoryProfile.LOW_RAM, LocalMemoryProfile.fromSaved("LOW_RAM"))
+    }
+    @Test fun smallModelGeometryAllowsTenThousandTokens() {
+        val budget = MemoryBudget(3500*mib, 768*mib, false)
+        val shape = ModelMemoryShape(32768, 32768)
+        val opts = LocalModelPlanner.candidates(600*mib, budget, 8, LocalMemoryProfile.LONG_CONTEXT, shape)
+        assertEquals(10240, opts.first().contextTokens)
+        assertTrue(opts.zipWithNext().all { (a,b) -> a.contextTokens > b.contextTokens })
+        assertTrue(opts.all { budget.fits(LocalModelPlanner.estimate(600*mib, it.contextTokens, shape.usableBytesPerToken)) })
+        val unknown = LocalModelPlanner.candidates(600*mib, budget, 8, LocalMemoryProfile.LONG_CONTEXT, ModelMemoryShape(32768, 0))
+        assertTrue(unknown.first().contextTokens < 10240)
+    }
+    @Test fun trainedContextAndLowMemoryAreRespected() {
+        val budget = MemoryBudget(8192*mib, 768*mib, false)
+        assertEquals(3072, LocalModelPlanner.candidates(600*mib, budget, 8, LocalMemoryProfile.LONG_CONTEXT, ModelMemoryShape(3072, 32768)).first().contextTokens)
+        assertTrue(LocalModelPlanner.candidates(600*mib, budget.copy(lowMemory = true), 8, LocalMemoryProfile.LONG_CONTEXT, ModelMemoryShape(32768, 32768)).isEmpty())
+        assertEquals(LocalModelPlanner.UNKNOWN_BYTES_PER_TOKEN, ModelMemoryShape(32768, Long.MAX_VALUE).usableBytesPerToken)
     }
     @Test fun largerContextRequiresMoreMemory() {
         val small = LocalModelPlanner.estimatedBytes(1024L * 1024, 256)

@@ -7,6 +7,7 @@ import java.nio.file.Path;
 public final class NativeModel {
     private native long open(String path);
     private native void release(long model);
+    private native long[] modelMemoryShape(long model);
     private native long createContext(long model, int tokens, int threads);
     private native void freeContext(long context);
     private native byte[] generateNative(long model, long context, int[] roles,
@@ -31,6 +32,9 @@ public final class NativeModel {
         if (model == 0) throw new AssertionError("Model failed to load: " + path);
         long ctx = 0;
         try {
+            long[] shape = modelMemoryShape(model);
+            if (shape == null || shape.length != 2 || shape[0] < 10240 || shape[1] < 0) throw new AssertionError("Invalid model memory shape");
+            System.out.println("Model context training limit: " + shape[0] + "; estimated bytes per token: " + shape[1]);
             ctx = createContext(model, 512, 2);
             if (ctx == 0) throw new AssertionError("Context failed");
             String first = generate(model, ctx, new int[]{1}, "Reply briefly with the word hello.");
@@ -47,6 +51,16 @@ public final class NativeModel {
                 "Reply briefly with the word hello.", first, "Now say goodbye.");
             System.out.println("PASS " + Path.of(path).getFileName()
                 + ": both turns returned nonblank text (" + first.length() + ", " + next.length() + " chars)");
+            freeContext(ctx);
+            ctx = 0;
+            ctx = createContext(model, 10240, 2);
+            if (ctx == 0) throw new AssertionError("Long context allocation failed");
+            long[] metrics = new long[6];
+            byte[] result = generateNative(model, ctx, new int[]{1},
+                new byte[][]{bytes("Read this repeated text: " + "word ".repeat(700) + " Reply with hello.")}, 32, 10240, metrics);
+            if (result == null || result.length == 0 || metrics[0] <= 512 || metrics[2] != 10240 || metrics[0] + metrics[1] > metrics[2])
+                throw new AssertionError("Long context generation failed: " + java.util.Arrays.toString(metrics));
+            System.out.println("PASS 10240-token context with " + metrics[0] + " prompt tokens");
         } finally {
             if (ctx != 0) freeContext(ctx);
             release(model);

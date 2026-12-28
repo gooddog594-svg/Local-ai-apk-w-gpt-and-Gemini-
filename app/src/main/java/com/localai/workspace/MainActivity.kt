@@ -383,7 +383,7 @@ class MainActivity: ComponentActivity() {
           Text(displayModelName(model.name))
           Text("%.2f GiB · %s".format(size / 1073741824.0,
            if (loaded) "Loaded in memory" else if (plan != null) "Estimated to fit" else "Insufficient available RAM"))
-          if (plan != null) Text("Suggested context: ${plan.contextTokens} tokens · ${plan.threads} CPU threads", style = MaterialTheme.typography.bodySmall)
+          if (plan != null) Text("Conservative pre-load estimate: ${plan.contextTokens} tokens · ${plan.threads} CPU threads", style = MaterialTheme.typography.bodySmall)
           Text("RAM estimate only; actual requirements depend on the model.", style = MaterialTheme.typography.bodySmall)
           TextButton(enabled = !busy && !importing && (loaded || plan != null), onClick = {
            showModels = false
@@ -467,7 +467,7 @@ class MainActivity: ComponentActivity() {
          Text("${profile.label} · up to ${profile.contextCap} tokens")
         }
        }
-       Text("Low RAM uses a smaller context and may reduce conversation length. Changes apply on the next load; a loaded model is not interrupted.", style = MaterialTheme.typography.bodySmall)
+       Text("Choose up to 10,240 tokens. Compatible models use architecture-aware RAM estimates; if memory is insufficient, a smaller context is selected. Changes apply on the next load; a loaded model is not interrupted.", style = MaterialTheme.typography.bodySmall)
        Button(enabled = !busy && !importing && !attachmentBusy && !showGitHub, onClick = { clearAppRam() }, modifier = Modifier.fillMaxWidth()) { Text("Clear RAM") }
        Text("Unloads the model and requests cleanup of unused app memory. Saved chats, models, files and GitHub changes are kept.", style = MaterialTheme.typography.bodySmall)
        cleanupReport?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

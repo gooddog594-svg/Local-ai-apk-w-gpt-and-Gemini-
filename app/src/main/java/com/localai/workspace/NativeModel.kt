@@ -26,6 +26,7 @@ class NativeModel : AutoCloseable {
     private var context = 0L
     private var activeOptions: InferenceOptions? = null
     private external fun createContext(handle: Long, tokens: Int, threads: Int): Long
+    private external fun modelMemoryShape(handle: Long): LongArray
     private external fun freeContext(context: Long)
     private external fun open(path: String): Long
     private external fun release(handle: Long)
@@ -59,20 +60,48 @@ class NativeModel : AutoCloseable {
     @Synchronized fun loadAdaptive(file: File, androidContext: android.content.Context, profile: LocalMemoryProfile = LocalMemoryProfile.BALANCED): InferenceOptions {
         require(file.isFile && file.canRead()) { "Model file is unavailable" }
         close()
-        val budget = MemoryMonitor.snapshot(androidContext)
-        val options = LocalModelPlanner.choose(file.length(), budget, Runtime.getRuntime().availableProcessors(), profile)
-            ?: throw IllegalStateException("Insufficient available RAM for this model")
-        load(file, options)
-        if (Thread.currentThread().isInterrupted) {
+        val before = MemoryMonitor.snapshot(androidContext)
+        val cpus = Runtime.getRuntime().availableProcessors()
+        check(LocalModelPlanner.choose(file.length(), before, cpus, profile) != null) { "Insufficient available RAM for this model" }
+        openModel(file)
+        try {
+            val values = modelMemoryShape(handle)
+            val shape = ModelMemoryShape(values.getOrElse(0) { 0 }.coerceIn(0, Int.MAX_VALUE.toLong()).toInt(), values.getOrElse(1) { 0 })
+            val after = MemoryMonitor.snapshot(androidContext)
+            val candidates = LocalModelPlanner.candidates(file.length(), before, cpus, profile, shape).filter {
+                after.fits(LocalModelPlanner.estimate(0, it.contextTokens, shape.usableBytesPerToken))
+            }
+            check(candidates.isNotEmpty()) { "Insufficient available RAM for this model context" }
+            var failure: Exception? = null
+            for (options in candidates) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException("Model loading cancelled")
+                try {
+                    allocateContext(options)
+                } catch (e: IllegalStateException) {
+                    // A normal native allocation rejection may permit a smaller context. Do not retry OOM or cancellation.
+                    failure = e
+                    if (context != 0L) { freeContext(context); context = 0L }
+                    if (MemoryMonitor.snapshot(androidContext).lowMemory) break
+                    continue
+                }
+                if (Thread.currentThread().isInterrupted) throw InterruptedException("Model loading cancelled")
+                return options
+            }
+            throw IllegalStateException("Could not allocate a safe model context", failure)
+        } catch (e: Throwable) {
             close()
-            throw InterruptedException("Model loading cancelled")
+            throw e
         }
-        return options
     }
 
     @Synchronized fun isLoaded(): Boolean = handle != 0L && context != 0L
 
     @Synchronized fun load(file: File, options: InferenceOptions = InferenceOptions()) {
+        openModel(file)
+        try { allocateContext(options) } catch (e: Throwable) { close(); throw e }
+    }
+
+    private fun openModel(file: File) {
         require(file.isFile && file.canRead()) { "Model file is unavailable" }
         file.inputStream().use { ModelHeader.read(it) }
         try {
@@ -83,14 +112,12 @@ class NativeModel : AutoCloseable {
         close()
         handle = open(file.absolutePath)
         check(handle != 0L) { "Native model loading failed" }
-        try {
-            context = createContext(handle, options.contextTokens, options.threads)
-            check(context != 0L) { "Unable to allocate inference context" }
-            activeOptions = options
-        } catch (e: Throwable) {
-            close()
-            throw e
-        }
+    }
+
+    private fun allocateContext(options: InferenceOptions) {
+        context = createContext(handle, options.contextTokens, options.threads)
+        check(context != 0L) { "Unable to allocate inference context" }
+        activeOptions = options
     }
 
     @Synchronized fun configuration(): InferenceOptions? = activeOptions
