@@ -444,7 +444,12 @@ class MainActivity: ComponentActivity() {
     }
 
     var showPlugins by remember { mutableStateOf(false) }
-    if (showPlugins) PluginHubPanel(onClose = { showPlugins = false })
+    if (showPlugins) PluginHubPanel(onClose = { showPlugins = false }, onPrepareChat = { instructions ->
+        draft = if (draft.isBlank()) instructions else draft + "\n\n" + instructions
+        prefs.edit().putString("draft", draft).apply()
+        showPlugins = false
+        status = "MCP instructions added to draft. Review before sending."
+    })
     var showGitHub by remember { mutableStateOf(false) }
     val githubStore = remember { GitHubWorkspaceStore(app.noBackupFilesDir) }
     var githubWorkspace by remember { mutableStateOf(GitHubWorkspaceSnapshot()) }
