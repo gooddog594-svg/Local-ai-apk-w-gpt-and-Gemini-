@@ -55,6 +55,10 @@ internal fun PluginHubPanel(onClose: () -> Unit) {
             finally { saving = false }
         }
     }
+    var endpoint by remember { mutableStateOf("") }
+    var discoveryBusy by remember { mutableStateOf(false) }
+    var discoveryResult by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var discoveryError by remember { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -111,6 +115,39 @@ internal fun PluginHubPanel(onClose: () -> Unit) {
                     Button(enabled = storageReady && !saving && !importing, onClick = { changeSaved(id, raw) }) {
                         Text(if (saved.any { entry -> entry.descriptor.id == id }) "Replace saved metadata" else "Save metadata")
                     }
+                }
+                HorizontalDivider()
+                Text("MCP server discovery", style = MaterialTheme.typography.titleMedium)
+                Text("Connect to a trusted HTTPS server. Only initialization and tool listing are sent; no chat or files are shared.")
+                OutlinedTextField(value = endpoint, onValueChange = {
+                    endpoint = it.take(2048)
+                    discoveryResult = null
+                    discoveryError = ""
+                }, enabled = !discoveryBusy, label = { Text("HTTPS MCP endpoint") }, singleLine = true)
+                Button(enabled = !discoveryBusy && endpoint.startsWith("https://"), onClick = {
+                    val target = endpoint
+                    discoveryBusy = true
+                    discoveryResult = null
+                    discoveryError = ""
+                    scope.launch {
+                        try {
+                            discoveryResult = withContext(Dispatchers.IO) { McpDiscovery(target).discover() }
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { discoveryError = "Discovery failed. Check HTTPS endpoint and JSON MCP compatibility." }
+                        finally { discoveryBusy = false }
+                    }
+                }) { Text(if (discoveryBusy) "Connecting…" else "Discover tools") }
+                if (discoveryError.isNotEmpty()) Text(discoveryError, color = MaterialTheme.colorScheme.error)
+                discoveryResult?.let { result ->
+                    val tools = result.getJSONArray("tools")
+                    Text("Discovered tools: " + tools.length())
+                    for (i in 0 until tools.length()) {
+                        val tool = tools.optJSONObject(i) ?: continue
+                        Text(tool.optString("name").take(128))
+                        Text(tool.optString("description").take(500), style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (result.has("nextCursor")) Text("Additional pages are not yet supported.")
+                    Text("Discovery only. Tools cannot execute yet.")
                 }
                 HorizontalDivider()
                 Text("Saved plugin metadata (${saved.size}/32)")
