@@ -122,6 +122,21 @@ internal class GitHubHttpsTransport(private val token: String?) : GitHubTranspor
 }
 
 internal class GitHubRepository(private val transport: GitHubTransport) {
+    /** Read repository identity and permissions without performing a write. */
+    fun repositoryAccess(repository: String): String {
+        val target = GitHubTarget(repository, "main")
+        val item = JSONObject(transport.request("GET", "/repos/${target.repository}"))
+        val permissions = item.optJSONObject("permissions")
+        val access = when {
+            permissions == null -> "Permissions not reported"
+            permissions.optBoolean("admin") -> "Admin access"
+            permissions.optBoolean("push") -> "Repository write access"
+            permissions.optBoolean("pull") -> "Read access"
+            else -> "Access not confirmed"
+        }
+        return access + if (item.optBoolean("archived")) " · archived (read-only)" else ""
+    }
+
     fun defaultBranch(repository: String): String {
         val target = GitHubTarget(repository, "main")
         val branch = JSONObject(transport.request("GET", "/repos/${target.repository}")).getString("default_branch")
