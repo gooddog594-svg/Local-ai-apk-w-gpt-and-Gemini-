@@ -28,7 +28,7 @@ internal object WorkspaceReview {
             3 -> "Propose a prioritized minimal improvement plan."
             else -> error("Invalid AI review step")
         }
-        val files = snapshot.context.ifEmpty { snapshot.staged.map { it.original } }
+        val files = snapshot.context.ifEmpty { snapshot.staged.map { it.original.copy(text = it.replacement) } }
         require(files.isNotEmpty()) { "Select GitHub context or staged files before AI review" }
         val excerpts = buildString {
             files.take(4).forEach { file ->
