@@ -13,7 +13,7 @@ internal data class TaskCheckpoint(val id: String, val title: String, val phase:
         require(id.matches(Regex("[a-zA-Z0-9_-]{1,80}")))
         require(title.isNotBlank() && title.length <= 200)
         require(completedSteps >= 0)
-        require(maxRunMinutes in listOf(0, 5, 15, 30, 60, 90, 180, 360) && activeMillis >= 0)
+        require(maxRunMinutes in listOf(0, 5, 15, 30, 60, 90, 180, 360) && activeMillis in 0..31_536_000_000L)
         require(reviewFingerprint == null || reviewFingerprint.matches(Regex("[0-9a-f]{64}")))
         require(reviewNotes.size <= 4 && reviewNotes.all { it.length <= 500 })
         require(reviewFingerprint != null || reviewNotes.isEmpty())
