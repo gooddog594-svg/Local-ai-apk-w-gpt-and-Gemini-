@@ -26,7 +26,8 @@ internal fun WorkspaceTasks(
     selectedModel: java.io.File?,
     canStartAi: Boolean,
     onAiBusy: (Boolean) -> Unit,
-    generateLocalReview: suspend (java.io.File, String) -> String
+    generateLocalReview: suspend (java.io.File, String) -> String,
+    onPrepareResult: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var tasks by remember { mutableStateOf(emptyList<TaskCheckpoint>()) }
@@ -165,6 +166,9 @@ internal fun WorkspaceTasks(
                         Text(task.title, style = MaterialTheme.typography.titleSmall)
                         Text("${task.phase.name.lowercase().replaceFirstChar { it.uppercase() }} · ${task.completedSteps} of ${WorkspaceReview.STEPS} steps")
                         task.reviewNotes.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        if (runningId == null && !editing && task.reviewNotes.isNotEmpty()) TextButton(onClick = {
+                            onPrepareResult(WorkspaceReview.resultDraft(task))
+                        }) { Text("Add review results to draft") }
                         if (runningId == null && ready && !editing) {
                             when (task.phase) {
                                 TaskPhase.QUEUED, TaskPhase.PAUSED, TaskPhase.INTERRUPTED -> {
