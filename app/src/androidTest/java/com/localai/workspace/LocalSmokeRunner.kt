@@ -6,19 +6,54 @@ import android.os.Bundle
 import java.io.File
 
 class LocalSmokeRunner : Instrumentation() {
+    private var recoveryOnly = false
     private var modelName = ""
     private var requestedBackend = "cpu"
     private var requestedOffload = "BALANCED"
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        recoveryOnly = arguments?.getString("recovery_only") == "true"
         modelName = arguments?.getString("model").orEmpty()
         requestedBackend = arguments?.getString("backend") ?: "cpu"
         requestedOffload = arguments?.getString("offload") ?: "BALANCED"
         start()
     }
+    private fun testResponseRecovery() {
+        val name = "recovery-smoke-" + java.util.UUID.randomUUID() + ".db"
+        try {
+            // Construct the exact prior schema and ensure migration preserves the existing message.
+            targetContext.openOrCreateDatabase(name, 0, null).use { db ->
+                db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY, body TEXT NOT NULL, provider TEXT NOT NULL)")
+                db.execSQL("INSERT INTO messages(body,provider) VALUES('Question','Local')")
+                db.version = 1
+            }
+            ChatStore(targetContext, name).use { store ->
+                check(store.load() == listOf("Question" to "Local"))
+                store.stageResponse(store.requestAnchor(), "Completed answer", "AI:Local")
+                // Simulate a process interruption before the final append.
+            }
+            ChatStore(targetContext, name).use { store ->
+                check(store.recoverResponse())
+                check(!store.recoverResponse())
+                check(store.load() == listOf("Question" to "Local", "Completed answer" to "AI:Local"))
+                store.save("Next", "Local")
+                val anchor = store.requestAnchor()
+                store.stageResponse(anchor, "Stale answer", "AI:Local")
+                store.save("Different message", "Local")
+                check(runCatching { store.recoverResponse() }.isFailure)
+                check(store.load().none { it.first == "Stale answer" })
+            }
+        } finally { targetContext.deleteDatabase(name) }
+    }
     override fun onStart() {
         val result = Bundle()
         try {
+            testResponseRecovery()
+            if (recoveryOnly) {
+                result.putString("stream", "SQLite v1 migration and response crash recovery smoke test passed.\n")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
             require(BuildConfig.NATIVE_ENABLED) { "Native APK required" }
             require(requestedBackend in setOf("cpu", "vulkan")) { "backend must be cpu or vulkan" }
             val offload = GpuOffloadProfile.entries.firstOrNull { it.name == requestedOffload }
