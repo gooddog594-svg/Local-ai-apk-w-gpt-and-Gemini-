@@ -4,13 +4,17 @@ import android.util.AtomicFile
 import java.io.File
 import org.json.JSONObject
 
-internal enum class TaskPhase { QUEUED, RUNNING, PAUSED, INTERRUPTED, COMPLETED, FAILED }
+internal enum class TaskPhase { QUEUED, RUNNING, PAUSED, INTERRUPTED, COMPLETED, FAILED, CANCELLED }
 
-internal data class TaskCheckpoint(val id: String, val title: String, val phase: TaskPhase, val completedSteps: Int) {
+internal data class TaskCheckpoint(val id: String, val title: String, val phase: TaskPhase, val completedSteps: Int,
+    val reviewFingerprint: String? = null, val reviewNotes: List<String> = emptyList()) {
     init {
         require(id.matches(Regex("[a-zA-Z0-9_-]{1,80}")))
         require(title.isNotBlank() && title.length <= 200)
         require(completedSteps >= 0)
+        require(reviewFingerprint == null || reviewFingerprint.matches(Regex("[0-9a-f]{64}")))
+        require(reviewNotes.size <= 4 && reviewNotes.all { it.length <= 500 })
+        require(reviewNotes.isEmpty() || (reviewFingerprint != null && completedSteps == reviewNotes.size))
     }
     fun recovered() = if (phase == TaskPhase.RUNNING) copy(phase = TaskPhase.INTERRUPTED) else this
 }
@@ -22,7 +26,9 @@ internal class TaskCheckpointStore(directory: File) {
     @Synchronized fun save(task: TaskCheckpoint) {
         val bytes = JSONObject().put("version", 1).put("id", task.id)
             .put("title", task.title).put("phase", task.phase.name)
-            .put("completedSteps", task.completedSteps).toString().toByteArray(Charsets.UTF_8)
+            .put("completedSteps", task.completedSteps)
+            .put("reviewFingerprint", task.reviewFingerprint ?: JSONObject.NULL)
+            .put("reviewNotes", org.json.JSONArray(task.reviewNotes)).toString().toByteArray(Charsets.UTF_8)
         val stream = file.startWrite()
         try {
             stream.write(bytes)
@@ -35,14 +41,15 @@ internal class TaskCheckpointStore(directory: File) {
 
     /** Persist a transition only if the caller still owns the expected checkpoint. */
     @Synchronized fun transition(expected: TaskCheckpoint, next: TaskCheckpoint): TaskCheckpoint {
-        require(readStored() == expected || readStored()?.recovered() == expected) { "Task checkpoint changed; reload before continuing" }
+        val stored = readStored()
+        require(stored == expected || stored?.recovered() == expected) { "Task checkpoint changed; reload before continuing" }
         require(next.id == expected.id && next.title == expected.title)
         require(next.completedSteps >= expected.completedSteps)
         val allowed = when (expected.phase) {
-            TaskPhase.QUEUED -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.FAILED)
-            TaskPhase.RUNNING -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.COMPLETED, TaskPhase.FAILED)
-            TaskPhase.PAUSED, TaskPhase.INTERRUPTED -> setOf(TaskPhase.RUNNING, TaskPhase.FAILED)
-            TaskPhase.COMPLETED, TaskPhase.FAILED -> emptySet()
+            TaskPhase.QUEUED -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.FAILED, TaskPhase.CANCELLED)
+            TaskPhase.RUNNING -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.COMPLETED, TaskPhase.FAILED, TaskPhase.CANCELLED)
+            TaskPhase.PAUSED, TaskPhase.INTERRUPTED -> setOf(TaskPhase.RUNNING, TaskPhase.FAILED, TaskPhase.CANCELLED)
+            TaskPhase.COMPLETED, TaskPhase.FAILED, TaskPhase.CANCELLED -> emptySet()
         }
         require(next.phase in allowed) { "Invalid task phase transition" }
         save(next)
@@ -67,6 +74,8 @@ internal class TaskCheckpointStore(directory: File) {
         val json = JSONObject(String(bytes, Charsets.UTF_8))
         require(json.getInt("version") == 1)
         return TaskCheckpoint(json.getString("id"), json.getString("title"),
-            TaskPhase.valueOf(json.getString("phase")), json.getInt("completedSteps"))
+            TaskPhase.valueOf(json.getString("phase")), json.getInt("completedSteps"),
+            if (json.isNull("reviewFingerprint")) null else json.getString("reviewFingerprint"),
+            json.optJSONArray("reviewNotes")?.let { notes -> (0 until notes.length()).map { notes.getString(it) } } ?: emptyList())
     }
 }
