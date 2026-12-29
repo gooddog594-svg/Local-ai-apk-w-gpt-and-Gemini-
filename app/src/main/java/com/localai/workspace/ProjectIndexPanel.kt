@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -224,7 +226,7 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
             }
         }
         AlertDialog(onDismissRequest = { dismissEditor() }, title = { Text(path, maxLines = 2) },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            text = { Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Edit the private indexed copy. Original archive is unchanged; export a text ZIP to use saved changes.")
                 OutlinedTextField(editor, { editor = it.take(ProjectIndexer.MAX_TEXT_BYTES) }, enabled = !busy, minLines = 5, maxLines = 9, modifier = Modifier.fillMaxWidth())
                 Text("$bytes / ${ProjectIndexer.MAX_TEXT_BYTES} UTF-8 bytes")
