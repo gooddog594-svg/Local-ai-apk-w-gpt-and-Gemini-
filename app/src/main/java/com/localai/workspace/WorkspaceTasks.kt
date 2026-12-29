@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -69,7 +70,7 @@ internal fun WorkspaceTasks(
         if (ai) onAiBusy(true)
         requestedStop = null
         status = "Reading saved workspace…"
-        job = scope.launch {
+        job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 // Freeze the input in memory. If it changes before a later resume, stop rather than mixing reports.
                 val snapshot = withContext(Dispatchers.IO) { workspace.load() }
