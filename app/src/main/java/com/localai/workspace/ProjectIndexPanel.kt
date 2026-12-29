@@ -29,10 +29,17 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
     var query by remember { mutableStateOf("") }
     var hits by remember { mutableStateOf(emptyList<ProjectSearchHit>()) }
     var pendingExport by remember { mutableStateOf<String?>(null) }
+    var pendingArchive by remember { mutableStateOf<ProjectIndex?>(null) }
+    var selectedPath by remember { mutableStateOf<String?>(null) }
+    var editor by remember { mutableStateOf("") }
+    var showFiles by remember { mutableStateOf(false) }
+    var confirmDiscardEdit by remember { mutableStateOf(false) }
+    var replacementImport by remember { mutableStateOf<Boolean?>(null) }
+    var confirmClearIndex by remember { mutableStateOf(false) }
 
     LaunchedEffect(store, visible, busy) {
         if (!visible) {
-            if (!busy) { index = ProjectIndex(emptyList(), 0, 0); hits = emptyList(); ready = false }
+            if (!busy) { index = ProjectIndex(emptyList(), 0, 0); hits = emptyList(); ready = false; editor = ""; selectedPath = null }
             return@LaunchedEffect
         }
         if (ready || busy) return@LaunchedEffect
@@ -104,7 +111,42 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
         }
     }
 
-    if (visible) AlertDialog(
+    val archiveExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        val snapshot = pendingArchive
+        pendingArchive = null
+        if (uri != null && snapshot != null && !busy) {
+            busy = true
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use(snapshot::exportTextArchive) }
+                    status = "Indexed text ZIP exported; skipped entries are not included."
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { status = "Could not export indexed text ZIP." }
+                finally { busy = false }
+            }
+        }
+    }
+
+    fun chooseImport(archive: Boolean) {
+        if (archive) zipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+        else textPicker.launch(arrayOf("text/*", "application/json", "application/xml", "application/octet-stream"))
+    }
+
+    fun clearIndex() {
+        busy = true
+        scope.launch {
+            try {
+                val empty = ProjectIndex(emptyList(), 0, 0)
+                withContext(Dispatchers.IO) { store.save(empty) }
+                index = empty; hits = emptyList(); ready = true
+                status = "Private index cleared. Original files not changed."
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { status = "Could not clear index" }
+            finally { busy = false }
+        }
+    }
+
+    if (visible && selectedPath == null) AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Offline project files") },
         text = {
@@ -112,8 +154,8 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
                 item {
                     Text("Inspect a ZIP or UTF-8 text file locally. Up to 48 text files (32 KiB each), 256 archive entries, and 16 MiB expanded data. Files are never extracted or run.")
                     Text(status, style = MaterialTheme.typography.bodySmall)
-                    TextButton(enabled = !busy, onClick = { zipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }) { Text("Import project ZIP") }
-                    TextButton(enabled = !busy, onClick = { textPicker.launch(arrayOf("text/*", "application/json", "application/xml", "application/octet-stream")) }) { Text("Import text file") }
+                    TextButton(enabled = !busy, onClick = { if (index.scanned > 0) replacementImport = true else chooseImport(true) }) { Text("Import project ZIP") }
+                    TextButton(enabled = !busy, onClick = { if (index.scanned > 0) replacementImport = false else chooseImport(false) }) { Text("Import text file") }
                     if (ready) {
                         Text("${index.files.size} indexed · ${index.skipped} skipped")
                         OutlinedTextField(query, { query = it.take(120); hits = emptyList() }, label = { Text("Search exact text") }, singleLine = true, enabled = !busy)
@@ -121,20 +163,13 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
                         TextButton(enabled = !busy && query.isNotBlank(), onClick = { searchIndex(true) }) { Text("Find relevant terms") }
                         Text("Relevant-term search uses word matches, not semantic embeddings.", style = MaterialTheme.typography.bodySmall)
                         TextButton(enabled = !busy, onClick = { pendingExport = index.report(); export.launch("project-index-report.txt") }) { Text("Export index report") }
-                    }
-                    TextButton(enabled = !busy, onClick = {
-                        busy = true
-                        scope.launch {
-                            try {
-                                val empty = ProjectIndex(emptyList(), 0, 0)
-                                withContext(Dispatchers.IO) { store.save(empty) }
-                                index = empty; hits = emptyList(); ready = true
-                                status = "Private index cleared. Original files not changed."
-                            } catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { status = "Could not clear index" }
-                            finally { busy = false }
+                        TextButton(enabled = !busy && index.files.isNotEmpty(), onClick = { showFiles = !showFiles }) { Text(if (showFiles) "Hide indexed files" else "Browse and edit indexed files") }
+                        if (index.files.isNotEmpty()) {
+                            Text("Export includes only indexed text files; skipped archive entries and original files are not modified.", style = MaterialTheme.typography.bodySmall)
+                            TextButton(enabled = !busy, onClick = { pendingArchive = index; archiveExport.launch("indexed-project-text.zip") }) { Text("Export indexed text ZIP") }
                         }
-                    }) { Text("Clear private index") }
+                    }
+                    TextButton(enabled = !busy, onClick = { confirmClearIndex = true }) { Text("Clear private index") }
                     if (hits.isNotEmpty()) {
                         Text("Review excerpts for private data before adding them to a chat.", style = MaterialTheme.typography.bodySmall)
                         TextButton(enabled = !busy, onClick = {
@@ -145,7 +180,10 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
                         }) { Text("Add first three excerpts to draft") }
                     }
                 }
-                items(hits, key = { it.path }) { hit ->
+                if (showFiles) items(index.files, key = { "file:" + it.path }) { file ->
+                    TextButton(enabled = !busy, onClick = { selectedPath = file.path; editor = file.text }) { Text("Edit ${file.path}") }
+                }
+                items(hits, key = { "hit:" + it.path }) { hit ->
                     Column {
                         HorizontalDivider()
                         Text("${hit.path} · line ${hit.line}", style = MaterialTheme.typography.titleSmall)
@@ -160,4 +198,51 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Close") } }
     )
+
+    if (visible) replacementImport?.let { archive ->
+        AlertDialog(onDismissRequest = { replacementImport = null }, title = { Text("Replace local working index?") },
+            text = { Text("Importing replaces the saved index and any saved edits. Export your edited text ZIP first if needed. Original documents are not changed.") },
+            confirmButton = { TextButton(onClick = { replacementImport = null; chooseImport(archive) }) { Text("Choose replacement") } },
+            dismissButton = { TextButton(onClick = { replacementImport = null }) { Text("Cancel") } })
+    }
+    if (visible && confirmClearIndex) AlertDialog(onDismissRequest = { confirmClearIndex = false }, title = { Text("Clear saved index and edits?") },
+        text = { Text("This removes the derived local index, including saved text edits. Original documents will remain unchanged.") },
+        confirmButton = { TextButton(onClick = { confirmClearIndex = false; clearIndex() }) { Text("Clear index") } },
+        dismissButton = { TextButton(onClick = { confirmClearIndex = false }) { Text("Cancel") } })
+
+    if (visible) selectedPath?.let { path ->
+        val original = index.files.firstOrNull { it.path == path }?.text.orEmpty()
+        val dirty = editor != original
+        val bytes = editor.toByteArray(Charsets.UTF_8).size
+        fun dismissEditor() {
+            if (!busy) {
+                if (dirty) confirmDiscardEdit = true else { selectedPath = null; editor = "" }
+            }
+        }
+        AlertDialog(onDismissRequest = { dismissEditor() }, title = { Text(path, maxLines = 2) },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Edit the private indexed copy. Original archive is unchanged; export a text ZIP to use saved changes.")
+                OutlinedTextField(editor, { editor = it.take(ProjectIndexer.MAX_TEXT_BYTES) }, enabled = !busy, minLines = 5, maxLines = 9, modifier = Modifier.fillMaxWidth())
+                Text("$bytes / ${ProjectIndexer.MAX_TEXT_BYTES} UTF-8 bytes")
+                if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
+            } },
+            confirmButton = { TextButton(enabled = !busy && dirty && bytes <= ProjectIndexer.MAX_TEXT_BYTES, onClick = {
+                busy = true
+                scope.launch {
+                    try {
+                        val next = index.replaceText(path, editor)
+                        withContext(Dispatchers.IO) { store.save(next) }
+                        index = next; hits = emptyList(); selectedPath = null; editor = ""
+                        status = "Indexed text edit saved"
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { status = "Could not save text edit" }
+                    finally { busy = false }
+                }
+            }) { Text("Save edit") } },
+            dismissButton = { TextButton(enabled = !busy, onClick = { dismissEditor() }) { Text("Back") } })
+    }
+    if (visible && confirmDiscardEdit) AlertDialog(onDismissRequest = { confirmDiscardEdit = false }, title = { Text("Discard unsaved edit?") },
+        text = { Text("The saved indexed copy will not be changed.") },
+        confirmButton = { TextButton(onClick = { confirmDiscardEdit = false; selectedPath = null; editor = "" }) { Text("Discard") } },
+        dismissButton = { TextButton(onClick = { confirmDiscardEdit = false }) { Text("Keep editing") } })
 }
