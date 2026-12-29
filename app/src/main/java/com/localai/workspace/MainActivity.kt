@@ -977,6 +977,7 @@ class MainActivity: ComponentActivity() {
        if (liveBudget.lowMemory) Text("Android reports low memory", color = MaterialTheme.colorScheme.error)
        HorizontalDivider()
        Text("Local model memory profile", style = MaterialTheme.typography.titleMedium)
+       Text("Large model mode reduces context and thread count and uses CPU only. It still requires enough available RAM for the model; storage is not RAM.", style = MaterialTheme.typography.bodySmall)
        LocalMemoryProfile.entries.forEach { profile ->
         Row(verticalAlignment = Alignment.CenterVertically) {
          RadioButton(selected = memoryProfile == profile, enabled = !busy && !importing, onClick = {

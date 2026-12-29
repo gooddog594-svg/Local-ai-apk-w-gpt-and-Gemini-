@@ -3,7 +3,8 @@ package com.localai.workspace
 enum class LocalMemoryProfile(val contextCap: Int, val label: String, val maxThreads: Int = 4, val cpuOnly: Boolean = false) {
     LOW_RAM(2048, "Low RAM", cpuOnly = true), BALANCED(4096, "Balanced"), LONG_CONTEXT(10240, "Long context"),
     BATTERY_SAVER(2048, "Battery saver", maxThreads = 2, cpuOnly = true),
-    ADAPTIVE(10240, "Adaptive"), HIGH_PERFORMANCE(4096, "High performance", maxThreads = 6);
+    ADAPTIVE(10240, "Adaptive"), HIGH_PERFORMANCE(4096, "High performance", maxThreads = 6),
+    LARGE_MODEL(1024, "Large model (short context, CPU)", maxThreads = 3, cpuOnly = true);
 
     fun threads(cpuCount: Int): Int {
         require(cpuCount > 0)

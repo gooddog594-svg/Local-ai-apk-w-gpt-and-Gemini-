@@ -139,3 +139,7 @@ Development changes; CI and physical device verification are tracked separately.
 
 - Backups: one pre-edit snapshot is written atomically before saving a changed indexed file. SHA-256 binds it to the exact resulting revision and checks the decoded prior content. Explicit Undo last saved text edit restores it once; new imports and explicit clearing remove the old rollback. Original files, credentials, and model weights are not backed up. This is one-step private indexed-text rollback, not full-project incremental backup (approximately 52%).
 - Device smoke runner covers a reopened store, stale revision refusal, exact restoration, repeat-undo refusal and clearing the rollback with the index. Execution on an Android device is still required.
+
+### Conservative large-model profile
+
+- New optional Large model profile caps context at 1,024 tokens and CPU workers at three, with GPU loading disabled. It does not relax weight memory, Android reserve, model training context or current low-memory checks. Unit tests cover a synthetic 4 GiB weight estimate, oversized rejection, low-memory rejection and persistence. A synthetic fit is not a real 7B/70B model benchmark. Larger-model compatibility remains experimental (approximately 40%); device model measurements remain required.

@@ -74,6 +74,18 @@ class LocalModelPlannerTest {
         assertTrue(LocalMemoryProfile.BATTERY_SAVER.cpuOnly)
     }
 
+    @Test fun largeModelProfileReducesContextButNeverBypassesRamChecks() {
+        val budget = MemoryBudget(6144*mib, 768*mib, false)
+        val weights = 4096*mib
+        val options = LocalModelPlanner.choose(weights, budget, 8, LocalMemoryProfile.LARGE_MODEL)
+        assertEquals(1024, options?.contextTokens)
+        assertEquals(3, options?.threads)
+        assertTrue(LocalMemoryProfile.LARGE_MODEL.cpuOnly)
+        assertTrue(budget.fits(LocalModelPlanner.estimatedBytes(weights, 1024)))
+        assertNull(LocalModelPlanner.choose(6000*mib, budget, 8, LocalMemoryProfile.LARGE_MODEL))
+        assertNull(LocalModelPlanner.choose(weights, budget.copy(lowMemory = true), 8, LocalMemoryProfile.LARGE_MODEL))
+        assertEquals(LocalMemoryProfile.LARGE_MODEL, LocalMemoryProfile.fromSaved("LARGE_MODEL"))
+    }
     @Test fun highPerformanceStillRespectsAvailableCpuCount() {
         assertEquals(6, LocalMemoryProfile.HIGH_PERFORMANCE.threads(8))
         assertEquals(1, LocalMemoryProfile.HIGH_PERFORMANCE.threads(2))
