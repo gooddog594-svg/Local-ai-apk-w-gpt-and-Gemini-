@@ -1,7 +1,15 @@
 package com.localai.workspace
 
-enum class LocalMemoryProfile(val contextCap: Int, val label: String) {
-    LOW_RAM(2048, "Low RAM"), BALANCED(4096, "Balanced"), LONG_CONTEXT(10240, "Long context");
+enum class LocalMemoryProfile(val contextCap: Int, val label: String, val maxThreads: Int = 4, val cpuOnly: Boolean = false) {
+    LOW_RAM(2048, "Low RAM", cpuOnly = true), BALANCED(4096, "Balanced"), LONG_CONTEXT(10240, "Long context"),
+    BATTERY_SAVER(2048, "Battery saver", maxThreads = 2, cpuOnly = true),
+    ADAPTIVE(10240, "Adaptive"), HIGH_PERFORMANCE(4096, "High performance", maxThreads = 6);
+
+    fun threads(cpuCount: Int): Int {
+        require(cpuCount > 0)
+        val target = if (this == HIGH_PERFORMANCE) (cpuCount - 2).coerceAtLeast(1) else cpuCount / 2
+        return target.coerceIn(1, minOf(cpuCount, maxThreads))
+    }
     companion object {
         fun fromSaved(value: String?): LocalMemoryProfile = entries.firstOrNull { it.name == value } ?: BALANCED
     }
@@ -35,7 +43,7 @@ object LocalModelPlanner {
         return sizes.mapNotNull { tokens ->
             val peak = try { estimate(modelBytes, tokens, perToken) } catch (_: ArithmeticException) { return@mapNotNull null }
             if (!budget.fits(peak)) null else InferenceOptions(contextTokens = tokens, maxOutputTokens = minOf(256, tokens / 2),
-                threads = (cpuCount / 2).coerceIn(1, 4))
+                threads = profile.threads(cpuCount))
         }
     }
 }
