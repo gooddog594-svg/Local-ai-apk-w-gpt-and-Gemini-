@@ -17,7 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Unit)? = null, networkAllowed: Boolean = true) {
+internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Unit)? = null, networkAllowed: Boolean = true, latestAssistantReply: String? = null) {
     fun remoteClient(endpoint: String, token: String): McpDiscovery {
         check(networkAllowed) { "Offline-only mode blocks MCP network requests" }
         return McpDiscovery(endpoint, token)
@@ -94,11 +94,14 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
     }
     val serverPrefs = remember { context.getSharedPreferences("mcp_servers", android.content.Context.MODE_PRIVATE) }
     var servers by remember { mutableStateOf(serverPrefs.getStringSet("endpoints", emptySet())?.toSet() ?: emptySet()) }
-    var endpoint by remember { mutableStateOf("") }
+    var endpoint by remember { mutableStateOf(serverPrefs.getString("last_endpoint", "").orEmpty().takeIf { it in servers }.orEmpty()) }
     var bearerToken by remember { mutableStateOf("") }
     fun saveServers(next: Set<String>) {
         if (next.size > 16) return
-        serverPrefs.edit().putStringSet("endpoints", next.toSet()).apply()
+        val update = serverPrefs.edit().putStringSet("endpoints", next.toSet())
+        if (serverPrefs.getString("last_endpoint", null) !in next) update.remove("last_endpoint")
+        if (serverPrefs.getString("last_tool_endpoint", null) !in next) update.remove("last_tool_endpoint").remove("last_tool_names")
+        update.apply()
         servers = next
     }
     var discoveryBusy by remember { mutableStateOf(false) }
@@ -108,6 +111,13 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
     var selectedTools by remember(discoveryResult) { mutableStateOf(emptySet<Int>()) }
     var toolGoal by remember(discoveryResult) { mutableStateOf("") }
     var recommendations by remember(discoveryResult) { mutableStateOf<List<RecommendedMcpTool>?>(null) }
+    LaunchedEffect(discoveryResult) {
+        val catalog = discoveryResult ?: return@LaunchedEffect
+        if (endpoint in servers && serverPrefs.getString("last_tool_endpoint", null) == endpoint) {
+            val names = serverPrefs.getStringSet("last_tool_names", emptySet()).orEmpty()
+            if (names.size <= 16) selectedTools = McpToolMatcher.restoreSelection(names, catalog.getJSONArray("tools"))
+        }
+    }
     var promptPreview by remember(discoveryResult, selectedTools) { mutableStateOf("") }
     var proposalText by remember(discoveryResult, selectedTools) { mutableStateOf("") }
     var reviewText by remember(discoveryResult, selectedTools, proposalText) { mutableStateOf("") }
@@ -221,6 +231,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     mcpJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                         try {
                             discoveryResult = runInterruptible(Dispatchers.IO) { remoteClient(target, token).discover() }
+                            if (target in servers) serverPrefs.edit().putString("last_endpoint", target).apply()
                         } catch (e: CancellationException) { throw e }
                         catch (_: Exception) { discoveryError = "Discovery failed. Check HTTPS endpoint and JSON MCP compatibility." }
                         finally { discoveryBusy = false }
@@ -336,6 +347,8 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     Button(enabled = !discoveryBusy && selectedTools.isNotEmpty(), onClick = {
                         try {
                             promptPreview = McpAiProposal.instruction(selectedTools.sorted().map { tools.getJSONObject(it) })
+                            if (endpoint in servers) serverPrefs.edit().putString("last_tool_endpoint", endpoint)
+                                .putStringSet("last_tool_names", selectedTools.map { tools.getJSONObject(it).getString("name") }.toSet()).apply()
                             discoveryError = ""
                         } catch (_: Exception) { discoveryError = "Selected tool metadata is invalid or too large." }
                     }) { Text("Preview AI tool instructions") }
@@ -344,6 +357,9 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                         Text(promptPreview, style = MaterialTheme.typography.bodySmall)
                         if (onPrepareChat != null) TextButton(enabled = !discoveryBusy, onClick = { onPrepareChat(promptPreview) }) { Text("Add instructions to chat draft") }
                     }
+                    if (!latestAssistantReply.isNullOrBlank()) TextButton(enabled = !discoveryBusy && selectedTools.isNotEmpty(), onClick = {
+                        proposalText = latestAssistantReply.take(65536)
+                    }) { Text("Use latest AI reply as proposal") }
                     OutlinedTextField(enabled = !discoveryBusy, value = proposalText, onValueChange = { proposalText = it.take(65536) },
                         label = { Text("Paste AI tool proposal") }, maxLines = 5)
                     TextButton(enabled = !discoveryBusy && selectedTools.isNotEmpty() && proposalText.isNotBlank(), onClick = {
