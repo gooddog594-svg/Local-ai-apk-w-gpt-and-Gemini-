@@ -255,6 +255,7 @@ class MainActivity: ComponentActivity() {
     var allowVulkan by remember { mutableStateOf(prefs.getBoolean("experimental_vulkan", false)) }
     var gpuOffload by remember { mutableStateOf(GpuOffloadProfile.fromSaved(prefs.getString("gpu_offload_profile", null))) }
     var showMemoryOptions by remember { mutableStateOf(false) }
+    var advancedWorkspace by remember { mutableStateOf(prefs.getBoolean("advanced_workspace", true)) }
     var showAppRelease by remember { mutableStateOf(false) }
     var cleanupReport by remember { mutableStateOf<String?>(null) }
     var liveBudget by remember { mutableStateOf(MemoryMonitor.snapshot(applicationContext)) }
@@ -839,6 +840,14 @@ class MainActivity: ComponentActivity() {
      text = {
       Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
        TextButton(enabled = !busy && !importing, onClick = { showMemoryOptions = false; showAppRelease = true }) { Text("Check app releases") }
+       Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Advanced workspace", modifier = Modifier.weight(1f))
+        Switch(checked = advancedWorkspace, onCheckedChange = { enabled ->
+         advancedWorkspace = enabled
+         prefs.edit().putBoolean("advanced_workspace", enabled).apply()
+        })
+       }
+       Text("Beginner mode keeps chat, models and setup visible. Switch back for GitHub, source editing, tasks and plugins.", style = MaterialTheme.typography.bodySmall)
        Text("Network and agent permissions", style = MaterialTheme.typography.titleMedium)
        Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Offline-only request mode", modifier = Modifier.weight(1f))
@@ -1003,18 +1012,26 @@ class MainActivity: ComponentActivity() {
          if (showChatControls) {
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
            TextButton(enabled = !busy && !importing && !attachmentBusy, onClick = { showMemoryOptions = true }) { Text("Options") }
-           TextButton(enabled = !busy && !importing && githubReady, onClick = { openGitHub() }) { Text("GitHub repository") }
-           TextButton(enabled = !busy && !importing, onClick = { showPlugins = true }) { Text("Plugin Hub") }
+           TextButton(enabled = !busy && !importing, onClick = {
+            advancedWorkspace = !advancedWorkspace
+            prefs.edit().putBoolean("advanced_workspace", advancedWorkspace).apply()
+           }) { Text(if (advancedWorkspace) "Beginner mode" else "Advanced mode") }
           }
-          Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-           TextButton(enabled = (!busy || taskAiActive) && !importing, onClick = { showTasks = true }) { Text("Workspace tasks") }
-           TextButton(enabled = !busy && !importing, onClick = { showProjectIndex = true }) { Text("Project files") }
+          if (advancedWorkspace) {
+           Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(enabled = !busy && !importing && githubReady, onClick = { openGitHub() }) { Text("GitHub repository") }
+            TextButton(enabled = !busy && !importing, onClick = { showPlugins = true }) { Text("Plugin Hub") }
+           }
+           Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(enabled = (!busy || taskAiActive) && !importing, onClick = { showTasks = true }) { Text("Workspace tasks") }
+            TextButton(enabled = !busy && !importing, onClick = { showProjectIndex = true }) { Text("Project files") }
+           }
           }
           Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
            TextButton(enabled = !busy && !importing, onClick = { showBackup = true }) { Text("Chat backup") }
            TextButton(enabled = !busy && !importing, onClick = { showSetup = true }) { Text("Get started") }
           }
-          TextButton(enabled = !busy && !importing, onClick = { showStarter = true }) { Text("Create a project") }
+          if (advancedWorkspace) TextButton(enabled = !busy && !importing, onClick = { showStarter = true }) { Text("Create a project") }
          Text("RAM: %.1f GiB available / %.1f GiB".format(liveBudget.availableBytes / 1073741824.0, memory.totalMem / 1073741824.0),
           style = MaterialTheme.typography.bodySmall)
          if (liveBudget.lowMemory) Text("Android reports low memory.", color = MaterialTheme.colorScheme.error)
@@ -1027,7 +1044,7 @@ class MainActivity: ComponentActivity() {
            }, label = { Text(name) })
           }
          }
-         FilterChip(enabled = !busy && !importing && !offlineOnly, selected = provider == "Compatible", onClick = {
+         if (advancedWorkspace || provider == "Compatible") FilterChip(enabled = !busy && !importing && !offlineOnly, selected = provider == "Compatible", onClick = {
           provider = "Compatible"; selectedAttachment = null
           prefs.edit().putString("provider", provider).apply()
          }, label = { Text("Compatible server") })
