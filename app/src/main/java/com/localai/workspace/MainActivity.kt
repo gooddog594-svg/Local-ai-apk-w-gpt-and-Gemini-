@@ -143,6 +143,7 @@ class MainActivity: ComponentActivity() {
     val scope = rememberCoroutineScope()
     var sendJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var confirmOnline by remember { mutableStateOf(false) }
+    var retryOnline by remember { mutableStateOf(false) }
     val keyStore = remember { ApiKeyStore(applicationContext) }
     var settings by remember { mutableStateOf(false) }
     var confirmRemoveKey by remember { mutableStateOf(false) }
@@ -869,7 +870,21 @@ class MainActivity: ComponentActivity() {
     LaunchedEffect(messages.size, keyboardVisible) {
      if (messages.isNotEmpty()) chatListState.scrollToItem(messages.size) // header is item 0
     }
-      val send: () -> Unit = { val body = draft; val source = provider; val image = selectedAttachment; val localFile = selectedModel; busy = true; sendJob = scope.launch { try { check(!offlineOnly || source == "Local") { "Offline-only mode blocks cloud requests" }; withContext(Dispatchers.IO) { store.save(body,source) }; messages = messages + (body to source); draft = ""; prefs.edit().remove("draft").apply(); status = "Message saved locally"
+      fun send(retryLast: Boolean = false) {
+       if (busy || importing || attachmentBusy) return
+       val body = if (retryLast) messages.lastOrNull()?.takeUnless { it.second.startsWith("AI:") }?.first ?: return else draft
+       val source = provider
+       val image = selectedAttachment
+       val localFile = selectedModel
+       busy = true
+       sendJob = scope.launch { try {
+        check(!offlineOnly || source == "Local") { "Offline-only mode blocks cloud requests" }
+        if (!retryLast) {
+         withContext(Dispatchers.IO) { store.save(body,source) }
+         messages = messages + (body to source)
+         draft = ""; prefs.edit().remove("draft").apply()
+         status = "Message saved locally"
+        } else status = "Retrying saved message with $source; no duplicate user message added"
        if (source == "Local") {
         check(BuildConfig.NATIVE_ENABLED) { "Local engine not included in this APK" }
         checkNotNull(localFile) { "Select an imported GGUF first" }
@@ -909,8 +924,8 @@ class MainActivity: ComponentActivity() {
        }
        } catch(e: CancellationException) { status = "Request cancelled"; throw e } catch(e: Exception) { status = "Request failed: ${e.message}" } finally { residentPath = residentSession.loadedPath; busy = false } } }
     if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") },
-     text = { Text("Up to the latest 256 chat messages, including your new message, and any selected attachment will be sent to $provider. API charges may apply.") },
-     confirmButton = { TextButton(onClick = { confirmOnline = false; send() }) { Text("Send") } },
+     text = { Text(if (retryOnline) "Retry the last saved unanswered message with $provider. The latest 256 messages and any selected attachment will be sent. An earlier attempt may already have been processed; API charges may apply again." else "Up to the latest 256 chat messages, including your new message, and any selected attachment will be sent to $provider. API charges may apply.") },
+     confirmButton = { TextButton(onClick = { confirmOnline = false; send(retryOnline); retryOnline = false }) { Text(if (retryOnline) "Retry" else "Send") } },
      dismissButton = { TextButton(onClick = { confirmOnline = false }) { Text("Cancel") } })
     Surface(Modifier.fillMaxSize()) {
      Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 12.dp),
@@ -1054,6 +1069,11 @@ class MainActivity: ComponentActivity() {
         TextButton(enabled = !liveBudget.lowMemory, onClick = { preloadModel() }) { Text("Load model") }
        }
       }
+      val canRetrySaved = messages.lastOrNull()?.second?.startsWith("AI:") == false && !attachmentBusy && !busy && !importing &&
+       (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory))
+      if (canRetrySaved) TextButton(onClick = { if (provider == "Local") send(true) else { retryOnline = true; confirmOnline = true } }) {
+       Text("Retry last unanswered message with $provider")
+      }
       val canSend = draft.isNotBlank() && !attachmentBusy && !busy && !importing &&
        (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory))
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1070,7 +1090,7 @@ class MainActivity: ComponentActivity() {
        if (busy && sendJob?.isActive == true) {
         TextButton(onClick = { sendJob?.cancel() }) { Text("Stop") }
        } else {
-        Button(enabled = canSend, onClick = { if (provider == "Local") send() else confirmOnline = true }) { Text("Send") }
+        Button(enabled = canSend, onClick = { if (provider == "Local") send() else { retryOnline = false; confirmOnline = true } }) { Text("Send") }
        }
       }
       downloadPercent?.let { percent ->
