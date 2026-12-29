@@ -58,7 +58,7 @@ Open **Menu → Plugin Hub** to add a trusted HTTPS MCP server. Server addresses
 
 Plugin Hub also includes built-in, bounded offline arithmetic, text statistics and JSON formatting. Recommend up to four matching server-declared read-only tools with visible matched terms; this never grants approval. For explicitly saved servers, the last selected tool names can be restored when they are unambiguous in a fresh catalog. Use latest assistant reply as a proposal without manual copy/paste, then review exact arguments and approve separately. Explicitly save up to 20 text tool/context results (4,000 characters each), revisit, add to a draft, or remove. Result text can contain sensitive information; no token or endpoint fields are stored in the result journal. These tools use deterministic local code, not an embedded interpreter or network. Review text results before optionally adding them to your existing chat draft. No content is automatically sent to a model, and no resource URI is opened directly. Resource templates are listed but not expanded. The preview supports the pinned 2025-03-26 HTTPS Streamable HTTP protocol, not all MCP deployments.
 
-See [MCP setup and limitations](docs/plugin-sdk.md#mcp-preview-0516) for step-by-step instructions and remaining restrictions.
+See [MCP setup and limitations](docs/plugin-sdk.md#mcp-preview-0518) for step-by-step instructions and remaining restrictions.
 
 ## Build locally
 
