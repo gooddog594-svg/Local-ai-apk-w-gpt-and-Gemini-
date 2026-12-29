@@ -11,7 +11,7 @@ internal data class ProjectSearchHit(val path: String, val line: Int, val excerp
 internal data class ProjectIndex(val files: List<IndexedProjectFile>, val scanned: Int, val skipped: Int) {
     init {
         require(scanned in 0..ProjectIndexer.MAX_ENTRIES)
-        require(files.size <= ProjectIndexer.MAX_FILES && skipped == scanned - files.size)
+        require(files.size <= ProjectIndexer.MAX_FILES && skipped >= 0 && skipped == scanned - files.size)
         require(files.map { it.path }.distinct().size == files.size)
         files.forEach {
             ProjectIndexer.validatePath(it.path)
