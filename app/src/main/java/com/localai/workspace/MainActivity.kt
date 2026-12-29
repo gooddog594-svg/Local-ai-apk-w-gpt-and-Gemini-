@@ -357,12 +357,37 @@ class MainActivity: ComponentActivity() {
     var downloadEntry by remember { mutableStateOf<CatalogModel?>(null) }
     var downloadFilename by remember { mutableStateOf("") }
     var downloadPercent by remember { mutableStateOf<Int?>(null) }
+    var showCustomModel by remember { mutableStateOf(false) }
+    var customRepository by remember { mutableStateOf("") }
+    var customFilename by remember { mutableStateOf("") }
+    var customChecksum by remember { mutableStateOf("") }
+    var catalogQuery by remember { mutableStateOf("") }
+    if (showCustomModel) AlertDialog(onDismissRequest = { showCustomModel = false },
+     title = { Text("Public Hugging Face GGUF") },
+     text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Text("Enter the exact public repository and GGUF filename. Compatibility is not guaranteed. No access token is requested.")
+      OutlinedTextField(customRepository, { customRepository = it.take(193) }, label = { Text("Owner/repository") }, singleLine = true)
+      OutlinedTextField(customFilename, { customFilename = it.take(205) }, label = { Text("GGUF filename") }, singleLine = true)
+      OutlinedTextField(customChecksum, { customChecksum = it.take(64) }, label = { Text("SHA-256 (optional)") }, singleLine = true)
+      Text("Without a trusted SHA-256, only the GGUF header and download size can be checked.", style = MaterialTheme.typography.bodySmall)
+     } },
+     confirmButton = { TextButton(enabled = !busy && !importing && runCatching {
+      modelDownloadChecksum(customRepository.trim(), customFilename.trim(), customChecksum); true
+     }.getOrDefault(false), onClick = {
+      val repo = customRepository.trim(); val filename = customFilename.trim()
+      downloadFilename = filename
+      downloadEntry = CatalogModel("Custom GGUF", repo, "User-selected public repository", filename, modelDownloadChecksum(repo, filename, customChecksum))
+      showCustomModel = false
+     }) { Text("Review download") } },
+     dismissButton = { TextButton(onClick = { showCustomModel = false }) { Text("Cancel") } })
     downloadEntry?.let { entry ->
      AlertDialog(onDismissRequest = { downloadEntry = null },
       title = { Text("Download " + entry.name) },
       text = { Column {
        Text("A suggested Q4 filename is filled in. If unavailable, check the publisher's model page. Downloads may use significant mobile data; Wi-Fi is recommended.")
-       OutlinedTextField(value = downloadFilename, onValueChange = { downloadFilename = it }, label = { Text("GGUF filename") }, singleLine = true)
+       OutlinedTextField(value = downloadFilename, onValueChange = { downloadFilename = it.take(205) }, label = { Text("GGUF filename") }, singleLine = true)
+       Text("Repository: ${entry.repository}", style = MaterialTheme.typography.bodySmall)
+       Text(if (entry.sha256 != null && downloadFilename == entry.suggestedFilename) "SHA-256 verification enabled" else "No trusted hash for this filename; only size and header checks.", style = MaterialTheme.typography.bodySmall)
       } },
       confirmButton = { TextButton(enabled = !busy && !importing && downloadFilename.matches(Regex("[A-Za-z0-9._-]+\\.gguf")), onClick = {
        val filename = downloadFilename
@@ -376,7 +401,7 @@ class MainActivity: ComponentActivity() {
          val imported = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
           var lastPercent = -1
           val started = android.os.SystemClock.elapsedRealtime()
-          ModelDownloader(library).download(entry.repository, filename) { received, total ->
+          ModelDownloader(library).download(entry.repository, filename, entry.sha256.takeIf { filename == entry.suggestedFilename }) { received, total ->
            val percent = (received.toDouble() / total * 100).toInt().coerceIn(0, 100)
            if (percent != lastPercent) {
             lastPercent = percent
@@ -406,8 +431,12 @@ class MainActivity: ComponentActivity() {
        LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Storage used: %.2f GiB".format(models.sumOf { it.length() } / 1073741824.0)) }
         if (models.isEmpty()) item { Text("No models imported yet.") }
-        item { Text("Browse starter models") }
-        items(ModelCatalog.entries) { entry ->
+        item {
+         Text("Browse starter models")
+         OutlinedTextField(catalogQuery, { catalogQuery = it.take(120) }, label = { Text("Filter model catalog") }, singleLine = true)
+         TextButton(enabled = !busy && !importing, onClick = { showModels = false; showCustomModel = true }) { Text("Choose another public Hugging Face model") }
+        }
+        items(ModelCatalog.entries.filter { entry -> catalogQuery.isBlank() || (entry.name + " " + entry.description + " " + entry.repository).contains(catalogQuery.trim(), ignoreCase = true) }) { entry ->
          Column {
           Text(entry.name)
           Text(entry.description, style = MaterialTheme.typography.bodySmall)
