@@ -7,11 +7,13 @@ import org.json.JSONObject
 internal enum class TaskPhase { QUEUED, RUNNING, PAUSED, INTERRUPTED, COMPLETED, FAILED, CANCELLED }
 
 internal data class TaskCheckpoint(val id: String, val title: String, val phase: TaskPhase, val completedSteps: Int,
-    val reviewFingerprint: String? = null, val reviewNotes: List<String> = emptyList()) {
+    val reviewFingerprint: String? = null, val reviewNotes: List<String> = emptyList(),
+    val maxRunMinutes: Int = 0, val activeMillis: Long = 0) {
     init {
         require(id.matches(Regex("[a-zA-Z0-9_-]{1,80}")))
         require(title.isNotBlank() && title.length <= 200)
         require(completedSteps >= 0)
+        require(maxRunMinutes in listOf(0, 5, 15, 30, 60, 90, 180, 360) && activeMillis >= 0)
         require(reviewFingerprint == null || reviewFingerprint.matches(Regex("[0-9a-f]{64}")))
         require(reviewNotes.size <= 4 && reviewNotes.all { it.length <= 500 })
         require(reviewFingerprint != null || reviewNotes.isEmpty())
@@ -22,6 +24,7 @@ internal data class TaskCheckpoint(val id: String, val title: String, val phase:
     fun validateSuccessor(next: TaskCheckpoint) {
         require(next.id == id && next.title == title)
         require(next.completedSteps >= completedSteps)
+        require(next.maxRunMinutes == maxRunMinutes && next.activeMillis >= activeMillis)
         require(reviewFingerprint == null || next.reviewFingerprint == reviewFingerprint)
         require(next.reviewNotes.take(reviewNotes.size) == reviewNotes)
         val allowed = when (phase) {
@@ -46,7 +49,8 @@ internal class TaskCheckpointStore(directory: File) {
             .put("title", task.title).put("phase", task.phase.name)
             .put("completedSteps", task.completedSteps)
             .put("reviewFingerprint", task.reviewFingerprint ?: JSONObject.NULL)
-            .put("reviewNotes", org.json.JSONArray(task.reviewNotes)).toString().toByteArray(Charsets.UTF_8)
+            .put("reviewNotes", org.json.JSONArray(task.reviewNotes))
+            .put("maxRunMinutes", task.maxRunMinutes).put("activeMillis", task.activeMillis).toString().toByteArray(Charsets.UTF_8)
         val stream = file.startWrite()
         try {
             stream.write(bytes)
@@ -86,6 +90,7 @@ internal class TaskCheckpointStore(directory: File) {
         return TaskCheckpoint(json.getString("id"), json.getString("title"),
             TaskPhase.valueOf(json.getString("phase")), json.getInt("completedSteps"),
             if (json.isNull("reviewFingerprint")) null else json.getString("reviewFingerprint"),
-            json.optJSONArray("reviewNotes")?.let { notes -> (0 until notes.length()).map { notes.getString(it) } } ?: emptyList())
+            json.optJSONArray("reviewNotes")?.let { notes -> (0 until notes.length()).map { notes.getString(it) } } ?: emptyList(),
+            json.optInt("maxRunMinutes", 0), json.optLong("activeMillis", 0))
     }
 }
