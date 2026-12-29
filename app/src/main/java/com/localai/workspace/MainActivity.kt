@@ -494,7 +494,21 @@ class MainActivity: ComponentActivity() {
     val githubStore = remember { GitHubWorkspaceStore(app.noBackupFilesDir) }
     val taskQueue = remember { TaskQueueStore.get(app.noBackupFilesDir) }
     var showTasks by remember { mutableStateOf(false) }
-    WorkspaceTasks(showTasks, { showTasks = false }, taskQueue, githubStore)
+    var taskAiActive by remember { mutableStateOf(false) }
+    WorkspaceTasks(showTasks, { showTasks = false }, taskQueue, githubStore,
+     selectedModel = selectedModel,
+     canStartAi = provider == "Local" && BuildConfig.NATIVE_ENABLED && selectedModel != null && !busy && !importing && !attachmentBusy && !liveBudget.lowMemory,
+     onAiBusy = { active ->
+      taskAiActive = active
+      busy = active
+      if (active) status = "Local AI workspace review running"
+      else { residentPath = residentSession.loadedPath; status = "Workspace review stopped or finished. Open Tasks for details." }
+     },
+     generateLocalReview = { model, prompt ->
+      kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+       residentSession.generate(model, listOf(InferenceMessage(InferenceMessage.Role.USER, prompt)))
+      }
+     })
     var showStarter by remember { mutableStateOf(false) }
     StarterProjectPanel(showStarter, { showStarter = false }) { instructions ->
      draft = if (draft.isBlank()) instructions else draft + "\n\n" + instructions
@@ -711,7 +725,7 @@ class MainActivity: ComponentActivity() {
            TextButton(enabled = !busy && !importing, onClick = { showPlugins = true }) { Text("Plugin Hub") }
           }
           Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-           TextButton(enabled = !busy && !importing, onClick = { showTasks = true }) { Text("Workspace tasks") }
+           TextButton(enabled = (!busy || taskAiActive) && !importing, onClick = { showTasks = true }) { Text("Workspace tasks") }
            TextButton(enabled = !busy && !importing, onClick = { showProjectIndex = true }) { Text("Project files") }
           }
           Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -810,6 +824,10 @@ class MainActivity: ComponentActivity() {
       }
       if (busy && sendJob?.isActive == true) {
        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+      }
+      if (taskAiActive) {
+       LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+       TextButton(onClick = { showTasks = true }) { Text("Workspace review · view or stop") }
       }
       selectedAttachment?.let { attachment ->
        Row(verticalAlignment = Alignment.CenterVertically) {
