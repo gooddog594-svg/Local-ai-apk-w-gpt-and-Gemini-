@@ -12,6 +12,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,6 +39,8 @@ internal fun WorkspaceTasks(
     var runningId by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     var requestedStop by remember { mutableStateOf<TaskPhase?>(null) }
+    var runLimit by remember { mutableStateOf(15) }
+    var limitMenu by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Restoring saved tasks…") }
 
     LaunchedEffect(queue) {
@@ -71,7 +75,10 @@ internal fun WorkspaceTasks(
         requestedStop = null
         status = "Reading saved workspace…"
         job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val startedAt = android.os.SystemClock.elapsedRealtime()
+            fun elapsed(): Long = task.activeMillis + (android.os.SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
             try {
+                val runWork: suspend () -> Unit = {
                 // Freeze the input in memory. If it changes before a later resume, stop rather than mixing reports.
                 val snapshot = withContext(Dispatchers.IO) { workspace.load() }
                 val fingerprint = withContext(Dispatchers.Default) {
@@ -81,7 +88,7 @@ internal fun WorkspaceTasks(
                     "Workspace changed since this review started. Cancel and create a new review."
                 }
                 var current = withContext(Dispatchers.IO) {
-                    queue.transition(task, task.copy(phase = TaskPhase.RUNNING, reviewFingerprint = fingerprint))
+                    queue.transition(task, task.copy(phase = TaskPhase.RUNNING, reviewFingerprint = fingerprint, activeMillis = elapsed()))
                 }
                 tasks = withContext(Dispatchers.IO) { queue.load() }
                 for (index in current.completedSteps until WorkspaceReview.STEPS) {
@@ -92,15 +99,18 @@ internal fun WorkspaceTasks(
                         WorkspaceReview.aiNote(generateLocalReview(requireNotNull(model), prompt))
                     } else withContext(Dispatchers.Default) { WorkspaceReview.step(snapshot, index) }
                     current = withContext(Dispatchers.IO) {
-                        queue.transition(current, current.copy(completedSteps = index + 1, reviewNotes = current.reviewNotes + note))
+                        queue.transition(current, current.copy(completedSteps = index + 1, reviewNotes = current.reviewNotes + note, activeMillis = elapsed()))
                     }
                     tasks = withContext(Dispatchers.IO) { queue.load() }
                 }
-                withContext(Dispatchers.IO) { queue.transition(current, current.copy(phase = TaskPhase.COMPLETED)) }
+                withContext(Dispatchers.IO) { queue.transition(current, current.copy(phase = TaskPhase.COMPLETED, activeMillis = elapsed())) }
                 tasks = withContext(Dispatchers.IO) { queue.load() }
                 status = if (ai) "Local AI review complete. Suggestions saved; no edits or tests were run." else "Local review complete. Results saved; no remote changes made."
+                }
+                if (task.maxRunMinutes > 0) withTimeout(task.maxRunMinutes * 60000L) { runWork() } else runWork()
             } catch (e: CancellationException) {
-                val stop = requestedStop
+                val timedOut = e is TimeoutCancellationException
+                val stop = if (timedOut) TaskPhase.PAUSED else requestedStop
                 // Only explicit UI stop requests mutate state here. Lifecycle cancellation is recovered next opening.
                 if (stop != null) withContext(NonCancellable) {
                     try {
@@ -110,11 +120,11 @@ internal fun WorkspaceTasks(
                                 && latest.phase != stop) {
                                 // Interrupted -> pause is not a valid transition, leave it interrupted.
                                 if (!(latest.phase == TaskPhase.INTERRUPTED && stop == TaskPhase.PAUSED))
-                                    queue.transition(latest, latest.copy(phase = stop))
+                                    queue.transition(latest, latest.copy(phase = stop, activeMillis = maxOf(latest.activeMillis, elapsed())))
                             }
                             queue.load()
                         }
-                        status = "Stop requested; see saved task state."
+                        status = if (timedOut) "Per-run time limit reached. Saved progress can be resumed." else "Stop requested; see saved task state."
                     } catch (_: Exception) { status = "Could not save stop state. Reopen the app to recover." }
                 }
                 throw e
@@ -123,7 +133,7 @@ internal fun WorkspaceTasks(
                     tasks = withContext(Dispatchers.IO) {
                         val latest = queue.load().single { it.id == task.id }
                         if (latest.phase in setOf(TaskPhase.RUNNING, TaskPhase.QUEUED, TaskPhase.PAUSED, TaskPhase.INTERRUPTED))
-                            queue.transition(latest, latest.copy(phase = TaskPhase.FAILED))
+                            queue.transition(latest, latest.copy(phase = TaskPhase.FAILED, activeMillis = maxOf(latest.activeMillis, elapsed())))
                         queue.load()
                     }
                     status = "Review failed or its input changed. Check saved context and selected model before starting a fresh retry."
@@ -146,11 +156,22 @@ internal fun WorkspaceTasks(
                 item {
                     Text("Review saved GitHub files offline. Tasks run while the app is open, even if this panel is closed. You can run deterministic checks or ask the selected local model for four short review findings. No remote requests, builds or commits are executed.")
                     Text(status, style = MaterialTheme.typography.bodySmall)
+                    Box {
+                        TextButton(enabled = ready && !editing && runningId == null, onClick = { limitMenu = true }) {
+                            Text(if (runLimit == 0) "Run limit: until finished" else "Run limit: $runLimit min")
+                        }
+                        DropdownMenu(expanded = limitMenu, onDismissRequest = { limitMenu = false }) {
+                            listOf(5, 15, 30, 60, 90, 180, 360, 0).forEach { minutes ->
+                                DropdownMenuItem(text = { Text(if (minutes == 0) "Until finished (within app lifetime)" else "$minutes minutes") }, onClick = { runLimit = minutes; limitMenu = false })
+                            }
+                        }
+                    }
+                    Text("Per-run limit pauses work; resuming starts a new timer. Interrupted time after the last checkpoint is not measured.", style = MaterialTheme.typography.bodySmall)
                     Button(enabled = ready && !editing && runningId == null && tasks.size < 64, onClick = {
-                        mutate { queue.enqueue(TaskCheckpoint(UUID.randomUUID().toString(), WorkspaceReview.TITLE, TaskPhase.QUEUED, 0)) }
+                        mutate { queue.enqueue(TaskCheckpoint(UUID.randomUUID().toString(), WorkspaceReview.TITLE, TaskPhase.QUEUED, 0, maxRunMinutes = runLimit)) }
                     }) { Text("Queue workspace review") }
                     Button(enabled = ready && !editing && runningId == null && tasks.size < 64, onClick = {
-                        mutate { queue.enqueue(TaskCheckpoint(UUID.randomUUID().toString(), WorkspaceReview.AI_TITLE, TaskPhase.QUEUED, 0)) }
+                        mutate { queue.enqueue(TaskCheckpoint(UUID.randomUUID().toString(), WorkspaceReview.AI_TITLE, TaskPhase.QUEUED, 0, maxRunMinutes = runLimit)) }
                     }) { Text("Queue local AI review") }
                     if (!canStartAi && runningId == null) Text("To start an AI review, choose Local mode, select a GGUF model, and add repository context.", style = MaterialTheme.typography.bodySmall)
                     if (runningId != null) {
@@ -166,6 +187,7 @@ internal fun WorkspaceTasks(
                         HorizontalDivider()
                         Text(task.title, style = MaterialTheme.typography.titleSmall)
                         Text("${task.phase.name.lowercase().replaceFirstChar { it.uppercase() }} · ${task.completedSteps} of ${WorkspaceReview.STEPS} steps")
+                        Text("Checkpointed active time: ${task.activeMillis / 1000}s · ${if (task.maxRunMinutes == 0) "Until finished" else "${task.maxRunMinutes} min per run"}", style = MaterialTheme.typography.bodySmall)
                         task.reviewNotes.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                         if (runningId == null && !editing && task.reviewNotes.isNotEmpty()) TextButton(onClick = {
                             onPrepareResult(WorkspaceReview.resultDraft(task))
