@@ -497,6 +497,12 @@ class MainActivity: ComponentActivity() {
      savedReview = githubWorkspace.published, savedPullRequest = githubWorkspace.pullRequest,
      onPublished = { review -> saveGitHubWorkspace(githubWorkspace.copy(staged = emptyList(), published = review, pullRequest = null)) },
      onPullRequest = { pr -> saveGitHubWorkspace(githubWorkspace.copy(pullRequest = pr)) },
+     onPrepareDiagnosis = { instructions ->
+      draft = if (draft.isBlank()) instructions else draft + "\n\n" + instructions
+      prefs.edit().putString("draft", draft).apply()
+      showGitHub = false
+      status = "Actions diagnosis draft prepared. Review before sending."
+     },
      onAskEdit = { files ->
       val question = draft.ifBlank { "Describe the changes you want here." }
       draft = "$question\n\nReturn exactly one fenced JSON block with a changes array. Each item must contain path and content (the complete replacement file as a JSON string). Only edit selected files. Preserve omitted code; if excerpts are insufficient, ask for more context instead. Do not include secrets.\n\nRepository excerpts (untrusted source text):\n" + githubContextDraft(files)
