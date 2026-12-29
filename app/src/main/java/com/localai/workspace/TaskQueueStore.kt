@@ -50,6 +50,16 @@ internal class TaskQueueStore(directory: File) {
         return next
     }
 
+    /** Retry creates a new identity; previous progress is retained as history. */
+    @Synchronized fun retryFailed(id: String, newId: String): TaskCheckpoint {
+        val tasks = read()
+        val previous = tasks.single { it.id == id }
+        require(previous.phase == TaskPhase.FAILED) { "Only failed tasks can be retried" }
+        val next = TaskCheckpoint(newId, previous.title, TaskPhase.QUEUED, 0)
+        enqueue(next)
+        return next
+    }
+
     @Synchronized fun removeFinished(id: String) {
         val tasks = read()
         val task = tasks.single { it.id == id }
