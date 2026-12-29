@@ -61,3 +61,48 @@ Do not mark the target complete while any active item remains below 50%.
 - Release metadata is read-only and opens the official page; it is not an APK installer.
 - The first-run guide, starter generator, task panel, and storage footprint changes still need physical-device UI and lifecycle testing.
 - No unrestricted shell agent, background execution guarantee, paid-service bypass, or automated publishing of user code added.
+
+## 0.5.18 follow-up milestone
+
+The following revisions supersede the 0.5.17 row estimates where listed. Other active areas retain the earlier estimate. These are scope estimates pending final CI and physical-device verification, not evidence of full acceptance.
+
+| Feature | Revised estimate | New working slice |
+|---|---:|---|
+| Performance modes | 55% | Battery Saver, Adaptive and High Performance settings; actual thread limits and thermal-aware load policy. |
+| Model import/export | 55% | User-selected, bounded streaming GGUF export, without automatic model unloading. |
+| Model library | 70% | Persistent favorites, display-only aliases, header inspection, exports and model list recommendations. |
+| Model routing | 45% | Resident/size/context recommendations; capability routing and cloud selection remain manual. |
+| Offline recovery | 55% | Explicit retry of saved unanswered message with current provider, no duplicate user message. |
+| Attachments | 55% | On-device OCR from supported saved image attachments. |
+| Screenshot/image analysis | 60% | Actual bundled text OCR and review; full visual interpretation and device tests pending. |
+| Documents and RAG | 50% | Bounded ranked term retrieval, local storage and selected multi-file excerpts; embeddings and office parsers pending. |
+| Project archives | 50% | Safe indexed-text browse/edit/save/export with confirmation; skipped files are not exported. |
+| File generation | 50% | Functional starter and edited text ZIP exports, report and chat backup exports. |
+| Coding agent | 52% | Real multi-step resident-model review, issue and screenshot diagnosis, local source edits; autonomous edit/test loop pending. |
+| Mobile IDE | 45% | Offline text editing and source ZIP export, ranked search, GitHub editor and staged changes; tabs/syntax/build tools pending. |
+| Long-running tasks | 55% | Real 5–360 minute per-run deadlines and active-time checkpoints, pause/resume/cancel, local model review; Android foreground service and broader task types pending. |
+| Repository memory | 50% | Private indexed text, ranked retrieval and evidence transfer; incremental repo-wide index and embeddings pending. |
+| Shared agent state | 50% | Saved task findings, explicit tool-result journal and saved selections, provider-independent proposal transfer. |
+| Screenshot bug fixing | 50% | Actual OCR plus reviewed diagnosis draft; no automatic verified fix claimed. |
+| Agent permissions | 55% | Persisted read-only GitHub policy enforced before network; offline request mode and manual approval preserved. |
+| Inference recovery | 30% | Retry saved unanswered message and checkpoint AI tasks; no partial token or KV recovery yet. |
+| Backups | 48% | Chat snapshot and edited indexed-text export; full encrypted incremental backups still missing. |
+| Self-healing | 50% | Explicit retries, thermal-aware load selection, validated checkpoint transitions; full device fault tests pending. |
+| Beginner/advanced modes | 45% | Guides and explicit permissions, no complete separate advanced UI mode. |
+| Progress UI | 60% | Per-run limit, active duration and saved review steps. |
+| Universal plugins | 40% | Manual MCP plus built-in local tools, OCR path and explainable tool matching; general executable adapters pending. |
+| Plugin hub | 60% | Saved tool results, matching suggestions and restored selections; plugin package install/update pending. |
+| Plugin categories | 25% | Current GitHub, text, JSON, arithmetic, OCR and MCP catalog features; many official integrations pending. |
+| MCP cross-provider tools | 45% | Direct latest assistant reply proposal transfer and private result history, still manual approval and no provider-native call adapters. |
+| Automatic plugin selection | 50% | Explainable tool recommendations and explicit selection; never auto-executes. |
+| Plugin SDK | 35% | Updated examples and documented built-in and MCP lifecycle; no third-party executable SDK. |
+| Plugin security | 50% | Offline-only remote request policy, bounded metadata recommendations and private opt-in result journal; full sandbox and audit pending. |
+| Plugin resources | 25% | Bounded local tools and on-demand result/index use; OS-level isolation not yet present. |
+| Plugin persistence/updates | 50% | Explicit saved results and saved-server tool selection restoration; update and rollback lifecycle pending. |
+| Offline plugins | 55% | Local tools, OCR and file retrieval; no arbitrary executable plugin runtime. |
+| Updater | 45% | Dedicated matching-channel official release checker requiring APK/checksum asset metadata; actual hash/signature validation and installer handoff pending. |
+| Continuous tests | 55% | New policy, backup, model advice, tool recommendations, timing, OCR sampling, release selection, editor and retry tests. |
+| Reliability tests | 45% | More transition/size/permission checks; actual process-kill, low-RAM and physical-device cases remain. |
+| Acceptance | 40% | More functional Android slices and checked CI; physical Android, eligible cloud accounts and broader integrations unverified. |
+
+**Remaining below 50%:** additional providers, Android foreground resource priority, larger models, hybrid storage benchmarks, capability routing, mobile IDE, one-click arbitrary app generation, inference recovery, full project backups, separate UI modes, universal plugin runtime/categories/SDK/resources, provider-native tool adapters, updater verification, and device reliability/acceptance. The user's all-50% goal is not complete.
