@@ -106,3 +106,17 @@ The following revisions supersede the 0.5.17 row estimates where listed. Other a
 | Acceptance | 40% | More functional Android slices and checked CI; physical Android, eligible cloud accounts and broader integrations unverified. |
 
 **Remaining below 50%:** additional providers, Android foreground resource priority, larger models, hybrid storage benchmarks, capability routing, mobile IDE, one-click arbitrary app generation, inference recovery, full project backups, separate UI modes, universal plugin runtime/categories/SDK/resources, provider-native tool adapters, updater verification, and device reliability/acceptance. The user's all-50% goal is not complete.
+
+
+## Next development branch — compatible cloud, UI modes and declarative tool SDK
+
+Not yet released. The following are implemented on the development branch and await full CI and device verification.
+
+- Additional providers: approximately 50% (generic compatible text endpoint, optional endpoint-bound encrypted token, no redirects, explicit destination disclosure or automatic fallback; provider-native non-text capabilities remain unsupported).
+- Beginner/advanced modes: approximately 55% (persistent and reversible menu modes; advanced controls remain accessible by switching back).
+- Plugin categories: approximately 50% for bounded built-in utility categories (text, arithmetic, JSON, digest, URI inspection and local pipeline recipes alongside existing MCP/GitHub/OCR). External service integrations are still limited.
+- Plugin SDK: approximately 45% (versioned, strictly allowlisted JSON recipe format, one to five local operations, no executable scripts or network access, explicit review and execution).
+- Universal plugins: approximately 45% (declarative recipes are real local tools but are not arbitrary third-party executable packages).
+- Plugin resources: approximately 35% (bounded input/step/output sizes and interruptible checks; no arbitrary code sandbox).
+
+The remaining below-50% features are unchanged unless listed above. Never regard these estimates as verified release acceptance.
