@@ -19,6 +19,7 @@ internal class McpDiscovery(
     private var session: String? = null
     private var version: String? = null
     private var discoveryDeadline = Long.MAX_VALUE
+    private val catalogBudget = 2 * 1024 * 1024
 
     private fun remainingTimeoutMillis(cap: Int): Int {
         if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("MCP request interrupted")
@@ -209,7 +210,12 @@ internal class McpDiscovery(
             val warnings = JSONArray()
             fun optionalCatalog(key: String, firstId: Int, request: (Int, String?) -> JSONObject) {
                 try {
-                    val catalog = listCatalog(key, firstId, request)
+                    val remaining = catalogBudget - output.toString().toByteArray(Charsets.UTF_8).size - 4096
+                    if (remaining <= 0) {
+                        warnings.put("$key: skipped to stay within combined catalog budget")
+                        return
+                    }
+                    val catalog = listCatalog(key, firstId, request, remaining)
                     output.put(key, catalog.getJSONArray(key))
                     if (catalog.has("nextCursor")) warnings.put("$key: additional pages not loaded")
                 } catch (e: java.io.InterruptedIOException) {
@@ -232,7 +238,7 @@ internal class McpDiscovery(
     }
 
     /** Each catalog is capped at eight pages, 256 entries and 2 MiB of serialized metadata. */
-    private fun listCatalog(key: String, firstId: Int, request: (Int, String?) -> JSONObject): JSONObject {
+    private fun listCatalog(key: String, firstId: Int, request: (Int, String?) -> JSONObject, maxBytes: Int = catalogBudget): JSONObject {
         val entries = JSONArray()
         val cursors = mutableSetOf<String>()
         var cursor: String? = null
@@ -244,7 +250,7 @@ internal class McpDiscovery(
             for (i in 0 until items.length()) {
                 val item = items.getJSONObject(i)
                 bytes += item.toString().toByteArray(Charsets.UTF_8).size
-                require(bytes <= 2 * 1024 * 1024) { "MCP catalog too large" }
+                require(bytes + entries.length() + 4096 <= maxBytes) { "MCP catalog exceeds combined memory budget" }
                 entries.put(item)
             }
             cursor = if (page.has("nextCursor") && !page.isNull("nextCursor")) {
