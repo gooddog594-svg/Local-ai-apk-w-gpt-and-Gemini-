@@ -23,7 +23,7 @@ internal object GpuLoadPolicy {
         ELIGIBLE("Eligible"),
         DISABLED("GPU disabled"),
         NO_VULKAN("Vulkan not advertised"),
-        LOW_RAM_PROFILE("Low RAM mode"),
+        LOW_RAM_PROFILE("CPU-only memory profile"),
         MODEL_SIZE("Model outside experimental 1 GiB limit"),
         INVALID_CPU_COUNT("CPU count unavailable"),
         MEMORY_PRESSURE("Android reports low memory"),
@@ -39,7 +39,7 @@ internal object GpuLoadPolicy {
         fun reject(reason: Reason) = Decision(0, reason)
         if (!buildEnabled) return reject(Reason.DISABLED)
         if (!vulkanAdvertised) return reject(Reason.NO_VULKAN)
-        if (profile == LocalMemoryProfile.LOW_RAM) return reject(Reason.LOW_RAM_PROFILE)
+        if (profile.cpuOnly) return reject(Reason.LOW_RAM_PROFILE)
         if (modelBytes !in 1..MAX_MODEL_BYTES) return reject(Reason.MODEL_SIZE)
         if (cpuCount < 1) return reject(Reason.INVALID_CPU_COUNT)
         if (budget.lowMemory) return reject(Reason.MEMORY_PRESSURE)
