@@ -7,7 +7,7 @@ import java.nio.ByteBuffer
 import java.util.zip.ZipInputStream
 
 internal data class IndexedProjectFile(val path: String, val text: String)
-internal data class ProjectSearchHit(val path: String, val line: Int, val excerpt: String)
+internal data class ProjectSearchHit(val path: String, val line: Int, val excerpt: String, val matchedTerms: List<String> = emptyList())
 internal data class ProjectIndex(val files: List<IndexedProjectFile>, val scanned: Int, val skipped: Int) {
     init {
         require(scanned in 0..ProjectIndexer.MAX_ENTRIES)
@@ -34,6 +34,30 @@ internal data class ProjectIndex(val files: List<IndexedProjectFile>, val scanne
                 ProjectSearchHit(file.path, line, file.text.substring(from, to))
             }
         }.take(20).toList()
+    }
+
+    /** Bounded term matching, not embeddings. Rank by matched terms and path relevance. */
+    fun searchRelevant(query: String): List<ProjectSearchHit> {
+        require(query.length <= 120)
+        val ignore = setOf("the", "and", "for", "to", "with", "what", "how", "where", "this", "that", "is", "in", "of")
+        val terms = Regex("[a-zA-Z0-9_]{2,}").findAll(query.lowercase(java.util.Locale.ROOT))
+            .map { it.value }.filter { it !in ignore }.distinct().take(12).toList()
+        if (terms.isEmpty()) return emptyList()
+        return files.mapNotNull { file ->
+            val matches = terms.mapNotNull { term ->
+                val at = file.text.indexOf(term, ignoreCase = true)
+                if (at < 0) null else term to at
+            }
+            if (matches.isEmpty()) return@mapNotNull null
+            val match = matches.minOf { it.second }
+            val pathMatches = matches.count { (term, _) -> file.path.contains(term, ignoreCase = true) }
+            val score = 3 * matches.size + pathMatches
+            val line = 1 + file.text.take(match).count { it == '\n' }
+            val from = (match - 100).coerceAtLeast(0)
+            val to = (match + 240).coerceAtMost(file.text.length)
+            score to ProjectSearchHit(file.path, line, file.text.substring(from, to), matches.map { it.first })
+        }.sortedWith(compareByDescending<Pair<Int, ProjectSearchHit>> { it.first }.thenBy { it.second.path })
+            .take(20).map { it.second }
     }
 
     fun report(): String = buildString {
