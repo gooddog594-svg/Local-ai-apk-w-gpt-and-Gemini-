@@ -60,6 +60,25 @@ internal data class ProjectIndex(val files: List<IndexedProjectFile>, val scanne
             .take(20).map { it.second }
     }
 
+    fun replaceText(path: String, replacement: String): ProjectIndex {
+        require(files.any { it.path == path }) { "File is not indexed" }
+        require(replacement.toByteArray(Charsets.UTF_8).size <= ProjectIndexer.MAX_TEXT_BYTES && '\u0000' !in replacement)
+        return copy(files = files.map { if (it.path == path) it.copy(text = replacement) else it })
+    }
+
+    /** Exports only the explicitly indexed text files, not skipped archive content. */
+    fun exportTextArchive(output: java.io.OutputStream) {
+        require(files.isNotEmpty())
+        java.util.zip.ZipOutputStream(output).use { zip ->
+            files.forEach { item ->
+                ProjectIndexer.validatePath(item.path)
+                zip.putNextEntry(java.util.zip.ZipEntry(item.path))
+                zip.write(item.text.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+        }
+    }
+
     fun report(): String = buildString {
         appendLine("Local project index")
         appendLine("Entries inspected: $scanned")
