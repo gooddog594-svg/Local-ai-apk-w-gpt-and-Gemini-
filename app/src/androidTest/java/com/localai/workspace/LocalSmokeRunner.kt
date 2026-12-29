@@ -72,7 +72,22 @@ class LocalSmokeRunner : Instrumentation() {
         try {
             waitForIdleSync()
             check(!activity.isFinishing)
+            runOnMainSync { check(ModelTransferService.beginReview(activity) {}) }
+            val deadline = android.os.SystemClock.elapsedRealtime() + 10000
+            var active = false
+            while (!active && android.os.SystemClock.elapsedRealtime() < deadline) {
+                runOnMainSync { active = ModelTransferService.isReviewForeground() }
+                if (!active) Thread.sleep(100)
+            }
+            check(active) { "Foreground review service did not start" }
+            runOnMainSync {
+                ModelTransferService.end()
+                check(ModelTransferService.isReviewForeground()) { "Transfer release stopped a review" }
+                ModelTransferService.endReview()
+                check(!ModelTransferService.isReviewForeground())
+            }
         } finally {
+            runOnMainSync { ModelTransferService.endAll() }
             runOnMainSync { activity.finish() }
             waitForIdleSync()
         }
