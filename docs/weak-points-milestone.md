@@ -117,6 +117,7 @@ Not yet released. The following are implemented on the development branch and aw
 - Plugin categories: approximately 50% for bounded built-in utility categories (text, arithmetic, JSON, digest, URI inspection and local pipeline recipes alongside existing MCP/GitHub/OCR). External service integrations are still limited.
 - Plugin SDK: approximately 45% (versioned, strictly allowlisted JSON recipe format, one to five local operations, no executable scripts or network access, explicit review and execution).
 - Universal plugins: approximately 45% (declarative recipes are real local tools but are not arbitrary third-party executable packages).
+- Mobile IDE: approximately 50% (bounded source change preview, exact unique-context replacement and an explicit file-excerpt AI review handoff; full build/debug features pending).
 - Updater: approximately 55% (user-selected APK streaming SHA-256 comparison and Android package/signer/version inspection; no auto-download or installation, device validation pending).
 - Plugin resources: approximately 35% (bounded input/step/output sizes and interruptible checks; no arbitrary code sandbox).
 
