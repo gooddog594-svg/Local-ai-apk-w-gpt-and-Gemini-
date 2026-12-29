@@ -17,7 +17,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Unit)? = null) {
+internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Unit)? = null, networkAllowed: Boolean = true) {
+    fun remoteClient(endpoint: String, token: String): McpDiscovery {
+        check(networkAllowed) { "Offline-only mode blocks MCP network requests" }
+        return McpDiscovery(endpoint, token)
+    }
     var raw by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf<PluginManifest?>(null) }
     var error by remember { mutableStateOf("") }
@@ -177,6 +181,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                 }
                 HorizontalDivider()
                 Text("MCP server discovery", style = MaterialTheme.typography.titleMedium)
+                if (!networkAllowed) Text("Offline-only mode: remote MCP calls are disabled; built-in tools and saved results remain available.", color = MaterialTheme.colorScheme.error)
                 Text("Connect to a trusted HTTPS server. Discovery only sends initialization and catalog listing requests. Approved read-only calls send the exact reviewed arguments to the server.")
                 OutlinedTextField(value = endpoint, onValueChange = {
                     endpoint = it.take(2048)
@@ -207,7 +212,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     enabled = !discoveryBusy, label = { Text("Optional access token") }, singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                 Text("Token is kept in memory only and cleared when switching servers.")
-                Button(enabled = !discoveryBusy && endpoint.startsWith("https://"), onClick = {
+                Button(enabled = networkAllowed && !discoveryBusy && endpoint.startsWith("https://"), onClick = {
                     val target = endpoint
                     val token = bearerToken
                     discoveryBusy = true
@@ -215,7 +220,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     discoveryError = ""
                     mcpJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                         try {
-                            discoveryResult = runInterruptible(Dispatchers.IO) { McpDiscovery(target, token).discover() }
+                            discoveryResult = runInterruptible(Dispatchers.IO) { remoteClient(target, token).discover() }
                         } catch (e: CancellationException) { throw e }
                         catch (_: Exception) { discoveryError = "Discovery failed. Check HTTPS endpoint and JSON MCP compatibility." }
                         finally { discoveryBusy = false }
@@ -281,7 +286,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             Checkbox(checked = contextApproved, enabled = !discoveryBusy, onCheckedChange = { contextApproved = it })
                             Text("I trust this server and approve this context request.")
                         }
-                        Button(enabled = contextApproved && !discoveryBusy, onClick = {
+                        Button(enabled = networkAllowed && contextApproved && !discoveryBusy, onClick = {
                             val target = endpoint
                             val token = bearerToken
                             contextApproved = false
@@ -293,7 +298,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             mcpJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                                 try {
                                     contextResult = runInterruptible(Dispatchers.IO) {
-                                        McpDiscovery(target, token).fetchReviewedContext(review)
+                                        remoteClient(target, token).fetchReviewedContext(review)
                                     }
                                 } catch (e: CancellationException) { throw e }
                                 catch (_: Exception) { discoveryError = "Context retrieval failed. Review metadata and try again if appropriate." }
@@ -368,7 +373,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                                     onCheckedChange = { trustedApproval = it })
                                 Text("I trust this server and approve exactly these arguments.")
                             }
-                            Button(enabled = trustedApproval && !discoveryBusy, onClick = {
+                            Button(enabled = networkAllowed && trustedApproval && !discoveryBusy, onClick = {
                                 val reviewed = org.json.JSONObject(reviewText)
                                 val names = selectedTools.map { tools.getJSONObject(it).getString("name") }.toSet()
                                 val proposal = McpAiProposal.fromReply(proposalText, names)
@@ -385,7 +390,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                                     mcpJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                                         try {
                                             toolResult = runInterruptible(Dispatchers.IO) {
-                                                McpDiscovery(target, token).executeReviewedReadOnly(proposal, reviewed)
+                                                remoteClient(target, token).executeReviewedReadOnly(proposal, reviewed)
                                             }
                                         } catch (e: CancellationException) { throw e }
                                         catch (_: Exception) {
