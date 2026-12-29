@@ -108,12 +108,12 @@ jobs:
           TARGET_SHA: ${{ github.sha }}
         run: |
           sha256sum -c SHA256SUMS.txt
-          if gh release view v0.5.17-preview --repo "$GH_REPO" >/dev/null 2>&1; then
+          if gh release view v0.5.18-preview --repo "$GH_REPO" >/dev/null 2>&1; then
             exit 0
           fi
-          if gh release create v0.5.17-preview Local-AI-w-GPT-and-Gemini.apk SHA256SUMS.txt --target "$TARGET_SHA" --prerelease --title "v0.5.17 Workspace tools preview" --notes "Standard unified ARM64 APK, Android API 26+. Includes persistent local AI repository review tasks, offline ZIP/text indexing, safe chat backup/restore, custom public GGUF downloads with optional checksums, Actions monitoring and issue/release browsing, offline tools, and web starter ZIP generation. These are bounded previews; no unattended background coding, archive execution, or automatic remote writes. Standard APK uses CPU inference. Release requires Android compilation, lint, unit tests, packaging checks and real Qwen2.5/Qwen3.5 CPU smoke tests. Physical Android performance remains unverified."; then
+          if gh release create v0.5.18-preview Local-AI-w-GPT-and-Gemini.apk SHA256SUMS.txt --target "$TARGET_SHA" --prerelease --title "v0.5.18 Offline workspace and recovery preview" --notes "Standard unified ARM64 APK, Android API 26+. Adds bundled Latin OCR and screenshot-diagnosis drafts, timed resumable AI review tasks, offline source editing and text ZIP export, ranked local retrieval, model recommendations/favorites/header inspection/streamed export, read-only GitHub and offline request policies, retry of unanswered messages, tool matching and result history, and a matching-channel release check. No unattended background coding, arbitrary code execution, automatic network fallback, or APK auto-install. Standard APK uses CPU inference. Release requires Android compilation, lint, unit tests, packaging checks and real Qwen2.5/Qwen3.5 CPU smoke tests. Physical Android performance remains unverified."; then
             exit 0
           fi
           # Another successful run may have published this exact version in parallel.
           # Treat only an existing release as success; other publishing failures remain failures.
-          gh release view v0.5.17-preview --repo "$GH_REPO" >/dev/null
+          gh release view v0.5.18-preview --repo "$GH_REPO" >/dev/null
