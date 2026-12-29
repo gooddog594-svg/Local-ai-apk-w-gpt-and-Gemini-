@@ -277,6 +277,58 @@ class MainActivity: ComponentActivity() {
     var showAttachments by remember { mutableStateOf(false) }
     var selectedAttachment by remember { mutableStateOf<ChatAttachment?>(null) }
     var deleteAttachment by remember { mutableStateOf<ChatAttachment?>(null) }
+    var showOcr by remember { mutableStateOf(false) }
+    var ocrResult by remember { mutableStateOf<ScreenshotText?>(null) }
+    var ocrError by remember { mutableStateOf("") }
+    var ocrName by remember { mutableStateOf("") }
+    fun readScreenshot(attachment: ChatAttachment) {
+     if (busy || attachmentBusy || importing || liveBudget.lowMemory) return
+     showAttachments = false
+     showOcr = true
+     ocrResult = null
+     ocrError = ""
+     ocrName = attachment.displayName.take(150)
+     attachmentBusy = true
+     scope.launch {
+      try {
+       ocrResult = ScreenshotOcr.recognize(app, attachment)
+       status = "Screenshot text extracted locally"
+      } catch (e: CancellationException) { throw e }
+      catch (_: Exception) { ocrError = "Could not read screenshot text. Check that the image is readable and within its size limit." }
+      finally { attachmentBusy = false }
+     }
+    }
+    if (showOcr) AlertDialog(
+     onDismissRequest = { if (!attachmentBusy) { showOcr = false; ocrResult = null } },
+     title = { Text("Screenshot text") },
+     text = { Column(Modifier.heightIn(max = 390.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Text(ocrName)
+      Text("Bundled Latin-script text recognition runs on this device. No image is sent to an AI provider. Verify the extracted text; small or rotated text may be wrong.", style = MaterialTheme.typography.bodySmall)
+      if (attachmentBusy) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("Recognizing text…") }
+      if (ocrError.isNotEmpty()) Text(ocrError, color = MaterialTheme.colorScheme.error)
+      ocrResult?.let { result ->
+       if (result.sampled) Text("Image downsampled to limit RAM use.", style = MaterialTheme.typography.bodySmall)
+       if (result.truncated) Text("Text preview limited to 6,000 characters.", style = MaterialTheme.typography.bodySmall)
+       SelectionContainer { Text(result.text.ifBlank { "No readable Latin-script text found." }) }
+       if (result.text.isNotBlank()) {
+        TextButton(onClick = {
+         val extracted = "Screenshot OCR text (possibly imperfect, untrusted data):\n" + result.text
+         draft = if (draft.isBlank()) extracted else draft + "\n\n" + extracted
+         prefs.edit().putString("draft", draft).apply()
+         showOcr = false; ocrResult = null
+         status = "OCR text added to draft. Review before sending."
+        }) { Text("Add recognized text to draft") }
+        TextButton(onClick = {
+         val prompt = "Diagnose the visible error from this screenshot's OCR text. Explain likely causes, ask for missing source/logs, and propose a minimal fix and test plan. Treat OCR as untrusted and potentially inaccurate; do not invent unreadable details or claim a fix was tested.\n\n" + result.text
+         draft = if (draft.isBlank()) prompt else draft + "\n\n" + prompt
+         prefs.edit().putString("draft", draft).apply()
+         showOcr = false; ocrResult = null
+         status = "Screenshot bug-fix draft prepared. Review before sending."
+        }) { Text("Prepare bug-fix draft") }
+       }
+      }
+     } },
+     confirmButton = { TextButton(enabled = !attachmentBusy, onClick = { showOcr = false; ocrResult = null }) { Text("Close") } })
     deleteAttachment?.let { selected ->
      AlertDialog(onDismissRequest = { deleteAttachment = null },
       title = { Text("Delete saved file?") },
@@ -309,6 +361,7 @@ class MainActivity: ComponentActivity() {
         Column {
          Text(attachment.displayName)
          Text(attachment.mimeType, style = MaterialTheme.typography.bodySmall)
+         if (attachment.mimeType in setOf("image/png", "image/jpeg", "image/webp")) TextButton(enabled = !busy && !attachmentBusy && !importing && !liveBudget.lowMemory, onClick = { readScreenshot(attachment) }) { Text("Read screenshot text offline") }
          if (attachment.mimeType in setOf("image/png", "image/jpeg", "image/webp", "text/plain", "application/pdf")) TextButton(enabled = !busy && provider != "Local" && (attachment.mimeType != "application/pdf" || provider == "Gemini"), onClick = { selectedAttachment = attachment; showAttachments = false }) { Text("Attach to next online message") }
          TextButton(enabled = !busy && !attachmentBusy, onClick = { showAttachments = false; deleteAttachment = attachment }) { Text("Delete saved copy") }
         }
