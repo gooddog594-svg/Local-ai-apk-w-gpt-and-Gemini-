@@ -35,4 +35,14 @@ internal object McpToolMatcher {
         }.sortedWith(compareByDescending<Pair<Int, RecommendedMcpTool>> { it.first }.thenBy { it.second.index })
             .take(4).map { it.second }
     }
+
+    /** Restore selection hints only; duplicate names are ambiguous and require manual selection. */
+    fun restoreSelection(names: Set<String>, tools: JSONArray): Set<Int> {
+        require(names.size <= 16)
+        val grouped = (0 until minOf(tools.length(), 128)).mapNotNull { index ->
+            val name = tools.optJSONObject(index)?.optString("name") ?: return@mapNotNull null
+            if (name in names) name to index else null
+        }.groupBy({ it.first }, { it.second })
+        return grouped.values.filter { it.size == 1 }.map { it.single() }.toSet()
+    }
 }
