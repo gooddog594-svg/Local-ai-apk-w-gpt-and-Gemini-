@@ -34,16 +34,56 @@ internal data class McpAiProposal(val name: String, val argumentsJson: String) {
             } else trimmed
             if (!raw.startsWith("{") || !raw.endsWith("}")) return null
             return try {
-                val tokenizer = org.json.JSONTokener(raw)
-                val value = tokenizer.nextValue()
-                if (value !is JSONObject || tokenizer.nextClean() != '\u0000') null
-                else parse(raw, allowedNames)
+                val value = readObject(raw)
+                val normalized = when {
+                    value.has("functionCall") -> {
+                        require(value.length() == 1)
+                        val call = value.getJSONObject("functionCall")
+                        require(call.length() == 2 && call.has("name") && call.has("args"))
+                        JSONObject().put("name", call.get("name")).put("arguments", call.getJSONObject("args"))
+                    }
+                    value.has("function") -> {
+                        require(value.keys().asSequence().all { it in setOf("type", "function", "id") })
+                        require(value.get("type") == "function")
+                        if (value.has("id")) require(value.get("id") is String)
+                        val call = value.getJSONObject("function")
+                        require(call.length() == 2)
+                        val args = call.get("arguments") as? String ?: return null
+                        JSONObject().put("name", call.get("name")).put("arguments", readObject(args))
+                    }
+                    else -> value
+                }
+                parse(normalized.toString(), allowedNames)
             } catch (_: Exception) { null }
+        }
+
+        private fun readObject(raw: String): JSONObject {
+            require(raw.toByteArray(Charsets.UTF_8).size <= 65536 && '\u0000' !in raw)
+            var depth = 0
+            var quoted = false
+            var escape = false
+            for (ch in raw) {
+                if (quoted) {
+                    if (escape) escape = false
+                    else if (ch == '\\') escape = true
+                    else if (ch == '"') quoted = false
+                } else when (ch) {
+                    '"' -> quoted = true
+                    '[', '{' -> { depth++; require(depth <= 32) }
+                    ']', '}' -> { depth--; require(depth >= 0) }
+                    '/', '#', '\'' -> error("Expected JSON")
+                }
+            }
+            require(depth == 0 && !quoted)
+            val tokenizer = org.json.JSONTokener(raw)
+            val result = tokenizer.nextValue()
+            require(result is JSONObject && tokenizer.nextClean() == '\u0000')
+            return result
         }
 
         fun parse(raw: String, allowedNames: Set<String>): McpAiProposal {
             require(raw.toByteArray(Charsets.UTF_8).size <= 64 * 1024) { "Tool proposal too large" }
-            val value = JSONObject(raw)
+            val value = readObject(raw)
             require(value.length() == 2 && value.has("name") && value.has("arguments")) { "Invalid tool proposal fields" }
             val name = value.get("name") as? String ?: throw IllegalArgumentException("Invalid tool name")
             require(name in allowedNames) { "Tool was not selected" }

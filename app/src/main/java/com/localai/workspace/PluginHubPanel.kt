@@ -362,9 +362,15 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                         if (onPrepareChat != null) TextButton(enabled = !discoveryBusy && !localToolBusy, onClick = { onPrepareChat(promptPreview) }) { Text("Add instructions to chat draft") }
                     }
                     if (!latestAssistantReply.isNullOrBlank()) TextButton(enabled = !discoveryBusy && !localToolBusy && selectedTools.isNotEmpty(), onClick = {
-                        proposalText = latestAssistantReply.orEmpty().take(65536)
+                        val reply = latestAssistantReply.orEmpty()
+                        proposalText = reply.takeIf { it.length <= 65536 }.orEmpty()
+                        discoveryError = if (reply.length > 65536) "Proposal too long. Request a smaller response." else ""
                     }) { Text("Use latest AI reply as proposal") }
-                    OutlinedTextField(enabled = !discoveryBusy && !localToolBusy, value = proposalText, onValueChange = { proposalText = it.take(65536) },
+                    Text("Paste one JSON proposal in name/arguments, OpenAI function tool call, or Gemini functionCall format. Inspect the converted arguments before approval.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(enabled = !discoveryBusy && !localToolBusy, value = proposalText, onValueChange = {
+                        proposalText = it.takeIf { value -> value.length <= 65536 }.orEmpty()
+                        discoveryError = if (it.length > 65536) "Proposal too long. Paste a smaller request." else ""
+                    },
                         label = { Text("Paste AI tool proposal") }, maxLines = 5)
                     TextButton(enabled = !discoveryBusy && !localToolBusy && selectedTools.isNotEmpty() && proposalText.isNotBlank(), onClick = {
                         try {

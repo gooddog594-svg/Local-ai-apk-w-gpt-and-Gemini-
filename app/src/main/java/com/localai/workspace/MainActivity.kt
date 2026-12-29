@@ -780,7 +780,12 @@ class MainActivity: ComponentActivity() {
           Text("%.2f GiB · %s".format(size / 1073741824.0,
            if (loaded) "Loaded in memory" else if (plan != null) "Estimated to fit" else "Insufficient available RAM"))
           if (plan != null) Text("Conservative pre-load estimate: ${plan.contextTokens} tokens · ${plan.threads} CPU threads", style = MaterialTheme.typography.bodySmall)
-          Text("RAM estimate only; actual requirements depend on the model.", style = MaterialTheme.typography.bodySmall)
+          if (!loaded && size > 0) {
+           val gap = LocalResourcePolicy.minimumShortfall(size, budget)
+           if (gap != null && gap > 0) Text("Estimated shortfall: %.1f MiB even with 256 tokens. Try a smaller GGUF.".format(gap / 1048576.0), style = MaterialTheme.typography.bodySmall)
+           if (plan != null) Text("Estimated peak %.2f GiB · usable %.2f GiB after Android reserve".format(LocalModelPlanner.estimatedBytes(size, plan.contextTokens) / 1073741824.0, budget.usableBytes / 1073741824.0), style = MaterialTheme.typography.bodySmall)
+          }
+          Text("Actual needs depend on the model. Android power saving limits CPU threads and disables GPU at load.", style = MaterialTheme.typography.bodySmall)
           TextButton(enabled = !busy && !importing && (loaded || plan != null), onClick = {
            showModels = false
            if (selectedModelName != model.name) {
@@ -1116,6 +1121,8 @@ class MainActivity: ComponentActivity() {
         status = if (modelResident) "Generating offline with loaded model…" else "Loading model and generating offline…"
         val startedAt = android.os.SystemClock.elapsedRealtime()
         val response = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+         val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) app.getSystemService(android.os.PowerManager::class.java).currentThermalStatus else 0
+         LocalResourcePolicy.checkReady(MemoryMonitor.snapshot(app).lowMemory, thermal)
          residentSession.generate(localFile, history)
         }
         val elapsedMs = android.os.SystemClock.elapsedRealtime() - startedAt

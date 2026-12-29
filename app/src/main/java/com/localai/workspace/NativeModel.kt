@@ -69,12 +69,10 @@ class NativeModel : AutoCloseable {
         val before = MemoryMonitor.snapshot(androidContext)
         val rawCpus = Runtime.getRuntime().availableProcessors()
         val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) androidContext.getSystemService(android.os.PowerManager::class.java).currentThermalStatus else 0
-        val cpus = when {
-            thermal >= 3 -> minOf(rawCpus, 2)
-            thermal >= 2 -> minOf(rawCpus, 4)
-            else -> rawCpus
-        }
-        val gpuPermitted = allowGpu && thermal < 3
+        val saving = androidContext.getSystemService(android.os.PowerManager::class.java).isPowerSaveMode
+        LocalResourcePolicy.checkReady(before.lowMemory, thermal)
+        val cpus = LocalResourcePolicy.cpuBudget(rawCpus, thermal, saving)
+        val gpuPermitted = allowGpu && thermal < 3 && !saving
         check(LocalModelPlanner.choose(file.length(), before, cpus, profile) != null) { "Insufficient available RAM for this model" }
         val decision = GpuLoadPolicy.decide(
             BuildConfig.VULKAN_ENABLED && gpuPermitted,
@@ -103,7 +101,7 @@ class NativeModel : AutoCloseable {
             }
         }
         val options = loadAdaptiveAttempt(file, androidContext, profile, before, cpus, 0)
-        backendDescription = if (BuildConfig.VULKAN_ENABLED && allowGpu && !gpuPermitted) "CPU (thermal limit at load)" else if (BuildConfig.VULKAN_ENABLED && allowGpu) "CPU (${decision.reason.description})" else "CPU"
+        backendDescription = if (BuildConfig.VULKAN_ENABLED && allowGpu && !gpuPermitted) "CPU (thermal or power saving limit at load)" else if (BuildConfig.VULKAN_ENABLED && allowGpu) "CPU (${decision.reason.description})" else "CPU"
         return options
     }
 
