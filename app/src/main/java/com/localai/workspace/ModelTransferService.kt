@@ -11,32 +11,32 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 
-/** Foreground priority for explicit file transfers, not idle local inference.
- * Transfer ownership remains with the activity; this never restarts work after process death.
+/** Foreground priority for explicit model transfers and local repository processing.
+ * Work is still owned by the activity; no automatic restart after process death.
  */
 internal class ModelTransferService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Model transfers", NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Local AI active tasks", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Local AI model transfer")
+            .setContentTitle(if (requestedOperation == REVIEW) "Local AI repository review" else "Local AI model transfer")
             .setContentText("Open Local AI to view progress or cancel")
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else startForeground(NOTIFICATION, notification)
         instance = this
-        if (!requested) finishTransfer()
+        if (requestedOperation == null) finishTransfer()
         return START_NOT_STICKY
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         val callback = timeoutCallback
-        requested = false
+        requestedOperation = null
         timeoutCallback = null
         try { callback?.invoke() } finally { finishTransfer() }
     }
@@ -54,27 +54,38 @@ internal class ModelTransferService : Service() {
     companion object {
         private const val CHANNEL = "model-transfers"
         private const val NOTIFICATION = 301
-        private var requested = false
+        private const val TRANSFER = "transfer"
+        private const val REVIEW = "review"
+        private var requestedOperation: String? = null
         private var instance: ModelTransferService? = null
         private var timeoutCallback: (() -> Unit)? = null
 
-        /** Call on the main thread from a visible user-initiated operation. */
-        fun begin(context: Context, onTimeout: () -> Unit): Boolean {
-            requested = true
+        /** Main thread only, from a visible user-initiated operation. */
+        fun begin(context: Context, onTimeout: () -> Unit): Boolean = beginOperation(context, TRANSFER, onTimeout)
+        fun beginReview(context: Context, onTimeout: () -> Unit): Boolean = beginOperation(context, REVIEW, onTimeout)
+        private fun beginOperation(context: Context, operation: String, onTimeout: () -> Unit): Boolean {
+            if (requestedOperation != null) return false
+            requestedOperation = operation
             timeoutCallback = onTimeout
             return try {
                 context.startForegroundService(Intent(context, ModelTransferService::class.java))
                 true
             } catch (_: Exception) {
-                requested = false
+                requestedOperation = null
                 timeoutCallback = null
                 false
             }
         }
 
-        /** If startup is still queued, onStartCommand will foreground then immediately stop. */
-        fun end() {
-            requested = false
+        /** A caller may release only its own operation, not another active job. */
+        fun end() = endOperation(TRANSFER)
+        fun endReview() = endOperation(REVIEW)
+        private fun endOperation(operation: String) {
+            if (requestedOperation != operation) return
+            endAll()
+        }
+        fun endAll() {
+            requestedOperation = null
             timeoutCallback = null
             instance?.finishTransfer()
         }
