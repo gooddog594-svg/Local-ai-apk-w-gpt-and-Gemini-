@@ -7,6 +7,12 @@ import org.json.JSONObject
 
 /** Local queue only. Recovery never dispatches external operations. */
 internal class TaskQueueStore(directory: File) {
+    companion object {
+        private val stores = mutableMapOf<File, TaskQueueStore>()
+        @Synchronized fun get(directory: File): TaskQueueStore =
+            stores.getOrPut(directory.canonicalFile) { TaskQueueStore(directory.canonicalFile) }
+    }
+
     private val file = AtomicFile(File(directory, "task-queue-v1.json"))
 
     @Synchronized fun load(): List<TaskCheckpoint> = read()
