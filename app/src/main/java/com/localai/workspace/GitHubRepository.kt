@@ -72,9 +72,15 @@ internal interface GitHubTransport {
 }
 
 /** Fixed HTTPS origin, no redirects or logging of headers, tokens or file content. */
-internal class GitHubHttpsTransport(private val token: String?) : GitHubTransport {
+internal fun validateGitHubOperation(method: String, networkAllowed: Boolean, writesAllowed: Boolean) {
+    require(method in listOf("GET", "PUT", "POST"))
+    check(networkAllowed) { "Offline-only mode blocks GitHub network requests" }
+    check(method == "GET" || writesAllowed) { "Read-only GitHub mode blocks remote writes" }
+}
+
+internal class GitHubHttpsTransport(private val token: String?, private val networkAllowed: Boolean = true, private val writesAllowed: Boolean = true) : GitHubTransport {
     override fun request(method: String, path: String, body: JSONObject?): String {
-        require(method in listOf("GET", "PUT", "POST"))
+        validateGitHubOperation(method, networkAllowed, writesAllowed)
         require(path.startsWith("/repos/") && !path.startsWith("//"))
         require(token == null || token.length <= 512 && token.none { it.isWhitespace() || it.isISOControl() }) {
             "Invalid GitHub token"
