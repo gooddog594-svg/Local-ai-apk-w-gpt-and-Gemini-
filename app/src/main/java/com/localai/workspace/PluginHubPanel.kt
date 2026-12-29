@@ -114,6 +114,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
     AlertDialog(onDismissRequest = { if (!executing) onClose() }, title = { Text("Plugin Hub preview") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OfflineToolsSection(onPrepareChat, available = !executing && !discoveryBusy && !importing)
                 Text("Import or paste a plugin JSON manifest to inspect its identity and requested permissions. Nothing is installed or executed.")
                 TextButton(enabled = !importing, onClick = { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text(if (importing) "Reading…" else "Import manifest file") }
                 OutlinedTextField(enabled = !importing, value = raw, onValueChange = {
