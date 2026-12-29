@@ -872,7 +872,7 @@ class MainActivity: ComponentActivity() {
     }
       fun send(retryLast: Boolean = false) {
        if (busy || importing || attachmentBusy) return
-       val body = if (retryLast) messages.lastOrNull()?.takeUnless { it.second.startsWith("AI:") }?.first ?: return else draft
+       val body = if (retryLast) lastUnansweredMessage(messages) ?: return else draft
        val source = provider
        val image = selectedAttachment
        val localFile = selectedModel
@@ -1069,7 +1069,7 @@ class MainActivity: ComponentActivity() {
         TextButton(enabled = !liveBudget.lowMemory, onClick = { preloadModel() }) { Text("Load model") }
        }
       }
-      val canRetrySaved = messages.lastOrNull()?.second?.startsWith("AI:") == false && !attachmentBusy && !busy && !importing &&
+      val canRetrySaved = lastUnansweredMessage(messages) != null && !attachmentBusy && !busy && !importing &&
        (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory))
       if (canRetrySaved) TextButton(onClick = { if (provider == "Local") send(true) else { retryOnline = true; confirmOnline = true } }) {
        Text("Retry last unanswered message with $provider")
