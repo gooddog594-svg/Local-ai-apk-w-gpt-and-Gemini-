@@ -124,7 +124,7 @@ internal fun WorkspaceTasks(
                             queue.transition(latest, latest.copy(phase = TaskPhase.FAILED))
                         queue.load()
                     }
-                    status = "Review failed or its input changed. Create a fresh retry after checking the saved workspace."
+                    status = "Review failed or its input changed. Check saved context and selected model before starting a fresh retry."
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { status = "Could not persist review failure. Reopen the app to recover." }
             } finally {
@@ -163,7 +163,7 @@ internal fun WorkspaceTasks(
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         HorizontalDivider()
                         Text(task.title, style = MaterialTheme.typography.titleSmall)
-                        Text("${task.phase.name.lowercase().replaceFirstChar { it.uppercase() }} · ${task.completedSteps} of ${WorkspaceReview.STEPS} checks")
+                        Text("${task.phase.name.lowercase().replaceFirstChar { it.uppercase() }} · ${task.completedSteps} of ${WorkspaceReview.STEPS} steps")
                         task.reviewNotes.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                         if (runningId == null && ready && !editing) {
                             when (task.phase) {
