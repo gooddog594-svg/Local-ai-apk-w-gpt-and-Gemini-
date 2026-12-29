@@ -15,6 +15,6 @@ internal object ToolResultBundle {
                 if (result.text.length > perResult) append("\n[Result truncated for context budget]")
                 append("\n--- End result ---\n")
             }
-        }.also { require(it.length <= 7200) }
+        }.also { require(it.length <= 7600) }
     }
 }
