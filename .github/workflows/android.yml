@@ -108,12 +108,12 @@ jobs:
           TARGET_SHA: ${{ github.sha }}
         run: |
           sha256sum -c SHA256SUMS.txt
-          if gh release view v0.5.16-preview --repo "$GH_REPO" >/dev/null 2>&1; then
+          if gh release view v0.5.17-preview --repo "$GH_REPO" >/dev/null 2>&1; then
             exit 0
           fi
-          if gh release create v0.5.16-preview Local-AI-w-GPT-and-Gemini.apk SHA256SUMS.txt --target "$TARGET_SHA" --prerelease --title "v0.5.16 Stable CPU preview" --notes "Standard unified ARM64 APK, Android API 26+. Includes reviewed MCP tool calls, resource and prompt catalogs and context retrieval, explicit result-to-chat drafts, plus offline inference and GitHub workspace. MCP is a preview; only trusted, server-declared read-only tools can run after manual approval. The separate Vulkan experiment is an opt-in build with GPU recovery and 4/8/16/all-layer request profiles; this standard APK uses CPU inference. Release requires Android compilation, lint, unit tests, packaging checks and real Qwen2.5/Qwen3.5 CPU smoke tests. Physical Android performance remains unverified."; then
+          if gh release create v0.5.17-preview Local-AI-w-GPT-and-Gemini.apk SHA256SUMS.txt --target "$TARGET_SHA" --prerelease --title "v0.5.17 Workspace tools preview" --notes "Standard unified ARM64 APK, Android API 26+. Includes persistent local AI repository review tasks, offline ZIP/text indexing, safe chat backup/restore, custom public GGUF downloads with optional checksums, Actions monitoring and issue/release browsing, offline tools, and web starter ZIP generation. These are bounded previews; no unattended background coding, archive execution, or automatic remote writes. Standard APK uses CPU inference. Release requires Android compilation, lint, unit tests, packaging checks and real Qwen2.5/Qwen3.5 CPU smoke tests. Physical Android performance remains unverified."; then
             exit 0
           fi
           # Another successful run may have published this exact version in parallel.
           # Treat only an existing release as success; other publishing failures remain failures.
-          gh release view v0.5.16-preview --repo "$GH_REPO" >/dev/null
+          gh release view v0.5.17-preview --repo "$GH_REPO" >/dev/null
