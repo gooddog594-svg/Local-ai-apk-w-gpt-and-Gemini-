@@ -508,6 +508,12 @@ class MainActivity: ComponentActivity() {
       kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
        residentSession.generate(model, listOf(InferenceMessage(InferenceMessage.Role.USER, prompt)))
       }
+     },
+     onPrepareResult = { result ->
+      draft = if (draft.isBlank()) result else draft + "\n\n" + result
+      prefs.edit().putString("draft", draft).apply()
+      showTasks = false
+      status = "Saved review results added to draft. Review before sending."
      })
     var showStarter by remember { mutableStateOf(false) }
     StarterProjectPanel(showStarter, { showStarter = false }) { instructions ->
