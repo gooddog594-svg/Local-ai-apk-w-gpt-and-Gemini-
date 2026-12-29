@@ -7,6 +7,7 @@ internal interface ResidentBackend : AutoCloseable {
     val backendDescription: String? get() = null
     fun load(file: File)
     fun generate(history: List<InferenceMessage>): String
+    fun generateWithProgress(history: List<InferenceMessage>, onProgress: (String) -> Unit): String = generate(history)
 }
 
 internal class AndroidResidentBackend(private val context: android.content.Context,
@@ -18,6 +19,7 @@ internal class AndroidResidentBackend(private val context: android.content.Conte
     override val backendDescription: String? get() = engine.backendDescription
     override fun load(file: File) { engine.loadAdaptive(file, context, profile, allowGpu, offload) }
     override fun generate(history: List<InferenceMessage>) = engine.generate(history)
+    override fun generateWithProgress(history: List<InferenceMessage>, onProgress: (String) -> Unit) = engine.generate(history, onProgress)
     override fun close() { engine.close() }
 }
 
@@ -37,7 +39,7 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
     @Volatile private var closed = false
 
     @Synchronized
-    fun generate(file: File, history: List<InferenceMessage>): String {
+    fun generate(file: File, history: List<InferenceMessage>, onProgress: ((String) -> Unit)? = null): String {
         check(!closed) { "Local model session closed" }
         if (Thread.currentThread().isInterrupted) throw InterruptedException("Local request cancelled")
         lastStats = null
@@ -46,7 +48,8 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
         PromptBudget.forLocalChat(history)
         ensureLoaded(file)
         try {
-            val response = checkNotNull(backend).generate(history)
+            val active = checkNotNull(backend)
+            val response = if (onProgress == null) active.generate(history) else active.generateWithProgress(history, onProgress)
             if (Thread.currentThread().isInterrupted) throw InterruptedException("Local request cancelled")
             lastStats = backend?.stats
             return response
