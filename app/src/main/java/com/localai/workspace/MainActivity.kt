@@ -832,7 +832,7 @@ class MainActivity: ComponentActivity() {
       status = "Saved review results added to draft. Review before sending."
      })
     var showStarter by remember { mutableStateOf(false) }
-    StarterProjectPanel(showStarter, { showStarter = false }) { instructions ->
+    StarterProjectPanel(showStarter, { showStarter = false }, latestAssistantReply = messages.lastOrNull { it.second.startsWith("AI:") }?.first) { instructions ->
      draft = if (draft.isBlank()) instructions else draft + "\n\n" + instructions
      prefs.edit().putString("draft", draft).apply()
      showStarter = false
