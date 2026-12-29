@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: Boolean, onSaveResult: ((String) -> Unit)? = null) {
+internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: Boolean, onSaveResult: ((String) -> Unit)? = null, onToolBusyChanged: (Boolean) -> Unit = {}) {
     var expanded by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(OfflineTool.TEXT_STATS) }
     var input by remember { mutableStateOf("") }
@@ -80,6 +80,7 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
         if (!recipeMode && selected == OfflineTool.CALCULATOR) Text("Supports +, −, × (*), ÷ (/), decimals and parentheses.", style = MaterialTheme.typography.bodySmall)
         Button(enabled = available && !busy && (if (recipeMode) recipe != null else input.isNotBlank() || selected == OfflineTool.TEXT_STATS), onClick = {
             busy = true
+            onToolBusyChanged(true)
             val tool = selected
             val arguments = input
             val selectedRecipe = if (recipeMode) recipe else null
@@ -99,7 +100,7 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
                     error = "Tool cancelled."; output = null
                     throw e
                 } catch (_: Exception) { error = "Invalid input or tool limit reached."; output = null }
-                finally { busy = false; toolJob = null }
+                finally { busy = false; toolJob = null; onToolBusyChanged(false) }
             }
         }) { Text(if (busy) "Running…" else "Run offline tool") }
         if (toolJob?.isActive == true) TextButton(onClick = { toolJob?.cancel() }) { Text("Cancel tool") }

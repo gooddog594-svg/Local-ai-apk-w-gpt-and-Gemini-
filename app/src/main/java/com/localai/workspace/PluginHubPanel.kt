@@ -105,6 +105,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
         servers = next
     }
     var discoveryBusy by remember { mutableStateOf(false) }
+    var localToolBusy by remember { mutableStateOf(false) }
     var mcpJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var discoveryResult by remember { mutableStateOf<org.json.JSONObject?>(null) }
     var discoveryError by remember { mutableStateOf("") }
@@ -159,19 +160,22 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
             }
         }
     }
-    AlertDialog(onDismissRequest = { if (!executing && !historyBusy) onClose() }, title = { Text("Plugin Hub preview") },
+    val workIdle = PluginWorkPolicy.idle(localToolBusy, discoveryBusy, importing, saving, historyBusy)
+    AlertDialog(onDismissRequest = { if (workIdle && !executing) onClose() }, title = { Text("Plugin Hub preview") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OfflineToolsSection(onPrepareChat, available = !executing && !discoveryBusy && !importing && !historyBusy,
+                OfflineToolsSection(onPrepareChat, available = workIdle && !executing,
+                    onToolBusyChanged = { localToolBusy = it },
                     onSaveResult = if (historyReady && history.size < 20) ({ text -> saveResult("Offline tool", text) }) else null)
+                if (localToolBusy) Text("Offline tool running; remote plugin operations are paused until it finishes or is cancelled.", style = MaterialTheme.typography.bodySmall)
                 Text("Import or paste a plugin JSON manifest to inspect its identity and requested permissions. Nothing is installed or executed.")
-                TextButton(enabled = !importing, onClick = { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text(if (importing) "Reading…" else "Import manifest file") }
-                OutlinedTextField(enabled = !importing, value = raw, onValueChange = {
+                TextButton(enabled = !importing && !localToolBusy && !discoveryBusy, onClick = { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text(if (importing) "Reading…" else "Import manifest file") }
+                OutlinedTextField(enabled = !importing && !localToolBusy && !discoveryBusy, value = raw, onValueChange = {
                     raw = it.take(16385)
                     preview = null
                     error = ""
                 }, label = { Text("Manifest JSON") }, modifier = Modifier.fillMaxWidth(), maxLines = 6)
-                Button(enabled = !importing && raw.isNotBlank(), onClick = {
+                Button(enabled = !importing && !localToolBusy && !discoveryBusy && raw.isNotBlank(), onClick = {
                     preview = null
                     error = ""
                     try { preview = PluginManifest.parse(raw) }
@@ -185,7 +189,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     Text("Requested permissions: " + it.descriptor.permissions.joinToString().ifEmpty { "None" })
                     Text("No permissions granted. Execution unavailable.")
                     val id = it.descriptor.id
-                    Button(enabled = storageReady && !saving && !importing, onClick = { changeSaved(id, raw) }) {
+                    Button(enabled = storageReady && !saving && !importing && !localToolBusy && !discoveryBusy, onClick = { changeSaved(id, raw) }) {
                         Text(if (saved.any { entry -> entry.descriptor.id == id }) "Replace saved metadata" else "Save metadata")
                     }
                 }
@@ -198,8 +202,8 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     bearerToken = ""
                     discoveryResult = null
                     discoveryError = ""
-                }, enabled = !discoveryBusy, label = { Text("HTTPS MCP endpoint") }, singleLine = true)
-                TextButton(enabled = !discoveryBusy && endpoint.isNotBlank() && servers.size < 16 && endpoint !in servers, onClick = {
+                }, enabled = !discoveryBusy && !localToolBusy, label = { Text("HTTPS MCP endpoint") }, singleLine = true)
+                TextButton(enabled = !discoveryBusy && !localToolBusy && endpoint.isNotBlank() && servers.size < 16 && endpoint !in servers, onClick = {
                     try {
                         McpDiscovery(endpoint)
                         saveServers(servers + endpoint)
@@ -209,20 +213,20 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                 servers.sorted().forEach { server ->
                     Text(server, style = MaterialTheme.typography.bodySmall)
                     Row {
-                        TextButton(enabled = !discoveryBusy, onClick = {
+                        TextButton(enabled = !discoveryBusy && !localToolBusy, onClick = {
                             endpoint = server
                             bearerToken = ""
                             discoveryResult = null
                             discoveryError = ""
                         }) { Text("Select") }
-                        TextButton(enabled = !discoveryBusy, onClick = { saveServers(servers - server) }) { Text("Remove") }
+                        TextButton(enabled = !discoveryBusy && !localToolBusy, onClick = { saveServers(servers - server) }) { Text("Remove") }
                     }
                 }
                 OutlinedTextField(value = bearerToken, onValueChange = { bearerToken = it.take(8192); discoveryResult = null },
-                    enabled = !discoveryBusy, label = { Text("Optional access token") }, singleLine = true,
+                    enabled = !discoveryBusy && !localToolBusy, label = { Text("Optional access token") }, singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                 Text("Token is kept in memory only and cleared when switching servers.")
-                Button(enabled = networkAllowed && !discoveryBusy && endpoint.startsWith("https://"), onClick = {
+                Button(enabled = networkAllowed && workIdle && endpoint.startsWith("https://"), onClick = {
                     val target = endpoint
                     val token = bearerToken
                     discoveryBusy = true
@@ -246,8 +250,8 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     val tools = result.getJSONArray("tools")
                     Text("Discovered tools: " + tools.length())
                     OutlinedTextField(toolGoal, { toolGoal = it.take(200); recommendations = null },
-                        label = { Text("What tool task do you need?") }, enabled = !discoveryBusy, maxLines = 2)
-                    TextButton(enabled = !discoveryBusy && toolGoal.isNotBlank(), onClick = {
+                        label = { Text("What tool task do you need?") }, enabled = !discoveryBusy && !localToolBusy, maxLines = 2)
+                    TextButton(enabled = !discoveryBusy && !localToolBusy && toolGoal.isNotBlank(), onClick = {
                         recommendations = McpToolMatcher.recommend(toolGoal, tools)
                     }) { Text("Recommend matching tools") }
                     recommendations?.let { choices ->
@@ -255,7 +259,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                         else {
                             choices.forEach { choice -> Text("${choice.name} · matched: ${choice.matchedTerms.joinToString()}", style = MaterialTheme.typography.bodySmall) }
                             Text("Recommendations use untrusted server metadata; nothing is executed or approved.", style = MaterialTheme.typography.bodySmall)
-                            TextButton(enabled = !discoveryBusy, onClick = { selectedTools = choices.map { it.index }.toSet() }) { Text("Select recommended tools for review") }
+                            TextButton(enabled = !discoveryBusy && !localToolBusy, onClick = { selectedTools = choices.map { it.index }.toSet() }) { Text("Select recommended tools for review") }
                         }
                     }
                     val selectContext: (String, org.json.JSONObject) -> Unit = { kind, item ->
@@ -266,17 +270,17 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                         contextResult = null
                         discoveryError = ""
                     }
-                    McpCatalogPreview(result, "resources", "Resources", "uri", !discoveryBusy, selectContext)
+                    McpCatalogPreview(result, "resources", "Resources", "uri", !discoveryBusy && !localToolBusy, selectContext)
                     McpCatalogPreview(result, "resourceTemplates", "Resource templates", "uriTemplate")
-                    McpCatalogPreview(result, "prompts", "Prompts", enabled = !discoveryBusy, onSelect = selectContext)
+                    McpCatalogPreview(result, "prompts", "Prompts", enabled = !discoveryBusy && !localToolBusy, onSelect = selectContext)
                     contextItem?.let { item ->
                         Text("Selected context: " + item.optString("name").take(128), style = MaterialTheme.typography.titleSmall)
                         if (contextKind == "prompts") OutlinedTextField(
-                            enabled = !discoveryBusy, value = contextArgs,
+                            enabled = !discoveryBusy && !localToolBusy, value = contextArgs,
                             onValueChange = { contextArgs = it.take(8192) },
                             label = { Text("Prompt arguments (JSON object of strings)") }, maxLines = 4
                         )
-                        TextButton(enabled = !discoveryBusy, onClick = {
+                        TextButton(enabled = !discoveryBusy && !localToolBusy, onClick = {
                             try {
                                 contextResult = null
                                 contextApproved = false
@@ -294,10 +298,10 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             Text(review.preview(), style = MaterialTheme.typography.bodySmall)
                         }
                         Row {
-                            Checkbox(checked = contextApproved, enabled = !discoveryBusy, onCheckedChange = { contextApproved = it })
+                            Checkbox(checked = contextApproved, enabled = !discoveryBusy && !localToolBusy, onCheckedChange = { contextApproved = it })
                             Text("I trust this server and approve this context request.")
                         }
-                        Button(enabled = networkAllowed && contextApproved && !discoveryBusy, onClick = {
+                        Button(enabled = networkAllowed && workIdle && contextApproved, onClick = {
                             val target = endpoint
                             val token = bearerToken
                             contextApproved = false
@@ -326,8 +330,8 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             Text(output.text.ifBlank { "(No text returned)" }, style = MaterialTheme.typography.bodySmall)
                         }
                         if (output.omitted) Text("Some content was omitted or truncated.")
-                        TextButton(enabled = !discoveryBusy && historyReady && !historyBusy && history.size < 20 && output.text.isNotBlank(), onClick = { saveResult("MCP context", output.text) }) { Text("Save context privately") }
-                        if (onPrepareChat != null) TextButton(enabled = !discoveryBusy, onClick = { onPrepareChat(output.chatDraft()) }) {
+                        TextButton(enabled = !discoveryBusy && !localToolBusy && historyReady && !historyBusy && history.size < 20 && output.text.isNotBlank(), onClick = { saveResult("MCP context", output.text) }) { Text("Save context privately") }
+                        if (onPrepareChat != null) TextButton(enabled = !discoveryBusy && !localToolBusy, onClick = { onPrepareChat(output.chatDraft()) }) {
                             Text("Add context to chat draft")
                         }
                     }
@@ -337,14 +341,14 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     for (i in 0 until tools.length()) {
                         val tool = tools.optJSONObject(i) ?: continue
                         Row {
-                            Checkbox(checked = i in selectedTools, enabled = !discoveryBusy && (i in selectedTools || selectedTools.size < 16),
+                            Checkbox(checked = i in selectedTools, enabled = !discoveryBusy && !localToolBusy && (i in selectedTools || selectedTools.size < 16),
                                 onCheckedChange = { checked -> selectedTools = if (checked) selectedTools + i else selectedTools - i })
                             Text(tool.optString("name").take(128))
                         }
                         Text(tool.optString("description").take(500), style = MaterialTheme.typography.bodySmall)
                     }
                     if (result.has("nextCursor")) Text("Discovery reached the page limit; more tools may exist.")
-                    Button(enabled = !discoveryBusy && selectedTools.isNotEmpty(), onClick = {
+                    Button(enabled = !discoveryBusy && !localToolBusy && selectedTools.isNotEmpty(), onClick = {
                         try {
                             promptPreview = McpAiProposal.instruction(selectedTools.sorted().map { tools.getJSONObject(it) })
                             if (endpoint in servers) serverPrefs.edit().putString("last_tool_endpoint", endpoint)
@@ -355,14 +359,14 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     if (promptPreview.isNotEmpty()) {
                         Text("Review only. Nothing is sent to an AI provider.")
                         Text(promptPreview, style = MaterialTheme.typography.bodySmall)
-                        if (onPrepareChat != null) TextButton(enabled = !discoveryBusy, onClick = { onPrepareChat(promptPreview) }) { Text("Add instructions to chat draft") }
+                        if (onPrepareChat != null) TextButton(enabled = !discoveryBusy && !localToolBusy, onClick = { onPrepareChat(promptPreview) }) { Text("Add instructions to chat draft") }
                     }
-                    if (!latestAssistantReply.isNullOrBlank()) TextButton(enabled = !discoveryBusy && selectedTools.isNotEmpty(), onClick = {
+                    if (!latestAssistantReply.isNullOrBlank()) TextButton(enabled = !discoveryBusy && !localToolBusy && selectedTools.isNotEmpty(), onClick = {
                         proposalText = latestAssistantReply.orEmpty().take(65536)
                     }) { Text("Use latest AI reply as proposal") }
-                    OutlinedTextField(enabled = !discoveryBusy, value = proposalText, onValueChange = { proposalText = it.take(65536) },
+                    OutlinedTextField(enabled = !discoveryBusy && !localToolBusy, value = proposalText, onValueChange = { proposalText = it.take(65536) },
                         label = { Text("Paste AI tool proposal") }, maxLines = 5)
-                    TextButton(enabled = !discoveryBusy && selectedTools.isNotEmpty() && proposalText.isNotBlank(), onClick = {
+                    TextButton(enabled = !discoveryBusy && !localToolBusy && selectedTools.isNotEmpty() && proposalText.isNotBlank(), onClick = {
                         try {
                             val names = selectedTools.map { tools.getJSONObject(it).getString("name") }.toSet()
                             val proposal = McpAiProposal.fromReply(proposalText, names)
@@ -385,11 +389,11 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                         if (eligible) {
                             Text("Preview supports only server-declared read-only, non-destructive, closed-world tools. These hints are not a guarantee. Only approve a server and arguments you trust; do not send secrets.")
                             Row {
-                                Checkbox(checked = trustedApproval, enabled = !discoveryBusy,
+                                Checkbox(checked = trustedApproval, enabled = !discoveryBusy && !localToolBusy,
                                     onCheckedChange = { trustedApproval = it })
                                 Text("I trust this server and approve exactly these arguments.")
                             }
-                            Button(enabled = networkAllowed && trustedApproval && !discoveryBusy, onClick = {
+                            Button(enabled = networkAllowed && workIdle && trustedApproval, onClick = {
                                 val reviewed = org.json.JSONObject(reviewText)
                                 val names = selectedTools.map { tools.getJSONObject(it).getString("name") }.toSet()
                                 val proposal = McpAiProposal.fromReply(proposalText, names)
@@ -427,8 +431,8 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             Text(output.text.ifBlank { "(No text returned)" }, style = MaterialTheme.typography.bodySmall)
                         }
                         if (output.omitted) Text("Some content was omitted or truncated.")
-                        TextButton(enabled = !discoveryBusy && historyReady && !historyBusy && history.size < 20 && output.text.isNotBlank(), onClick = { saveResult("MCP tool", output.text) }) { Text("Save result privately") }
-                        if (onPrepareChat != null) TextButton(enabled = !discoveryBusy, onClick = {
+                        TextButton(enabled = !discoveryBusy && !localToolBusy && historyReady && !historyBusy && history.size < 20 && output.text.isNotBlank(), onClick = { saveResult("MCP tool", output.text) }) { Text("Save result privately") }
+                        if (onPrepareChat != null) TextButton(enabled = !discoveryBusy && !localToolBusy, onClick = {
                             onPrepareChat(output.chatDraft())
                         }) { Text("Add result to chat draft") }
                     }
@@ -442,20 +446,20 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                 if (showHistory) history.asReversed().forEach { item ->
                     Text(item.kind)
                     Text(item.text.take(300), style = MaterialTheme.typography.bodySmall)
-                    if (onPrepareChat != null) TextButton(enabled = !historyBusy && !discoveryBusy, onClick = {
+                    if (onPrepareChat != null) TextButton(enabled = !historyBusy && !discoveryBusy && !localToolBusy, onClick = {
                         onPrepareChat("Saved tool result (${item.kind}, untrusted data):\n" + item.text)
                     }) { Text("Add saved result to draft") }
-                    TextButton(enabled = !historyBusy && !discoveryBusy, onClick = { removeResult(item.id) }) { Text("Remove saved result") }
+                    TextButton(enabled = !historyBusy && !discoveryBusy && !localToolBusy, onClick = { removeResult(item.id) }) { Text("Remove saved result") }
                 }
                 HorizontalDivider()
                 Text("Saved plugin metadata (${saved.size}/32)")
                 saved.forEach { entry ->
                     Text(entry.descriptor.displayName + " · " + entry.version)
                     Text("Requested: " + entry.descriptor.permissions.joinToString().ifEmpty { "None" })
-                    TextButton(enabled = storageReady && !saving, onClick = { changeSaved(entry.descriptor.id, null) }) { Text("Remove metadata") }
+                    TextButton(enabled = storageReady && !saving && !localToolBusy && !discoveryBusy, onClick = { changeSaved(entry.descriptor.id, null) }) { Text("Remove metadata") }
                 }
             }
-        }, confirmButton = { TextButton(enabled = !executing && !historyBusy, onClick = onClose) { Text("Close") } })
+        }, confirmButton = { TextButton(enabled = workIdle && !executing, onClick = onClose) { Text("Close") } })
 }
 
 /** Metadata only; URI strings are displayed, never opened or fetched automatically. */

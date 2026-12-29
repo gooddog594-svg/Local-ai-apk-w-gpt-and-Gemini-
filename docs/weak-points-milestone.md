@@ -153,3 +153,9 @@ Development changes; CI and physical device verification are tracked separately.
 
 - One-click app creation: prepare an explicit provider-neutral source generation request from a project name/description, then review the latest AI response as four bounded text files with fixed safe paths. Each source file is readable in the review panel; all four must be marked reviewed before exporting a real ZIP. No source execution, testing, publishing or APK generation is performed. This complements the two working templates (approximately 45%).
 - Unit tests cover actual ZIP export, missing/duplicate/traversing paths, oversized content, trailing text and overly nested JSON. Model output quality and device UI remain unverified.
+
+### Plugin resource coordination
+
+- Local built-in tool execution and remote MCP operations now share a UI execution lane. While a local tool runs, discovery and reviewed remote calls cannot start; while remote operations run, offline tool execution is unavailable. The Plugin Hub remains open until a running local/remote operation finishes or is cancelled, preventing ordinary dismissal from immediately starting inference while plugin work is active. Existing explicit permission reviews and timeout controls are preserved. This is cooperative UI scheduling, not OS sandboxing or hard resource isolation (approximately 50%).
+
+- The shared idle policy is unit-tested across all 32 combinations of the five busy flags; Android interaction tests remain pending.
