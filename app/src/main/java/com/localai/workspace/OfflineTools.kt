@@ -1,0 +1,112 @@
+package com.localai.workspace
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
+
+internal enum class OfflineTool(val label: String) {
+    TEXT_STATS("Text statistics"), JSON_FORMAT("JSON format"), CALCULATOR("Calculator")
+}
+
+/** Built-in deterministic tools only: no network, shell, filesystem or model access. */
+internal object OfflineTools {
+    const val INPUT_LIMIT = 16384
+    fun run(tool: OfflineTool, input: String): String {
+        require(input.length <= INPUT_LIMIT && '\u0000' !in input) { "Input exceeds limit or contains unsupported characters" }
+        return when (tool) {
+            OfflineTool.TEXT_STATS -> {
+                val words = Regex("\\S+").findAll(input).count()
+                val lines = if (input.isEmpty()) 0 else input.count { it == '\n' } + 1
+                "Characters (UTF-16): ${input.length}\nUTF-8 bytes: ${input.toByteArray(Charsets.UTF_8).size}\nWords: $words\nLines: $lines"
+            }
+            OfflineTool.JSON_FORMAT -> formatJson(input)
+            OfflineTool.CALCULATOR -> {
+                require(input.length <= 160) { "Expression too long" }
+                Arithmetic(input).evaluate().toString()
+            }
+        }
+    }
+
+    private fun formatJson(input: String): String {
+        var quoted = false
+        var escaped = false
+        var depth = 0
+        input.forEach { c ->
+            if (quoted) {
+                if (escaped) escaped = false
+                else if (c == '\\') escaped = true
+                else if (c == '"') quoted = false
+            } else when (c) {
+                '"' -> quoted = true
+                '{', '[' -> { require(++depth <= 32) { "JSON nesting limit exceeded" } }
+                '}', ']' -> { require(--depth >= 0) }
+                '\'' -> error("Use double-quoted JSON strings")
+            }
+        }
+        require(!quoted && depth == 0)
+        val tokener = JSONTokener(input)
+        val value = tokener.nextValue()
+        require(tokener.nextClean() == '\u0000') { "Unexpected trailing JSON content" }
+        val formatted = when (value) {
+            is JSONObject -> value.toString(2)
+            is JSONArray -> value.toString(2)
+            else -> error("Enter a JSON object or array")
+        }
+        require(formatted.length <= 8192) { "Formatted result exceeds 8,192 characters" }
+        return formatted
+    }
+
+    private class Arithmetic(private val source: String) {
+        private var pos = 0
+        fun evaluate(): Double {
+            val value = expression(0)
+            space()
+            require(pos == source.length) { "Unexpected characters" }
+            return finite(value)
+        }
+        private fun finite(value: Double): Double {
+            require(value.isFinite()) { "Result is not finite" }
+            return value
+        }
+        private fun space() { while (pos < source.length && source[pos].isWhitespace()) pos++ }
+        private fun take(c: Char): Boolean {
+            space()
+            return if (pos < source.length && source[pos] == c) { pos++; true } else false
+        }
+        private fun expression(depth: Int): Double {
+            var result = term(depth)
+            while (true) result = when {
+                take('+') -> finite(result + term(depth))
+                take('-') -> finite(result - term(depth))
+                else -> return result
+            }
+        }
+        private fun term(depth: Int): Double {
+            var result = factor(depth)
+            while (true) result = when {
+                take('*') -> finite(result * factor(depth))
+                take('/') -> {
+                    val divisor = factor(depth)
+                    require(divisor != 0.0) { "Division by zero" }
+                    finite(result / divisor)
+                }
+                else -> return result
+            }
+        }
+        private fun factor(depth: Int): Double {
+            require(depth <= 20) { "Expression nesting limit exceeded" }
+            if (take('+')) return factor(depth + 1)
+            if (take('-')) return -factor(depth + 1)
+            if (take('(')) {
+                val result = expression(depth + 1)
+                require(take(')')) { "Missing closing parenthesis" }
+                return result
+            }
+            space()
+            val start = pos
+            while (pos < source.length && (source[pos] in '0'..'9' || source[pos] == '.')) pos++
+            require(pos > start) { "Expected a number" }
+            return finite(requireNotNull(source.substring(start, pos).toDoubleOrNull()) { "Invalid number" })
+        }
+    }
+}
