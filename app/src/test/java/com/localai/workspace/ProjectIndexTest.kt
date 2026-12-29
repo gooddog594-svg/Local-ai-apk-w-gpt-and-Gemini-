@@ -57,4 +57,14 @@ class ProjectIndexTest {
     fun rejectsInvalidUtf8Text() {
         ProjectIndexer.text(ByteArrayInputStream(byteArrayOf(0xC3.toByte(), 0x28)))
     }
+
+    @Test fun ranksMultipleRelevantTermsAndReportsEvidence() {
+        val index = ProjectIndexer.zip(zip("src/cache.kt" to "cache entries and retry logic",
+            "notes.md" to "cache notes", "misc.txt" to "other"))
+        val hits = index.searchRelevant("How cache retry works")
+        assertEquals(listOf("src/cache.kt", "notes.md"), hits.map { it.path })
+        assertEquals(listOf("cache", "retry"), hits.first().matchedTerms)
+        assertTrue(hits.first().excerpt.contains("retry"))
+        assertTrue(index.searchRelevant("the and").isEmpty())
+    }
 }
