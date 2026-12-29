@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun StarterProjectPanel(visible: Boolean, onClose: () -> Unit, onPrepareChat: (String) -> Unit) {
+internal fun StarterProjectPanel(visible: Boolean, onClose: () -> Unit, latestAssistantReply: String? = null, onPrepareChat: (String) -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf("") }
@@ -24,6 +24,9 @@ internal fun StarterProjectPanel(visible: Boolean, onClose: () -> Unit, onPrepar
     var goal by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf<List<StarterFile>?>(null) }
     var pendingExport by remember { mutableStateOf<List<StarterFile>?>(null) }
+    var aiPreview by remember { mutableStateOf<List<StarterFile>?>(null) }
+    var selectedFile by remember { mutableStateOf<String?>(null) }
+    var aiExport by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
 
@@ -35,7 +38,9 @@ internal fun StarterProjectPanel(visible: Boolean, onClose: () -> Unit, onPrepar
             scope.launch {
                 try {
                     withContext(Dispatchers.IO) {
-                        requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { StarterProject.writeZip(files, it) }
+                        requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use {
+                            if (aiExport) AiSourceProject.writeZip(files, it) else StarterProject.writeZip(files, it)
+                        }
                     }
                     status = "Source project ZIP exported"
                 } catch (e: CancellationException) { throw e }
@@ -64,7 +69,7 @@ internal fun StarterProjectPanel(visible: Boolean, onClose: () -> Unit, onPrepar
                 }) { Text("Generate source project") }
                 preview?.let { files ->
                     files.forEach { Text("${it.path} · ${it.content.toByteArray(Charsets.UTF_8).size} bytes") }
-                    TextButton(enabled = !busy, onClick = { pendingExport = files; export.launch("local-ai-starter.zip") }) { Text("Export project ZIP") }
+                    TextButton(enabled = !busy, onClick = { aiExport = false; pendingExport = files; export.launch("local-ai-starter.zip") }) { Text("Export project ZIP") }
                 }
                 HorizontalDivider()
                 Text("Plan customised features with AI")
@@ -72,6 +77,33 @@ internal fun StarterProjectPanel(visible: Boolean, onClose: () -> Unit, onPrepar
                 TextButton(enabled = !busy && title.isNotBlank() && goal.isNotBlank(), onClick = {
                     onPrepareChat("Plan a small offline-first web project named '${title.trim()}', based on a ${kind.label} starter. Requirements: $goal\nReturn a file-by-file implementation plan, test checklist, and suggested changes. Do not claim any build or test was run. Do not request credentials.")
                 }) { Text("Prepare AI project plan") }
+                TextButton(enabled = !busy && title.isNotBlank() && goal.isNotBlank(), onClick = {
+                    onPrepareChat("Generate a small source-only project named '${title.trim()}' for this requirement: $goal. Return one JSON object with version 1 and files, each containing path and content strings. Use at most 16 relative text files, each at most 32 KiB, total at most 128 KiB. No credentials, binaries, executable workflows, or automatic publishing. Output only JSON. Do not claim it is built or tested.")
+                }) { Text("Ask AI for a custom source project") }
+                TextButton(enabled = !busy && !latestAssistantReply.isNullOrBlank(), onClick = {
+                    try {
+                        aiPreview = AiSourceProject.parse(latestAssistantReply.orEmpty())
+                        selectedFile = null
+                        status = "AI source validated for path and size only. Review code; it has not been built or executed."
+                    } catch (_: Exception) {
+                        aiPreview = null
+                        status = "Latest AI response is not a supported bounded source project."
+                    }
+                }) { Text("Review latest AI-generated project") }
+                aiPreview?.let { files ->
+                    files.forEach { file ->
+                        TextButton(enabled = !busy, onClick = { selectedFile = if (selectedFile == file.path) null else file.path }) {
+                            Text("${file.path} · ${file.content.toByteArray(Charsets.UTF_8).size} bytes")
+                        }
+                        if (selectedFile == file.path) {
+                            androidx.compose.foundation.text.selection.SelectionContainer { Text(file.content, style = MaterialTheme.typography.bodySmall) }
+                        }
+                    }
+                    TextButton(enabled = !busy, onClick = {
+                        aiExport = true; pendingExport = files; export.launch("local-ai-custom-source.zip")
+                    }) { Text("Export reviewed AI source ZIP") }
+                    TextButton(enabled = !busy, onClick = { aiPreview = null; selectedFile = null }) { Text("Discard AI project preview") }
+                }
                 if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
             }
         },
