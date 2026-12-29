@@ -44,4 +44,22 @@ class TaskTransitionTest {
         first.validateSuccessor(finished.copy(reviewNotes = listOf("first", "two", "three", "four")))
         finished.validateSuccessor(finished.copy(phase = TaskPhase.COMPLETED))
     }
+
+    @Test fun timedTaskPreservesLimitAndElapsedOnRecovery() {
+        val timed = queued.copy(maxRunMinutes = 90)
+        val active = timed.copy(phase = TaskPhase.RUNNING, activeMillis = 1500)
+        timed.validateSuccessor(active)
+        assertEquals(90, active.recovered().maxRunMinutes)
+        assertEquals(1500L, active.recovered().activeMillis)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsDurationRollback() {
+        running.copy(activeMillis = 1000).validateSuccessor(running.copy(activeMillis = 999))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsChangingStoredRunLimit() {
+        running.copy(maxRunMinutes = 15).validateSuccessor(running.copy(maxRunMinutes = 90))
+    }
 }
