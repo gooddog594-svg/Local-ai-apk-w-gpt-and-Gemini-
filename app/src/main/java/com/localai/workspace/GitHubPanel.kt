@@ -15,6 +15,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -25,7 +28,8 @@ internal fun GitHubPanel(
     contextFiles: List<GitHubFile>, onContextFiles: suspend (List<GitHubFile>) -> Unit,
     cacheError: String?, onClearWorkspace: suspend () -> Unit,
     savedReview: GitHubReviewBranch?, savedPullRequest: GitHubPullRequest?,
-    onPublished: suspend (GitHubReviewBranch) -> Unit, onPullRequest: suspend (GitHubPullRequest) -> Unit
+    onPublished: suspend (GitHubReviewBranch) -> Unit, onPullRequest: suspend (GitHubPullRequest) -> Unit,
+    onPrepareDiagnosis: (String) -> Unit
 ) {
     val context = LocalContext.current.applicationContext
     val prefs = remember { context.getSharedPreferences("github_workspace", Context.MODE_PRIVATE) }
@@ -75,6 +79,7 @@ internal fun GitHubPanel(
     var selectedPrFile by remember { mutableStateOf<GitHubPrFile?>(null) }
     var selectedRun by remember { mutableStateOf<GitHubRunInfo?>(null) }
     var jobs by remember { mutableStateOf<List<GitHubJobInfo>?>(null) }
+    var watchJob by remember { mutableStateOf<Job?>(null) }
     var confirmMerge by remember { mutableStateOf(false) }
     var confirmRetry by remember { mutableStateOf(false) }
     var confirmPr by remember { mutableStateOf(false) }
@@ -97,6 +102,35 @@ internal fun GitHubPanel(
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { status = e.message ?: "GitHub request failed" }
             finally { busy = false }
+        }
+    }
+    fun watchRun(selected: GitHubTarget, run: GitHubRunInfo) {
+        if (busy || watchJob != null) return
+        val credential = token
+        busy = true
+        watchJob = scope.launch {
+            try {
+                val client = api(credential)
+                var completed = false
+                for (attempt in 1..12) {
+                    val latest = runInterruptible(Dispatchers.IO) { client.workflowRun(selected, run.id) }
+                    selectedRun = latest
+                    runs = runs?.map { if (it.id == latest.id) latest else it }
+                    status = "Watching run #${run.id} · ${latest.conclusion ?: latest.status} · check $attempt/12"
+                    if (latest.status == "completed") {
+                        jobs = runInterruptible(Dispatchers.IO) { client.workflowJobs(selected, latest.id) }
+                        status = "Run #${latest.id} completed · ${latest.conclusion ?: latest.status}"
+                        completed = true
+                        break
+                    }
+                    if (attempt < 12) delay(15000)
+                }
+                if (!completed) status = "Monitoring limit reached. Run may still be active; watch again or refresh."
+            } catch (e: CancellationException) {
+                status = "Stopped watching; the remote workflow was not cancelled."
+                throw e
+            } catch (e: Exception) { status = e.message ?: "Could not refresh workflow" }
+            finally { busy = false; watchJob = null }
         }
     }
     fun rememberTarget(value: GitHubTarget) {
@@ -672,6 +706,25 @@ internal fun GitHubPanel(
                                     Text(if (run.conclusion == "cancelled") "Retry workflow" else "Retry failed jobs")
                                 }
                             }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(enabled = !busy, onClick = {
+                                val credential = token
+                                request {
+                                    val latest = withContext(Dispatchers.IO) { api(credential).workflowRun(selected, run.id) }
+                                    selectedRun = latest
+                                    runs = runs?.map { if (it.id == latest.id) latest else it }
+                                    jobs = withContext(Dispatchers.IO) { api(credential).workflowJobs(selected, latest.id) }
+                                    status = "Run refreshed · ${latest.conclusion ?: latest.status}"
+                                }
+                            }) { Text("Refresh run") }
+                            if (watchJob != null) TextButton(onClick = { watchJob?.cancel() }) { Text("Stop watching") }
+                            else if (run.status != "completed") TextButton(enabled = !busy, onClick = { watchRun(selected, run) }) { Text("Watch run") }
+                        }
+                        if (run.status == "completed" && run.conclusion != "success" && jobs != null) {
+                            TextButton(enabled = !busy && !dirty, onClick = {
+                                onPrepareDiagnosis(githubWorkflowDiagnosisDraft(selected, run, jobs.orEmpty()))
+                            }) { Text("Prepare AI diagnosis") }
                         }
                         jobs?.let { items ->
                             Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
