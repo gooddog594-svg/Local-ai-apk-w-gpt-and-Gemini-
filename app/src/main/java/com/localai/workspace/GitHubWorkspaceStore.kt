@@ -88,6 +88,10 @@ internal class GitHubWorkspaceStore(directory: File) {
             GitHubWorkspaceCodec.decode(out.toByteArray())
         }
     }
+    @Synchronized fun stageStarter(target: GitHubTarget, folder: String, files: List<StarterFile>) {
+        save(stageStarterFiles(load(), target, folder, files))
+    }
+
     @Synchronized fun save(snapshot: GitHubWorkspaceSnapshot) {
         val bytes = GitHubWorkspaceCodec.encode(snapshot)
         val stream = file.startWrite()

@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun StarterProjectPanel(visible: Boolean, onClose: () -> Unit, latestAssistantReply: String?, onPrepareChat: (String) -> Unit) {
+internal fun StarterProjectPanel(visible: Boolean, onClose: () -> Unit, latestAssistantReply: String?, workspace: GitHubWorkspaceStore, onPrepareChat: (String) -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf("") }
@@ -28,6 +28,10 @@ internal fun StarterProjectPanel(visible: Boolean, onClose: () -> Unit, latestAs
     var selectedFile by remember { mutableStateOf<StarterFile?>(null) }
     var pendingExport by remember { mutableStateOf<List<StarterFile>?>(null) }
     var status by remember { mutableStateOf("") }
+    var stagePreview by remember { mutableStateOf<List<StarterFile>?>(null) }
+    var repository by remember { mutableStateOf("") }
+    var branch by remember { mutableStateOf("main") }
+    var folder by remember { mutableStateOf("web-app") }
     var busy by remember { mutableStateOf(false) }
 
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -73,6 +77,10 @@ internal fun StarterProjectPanel(visible: Boolean, onClose: () -> Unit, latestAs
                         }
                     }
                     TextButton(enabled = !busy && (!aiPreview || reviewedFiles.size == files.size), onClick = { pendingExport = files; export.launch("local-ai-starter.zip") }) { Text("Export project ZIP") }
+                    TextButton(enabled = !busy && reviewedFiles.size == files.size, onClick = { stagePreview = files }) {
+                        Text("Stage reviewed files for GitHub")
+                    }
+                    if (reviewedFiles.size < files.size) Text("Review each file to enable GitHub staging.", style = MaterialTheme.typography.bodySmall)
                 }
                 HorizontalDivider()
                 Text("Plan customised features with AI")
@@ -101,6 +109,32 @@ internal fun StarterProjectPanel(visible: Boolean, onClose: () -> Unit, latestAs
         },
         confirmButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Close") } }
     )
+    if (visible) stagePreview?.let { files ->
+        val target = runCatching { GitHubTarget(repository.trim(), branch.trim()) }.getOrNull()
+        val prefix = folder.trim()
+        AlertDialog(onDismissRequest = { stagePreview = null }, title = { Text("Stage four new files locally?") },
+            text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                OutlinedTextField(repository, { repository = it.take(201) }, label = { Text("Owner/repository") }, singleLine = true)
+                OutlinedTextField(branch, { branch = it.take(200) }, label = { Text("Source branch") }, singleLine = true)
+                OutlinedTextField(folder, { folder = it.take(80) }, label = { Text("New folder name") }, singleLine = true)
+                files.forEach { Text("$prefix/${it.path}") }
+                Text("Saved on this device only. Open GitHub repository and check staged revisions before publishing. Existing staged paths cannot be replaced here.")
+            } },
+            confirmButton = { TextButton(enabled = target != null && validStarterFolder(prefix), onClick = {
+                val selected = target ?: return@TextButton
+                stagePreview = null
+                busy = true
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { workspace.stageStarter(selected, prefix, files) }
+                        status = "Four files staged locally. Open GitHub repository to check revisions."
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { status = "Staging failed. Check saved workspace, repository, branch, folder and the eight-file limit." }
+                    finally { busy = false }
+                }
+            }) { Text("Stage locally") } },
+            dismissButton = { TextButton(onClick = { stagePreview = null }) { Text("Cancel") } })
+    }
     if (visible) selectedFile?.let { file ->
         AlertDialog(onDismissRequest = { selectedFile = null }, title = { Text(file.path) },
             text = { Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
