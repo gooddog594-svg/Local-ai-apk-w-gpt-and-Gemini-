@@ -285,10 +285,9 @@ public:
 };
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL
-Java_com_localai_workspace_NativeModel_generateNative(
-    JNIEnv *env, jobject, jlong modelHandle, jlong contextHandle,
-    jintArray roleArray, jobjectArray bodyArray, jint maxOutput, jint contextLimit, jlongArray metrics) {
+static jbyteArray generate_impl(
+    JNIEnv *env, jlong modelHandle, jlong contextHandle,
+    jintArray roleArray, jobjectArray bodyArray, jint maxOutput, jint contextLimit, jlongArray metrics, jobject progress) {
     try {
         if (!modelHandle || !contextHandle || !roleArray || !bodyArray ||
             maxOutput < 1 || maxOutput > 2048 || contextLimit < 256 || contextLimit > 32768)
@@ -407,6 +406,14 @@ Java_com_localai_workspace_NativeModel_generateNative(
         jlong firstToken = -1;
         jlong generated = 0;
         std::string output;
+        jmethodID progressMethod = nullptr;
+        if (progress) {
+            auto cls = env->GetObjectClass(progress);
+            if (!cls) return nullptr;
+            progressMethod = env->GetMethodID(cls, "onProgress", "([B)V");
+            env->DeleteLocalRef(cls);
+            if (!progressMethod || env->ExceptionCheck()) return nullptr;
+        }
         for (int i = 0; i < maxOutput; ++i) {
             interrupt.check();
             auto token = llama_sampler_sample(sampler.get(), ctx, -1);
@@ -423,6 +430,15 @@ Java_com_localai_workspace_NativeModel_generateNative(
             ++generated;
             output.append(piece.data(), size);
             if (output.size() > 262144) throw std::runtime_error("Model output exceeds size limit");
+            // Bounded periodic snapshots; no callback for the ordinary host/native path.
+            if (progressMethod && generated % 16 == 0 && !output.empty()) {
+                auto snapshot = env->NewByteArray(output.size());
+                if (!snapshot) return nullptr;
+                env->SetByteArrayRegion(snapshot, 0, output.size(), reinterpret_cast<const jbyte *>(output.data()));
+                if (!env->ExceptionCheck()) env->CallVoidMethod(progress, progressMethod, snapshot);
+                env->DeleteLocalRef(snapshot);
+                if (env->ExceptionCheck()) return nullptr;
+            }
             if (i + 1 < maxOutput && llama_decode(ctx, llama_batch_get_one(&token, 1)) != 0)
                 throw std::runtime_error("Token generation failed");
         }
@@ -449,4 +465,18 @@ Java_com_localai_workspace_NativeModel_generateNative(
         fail(env, "Native generation failed");
         return nullptr;
     }
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_localai_workspace_NativeModel_generateNative(
+    JNIEnv *env, jobject, jlong modelHandle, jlong contextHandle,
+    jintArray roleArray, jobjectArray bodyArray, jint maxOutput, jint contextLimit, jlongArray metrics) {
+    return generate_impl(env, modelHandle, contextHandle, roleArray, bodyArray, maxOutput, contextLimit, metrics, nullptr);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_localai_workspace_NativeModel_generateNativeWithProgress(
+    JNIEnv *env, jobject, jlong modelHandle, jlong contextHandle,
+    jintArray roleArray, jobjectArray bodyArray, jint maxOutput, jint contextLimit, jlongArray metrics, jobject progress) {
+    return generate_impl(env, modelHandle, contextHandle, roleArray, bodyArray, maxOutput, contextLimit, metrics, progress);
 }
