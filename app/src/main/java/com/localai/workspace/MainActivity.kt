@@ -37,6 +37,17 @@ class ChatStore(context: Context): SQLiteOpenHelper(context, "workspace.db", nul
  override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) { error("Migration required") }
  fun save(body: String, provider: String) { writableDatabase.execSQL("INSERT INTO messages(body,provider) VALUES(?,?)", arrayOf(body,provider)) }
  fun load(): List<Pair<String,String>> = readableDatabase.rawQuery("SELECT body,provider FROM messages ORDER BY id",null).use { c -> buildList { while(c.moveToNext()) add(c.getString(0) to c.getString(1)) } }
+ internal fun restoreBackup(backup: List<Pair<String,String>>): List<Pair<String,String>> {
+  val db = writableDatabase
+  db.beginTransaction()
+  try {
+   val current = load()
+   val missing = ChatBackup.missingSuffix(current, backup)
+   missing.forEach { (body, source) -> db.execSQL("INSERT INTO messages(body,provider) VALUES(?,?)", arrayOf(body,source)) }
+   db.setTransactionSuccessful()
+   return current + missing
+  } finally { db.endTransaction() }
+ }
 }
 
 class MainActivity: ComponentActivity() {
@@ -455,6 +466,8 @@ class MainActivity: ComponentActivity() {
     val taskQueue = remember { TaskQueueStore(app.noBackupFilesDir) }
     var showTasks by remember { mutableStateOf(false) }
     WorkspaceTasks(showTasks, { showTasks = false }, taskQueue, githubStore)
+    var showBackup by remember { mutableStateOf(false) }
+    ChatBackupPanel(showBackup, { showBackup = false }, store) { restored -> messages = restored; status = "Chat backup restored" }
     var showProjectIndex by remember { mutableStateOf(false) }
     ProjectIndexPanel(showProjectIndex, { showProjectIndex = false }) { excerpt ->
      draft = if (draft.isBlank()) excerpt else draft + "\n\n" + excerpt
@@ -630,6 +643,7 @@ class MainActivity: ComponentActivity() {
            TextButton(enabled = !busy && !importing, onClick = { showTasks = true }) { Text("Workspace tasks") }
            TextButton(enabled = !busy && !importing, onClick = { showProjectIndex = true }) { Text("Project files") }
           }
+          TextButton(enabled = !busy && !importing, onClick = { showBackup = true }) { Text("Chat backup") }
          Text("RAM: %.1f GiB available / %.1f GiB".format(liveBudget.availableBytes / 1073741824.0, memory.totalMem / 1073741824.0),
           style = MaterialTheme.typography.bodySmall)
          if (liveBudget.lowMemory) Text("Android reports low memory.", color = MaterialTheme.colorScheme.error)
