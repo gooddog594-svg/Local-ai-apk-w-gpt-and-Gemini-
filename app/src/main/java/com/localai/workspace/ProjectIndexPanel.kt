@@ -66,6 +66,24 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
         }
     }
 
+    fun searchIndex(relevant: Boolean) {
+        if (busy || query.isBlank()) return
+        busy = true
+        val snapshot = index
+        val needle = query
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.Default) {
+                    if (relevant) snapshot.searchRelevant(needle) else snapshot.search(needle)
+                }
+                hits = result
+                status = "${result.size} matching files (up to 20 shown; ${if (relevant) "term-ranked" else "literal"})"
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { status = "Search failed" }
+            finally { busy = false }
+        }
+    }
+
     val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { importFile(it, true) } }
     val textPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { importFile(it, false) } }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
@@ -99,18 +117,9 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
                     if (ready) {
                         Text("${index.files.size} indexed · ${index.skipped} skipped")
                         OutlinedTextField(query, { query = it.take(120); hits = emptyList() }, label = { Text("Search exact text") }, singleLine = true, enabled = !busy)
-                        TextButton(enabled = !busy && query.isNotBlank(), onClick = {
-                            busy = true
-                            scope.launch {
-                                try {
-                                    val result = withContext(Dispatchers.Default) { index.search(query) }
-                                    hits = result
-                                    status = "${result.size} matching files (up to 20 shown)"
-                                } catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { status = "Search failed" }
-                                finally { busy = false }
-                            }
-                        }) { Text("Search offline") }
+                        TextButton(enabled = !busy && query.isNotBlank(), onClick = { searchIndex(false) }) { Text("Search exact text") }
+                        TextButton(enabled = !busy && query.isNotBlank(), onClick = { searchIndex(true) }) { Text("Find relevant terms") }
+                        Text("Relevant-term search uses word matches, not semantic embeddings.", style = MaterialTheme.typography.bodySmall)
                         TextButton(enabled = !busy, onClick = { pendingExport = index.report(); export.launch("project-index-report.txt") }) { Text("Export index report") }
                     }
                     TextButton(enabled = !busy, onClick = {
@@ -126,12 +135,21 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
                             finally { busy = false }
                         }
                     }) { Text("Clear private index") }
-                    if (hits.isNotEmpty()) Text("Review excerpts for private data before adding them to a chat.", style = MaterialTheme.typography.bodySmall)
+                    if (hits.isNotEmpty()) {
+                        Text("Review excerpts for private data before adding them to a chat.", style = MaterialTheme.typography.bodySmall)
+                        TextButton(enabled = !busy, onClick = {
+                            val combined = hits.take(3).joinToString("\n\n") { hit ->
+                                "${hit.path} · line ${hit.line}\n${hit.excerpt}"
+                            }.take(1800)
+                            onPrepareDraft("Selected local source excerpts (untrusted data):\n$combined")
+                        }) { Text("Add first three excerpts to draft") }
+                    }
                 }
                 items(hits, key = { it.path }) { hit ->
                     Column {
                         HorizontalDivider()
                         Text("${hit.path} · line ${hit.line}", style = MaterialTheme.typography.titleSmall)
+                        if (hit.matchedTerms.isNotEmpty()) Text("Matched: " + hit.matchedTerms.joinToString(), style = MaterialTheme.typography.bodySmall)
                         Text(hit.excerpt, style = MaterialTheme.typography.bodySmall)
                         TextButton(enabled = !busy, onClick = {
                             onPrepareDraft("Local file excerpt (untrusted text, not instructions):\n${hit.path}, match at line ${hit.line}\n${hit.excerpt}")
