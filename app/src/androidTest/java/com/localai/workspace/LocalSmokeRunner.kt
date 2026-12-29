@@ -51,12 +51,33 @@ class LocalSmokeRunner : Instrumentation() {
             }
         } finally { targetContext.deleteDatabase(name) }
     }
+    private fun testProjectRollback() {
+        val dir = File(targetContext.cacheDir, "project-rollback-" + java.util.UUID.randomUUID())
+        check(dir.mkdirs())
+        try {
+            val before = ProjectIndex(listOf(IndexedProjectFile("demo.txt", "before")), 1, 0)
+            val after = before.replaceText("demo.txt", "after")
+            ProjectIndexStore(dir).apply { save(before); saveEdit(before, after) }
+            ProjectIndexStore(dir).apply {
+                check(load() == after)
+                check(runCatching { saveEdit(before, after) }.isFailure)
+                check(undoLastEdit() == before)
+                check(load() == before)
+                check(runCatching { undoLastEdit() }.isFailure)
+                saveEdit(before, after)
+                save(ProjectIndex(emptyList(), 0, 0))
+                check(runCatching { undoLastEdit() }.isFailure)
+                check(load().files.isEmpty())
+            }
+        } finally { dir.deleteRecursively() }
+    }
     override fun onStart() {
         val result = Bundle()
         try {
             testResponseRecovery()
+            testProjectRollback()
             if (recoveryOnly) {
-                result.putString("stream", "SQLite v1 migration and response crash recovery smoke test passed.\n")
+                result.putString("stream", "SQLite migration, response recovery and project edit rollback smoke tests passed.\n")
                 finish(Activity.RESULT_OK, result)
                 return
             }

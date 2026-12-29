@@ -134,3 +134,8 @@ Development changes; CI and physical device verification are tracked separately.
 - Plugin resources: bounded built-in work has a cooperative five-second timeout and cancellation, and reports measured elapsed milliseconds and input/output character counts. This does not guarantee hard CPU/memory isolation (approximately 45%).
 - Backups: reject restores while a completed response is pending; existing encrypted chat export remains. Full project/settings/model backups and incremental history remain unfinished.
 - Reliability: extend SQLite migration/recovery smoke test to reject checkpoint overwrite, new sends and conflicting restores, and confirm exactly-once recovery. Extend route unit tests to assert advice and send policy match. Android instrumentation must still be executed on a compatible device, not merely compiled.
+
+### Indexed-project edit rollback
+
+- Backups: one pre-edit snapshot is written atomically before saving a changed indexed file. SHA-256 binds it to the exact resulting revision and checks the decoded prior content. Explicit Undo last saved text edit restores it once; new imports and explicit clearing remove the old rollback. Original files, credentials, and model weights are not backed up. This is one-step private indexed-text rollback, not full-project incremental backup (approximately 52%).
+- Device smoke runner covers a reopened store, stale revision refusal, exact restoration, repeat-undo refusal and clearing the rollback with the index. Execution on an Android device is still required.

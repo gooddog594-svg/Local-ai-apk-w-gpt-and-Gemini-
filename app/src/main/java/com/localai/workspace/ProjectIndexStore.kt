@@ -9,11 +9,12 @@ import org.json.JSONObject
 /** A bounded private index. Original archive/document remains with its provider. */
 internal class ProjectIndexStore(directory: File) {
     private val file = AtomicFile(File(directory, "project-index-v1.json"))
+    private val undo = AtomicFile(File(directory, "project-index-undo-v1.json"))
     private val maxBytes = 12 * 1024 * 1024
 
-    @Synchronized fun load(): ProjectIndex {
-        if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return ProjectIndex(emptyList(), 0, 0)
-        val bytes = file.openRead().use { input ->
+    private fun exists(target: AtomicFile): Boolean = target.baseFile.exists() || File(target.baseFile.path + ".bak").exists()
+
+    private fun readBytes(target: AtomicFile): ByteArray = target.openRead().use { input ->
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
             while (true) {
@@ -24,7 +25,8 @@ internal class ProjectIndexStore(directory: File) {
             }
             out.toByteArray()
         }
-        val root = JSONObject(Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString())
+
+    private fun decode(root: JSONObject): ProjectIndex {
         require(root.getInt("version") == 1)
         val list = root.getJSONArray("files")
         require(list.length() <= ProjectIndexer.MAX_FILES)
@@ -34,14 +36,59 @@ internal class ProjectIndexStore(directory: File) {
         }, root.getInt("scanned"), root.getInt("skipped"))
     }
 
-    @Synchronized fun save(index: ProjectIndex) {
+    private fun encode(index: ProjectIndex): JSONObject {
         val entries = JSONArray()
         index.files.forEach { entries.put(JSONObject().put("path", it.path).put("text", it.text)) }
-        val bytes = JSONObject().put("version", 1).put("files", entries)
-            .put("scanned", index.scanned).put("skipped", index.skipped).toString().toByteArray(Charsets.UTF_8)
-        require(bytes.size <= maxBytes)
-        val stream = file.startWrite()
-        try { stream.write(bytes); file.finishWrite(stream) }
-        catch (e: Exception) { file.failWrite(stream); throw e }
+        return JSONObject().put("version", 1).put("files", entries)
+            .put("scanned", index.scanned).put("skipped", index.skipped)
+    }
+
+    private fun parse(bytes: ByteArray): JSONObject =
+        JSONObject(Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString())
+
+    private fun bytes(value: JSONObject): ByteArray = value.toString().toByteArray(Charsets.UTF_8).also { require(it.size <= maxBytes) }
+
+    private fun write(target: AtomicFile, data: ByteArray) {
+        require(data.size <= maxBytes)
+        val stream = target.startWrite()
+        try { stream.write(data); target.finishWrite(stream) }
+        catch (e: Exception) { target.failWrite(stream); throw e }
+    }
+
+    private fun digest(data: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(data).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    @Synchronized fun load(): ProjectIndex =
+        if (exists(file)) decode(parse(readBytes(file))) else ProjectIndex(emptyList(), 0, 0)
+
+    @Synchronized fun save(index: ProjectIndex) {
+        write(file, bytes(encode(index)))
+        // A new import is a separate project, not an editable revision of the old index.
+        undo.delete()
+    }
+
+    /** Save the previous revision first. The rollback is valid only for this exact new revision. */
+    @Synchronized fun saveEdit(expected: ProjectIndex, next: ProjectIndex) {
+        require(expected != next && load() == expected) { "Index changed; reopen before saving" }
+        require(expected.files.map { it.path } == next.files.map { it.path } && expected.scanned == next.scanned && expected.skipped == next.skipped)
+        val nextBytes = bytes(encode(next))
+        val previous = encode(expected)
+        val previousDigest = digest(bytes(previous))
+        previous.put("undoForSha256", digest(nextBytes)).put("previousSha256", previousDigest)
+        write(undo, bytes(previous))
+        write(file, nextBytes)
+    }
+
+    /** Retain the current revision unless the saved rollback matches it exactly. */
+    @Synchronized fun undoLastEdit(): ProjectIndex {
+        require(exists(undo) && exists(file)) { "No saved edit rollback" }
+        val previous = parse(readBytes(undo))
+        require(previous.getString("undoForSha256") == digest(readBytes(file))) { "Index has changed since this rollback was saved" }
+        val restored = decode(previous)
+        val restoredBytes = bytes(encode(restored))
+        require(previous.getString("previousSha256") == digest(restoredBytes)) { "Saved rollback failed its integrity check" }
+        write(file, restoredBytes)
+        undo.delete()
+        return restored
     }
 }

@@ -42,6 +42,7 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
     var confirmDiscardEdit by remember { mutableStateOf(false) }
     var replacementImport by remember { mutableStateOf<Boolean?>(null) }
     var confirmClearIndex by remember { mutableStateOf(false) }
+    var confirmUndoEdit by remember { mutableStateOf(false) }
 
     LaunchedEffect(store, visible, busy) {
         if (!visible) {
@@ -175,6 +176,7 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
                             TextButton(enabled = !busy, onClick = { pendingArchive = index; archiveExport.launch("indexed-project-text.zip") }) { Text("Export indexed text ZIP") }
                         }
                     }
+                    TextButton(enabled = ready && !busy, onClick = { confirmUndoEdit = true }) { Text("Undo last saved text edit") }
                     TextButton(enabled = !busy, onClick = { confirmClearIndex = true }) { Text("Clear private index") }
                     if (hits.isNotEmpty()) {
                         Text("Review excerpts for private data before adding them to a chat.", style = MaterialTheme.typography.bodySmall)
@@ -211,8 +213,22 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
             confirmButton = { TextButton(onClick = { replacementImport = null; chooseImport(archive) }) { Text("Choose replacement") } },
             dismissButton = { TextButton(onClick = { replacementImport = null }) { Text("Cancel") } })
     }
+    if (visible && confirmUndoEdit) AlertDialog(onDismissRequest = { confirmUndoEdit = false }, title = { Text("Undo last saved text edit?") },
+        text = { Text("Restore the previous indexed revision if it matches the current revision. This discards the last saved edit; export first if you need to keep it.") },
+        confirmButton = { TextButton(onClick = {
+            confirmUndoEdit = false; busy = true
+            scope.launch {
+                try {
+                    index = withContext(Dispatchers.IO) { store.undoLastEdit() }
+                    hits = emptyList(); status = "Previous indexed revision restored."
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { status = "No matching edit rollback available; current index unchanged." }
+                finally { busy = false }
+            }
+        }) { Text("Restore previous revision") } },
+        dismissButton = { TextButton(onClick = { confirmUndoEdit = false }) { Text("Cancel") } })
     if (visible && confirmClearIndex) AlertDialog(onDismissRequest = { confirmClearIndex = false }, title = { Text("Clear saved index and edits?") },
-        text = { Text("This removes the derived local index, including saved text edits. Original documents will remain unchanged.") },
+        text = { Text("This removes the derived local index, including saved text edits and its one-step rollback. Original documents will remain unchanged.") },
         confirmButton = { TextButton(onClick = { confirmClearIndex = false; clearIndex() }) { Text("Clear index") } },
         dismissButton = { TextButton(onClick = { confirmClearIndex = false }) { Text("Cancel") } })
 
@@ -262,8 +278,9 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
                 busy = true
                 scope.launch {
                     try {
-                        val next = index.replaceText(path, editor)
-                        withContext(Dispatchers.IO) { store.save(next) }
+                        val before = index
+                        val next = before.replaceText(path, editor)
+                        withContext(Dispatchers.IO) { store.saveEdit(before, next) }
                         index = next; hits = emptyList(); selectedPath = null; editor = ""
                         status = "Indexed text edit saved"
                     } catch (e: CancellationException) { throw e }
