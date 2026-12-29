@@ -32,9 +32,49 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 
-class ChatStore(context: Context): SQLiteOpenHelper(context, "workspace.db", null, 1) {
- override fun onCreate(db: SQLiteDatabase) { db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY, body TEXT NOT NULL, provider TEXT NOT NULL)") }
- override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) { error("Migration required") }
+class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLiteOpenHelper(context, databaseName, null, 2) {
+ override fun onCreate(db: SQLiteDatabase) {
+  db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY, body TEXT NOT NULL, provider TEXT NOT NULL)")
+  createResponseCheckpoint(db)
+ }
+ override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+  if (oldVersion == 1 && newVersion == 2) createResponseCheckpoint(db)
+  else error("Migration required")
+ }
+ private fun createResponseCheckpoint(db: SQLiteDatabase) {
+  db.execSQL("CREATE TABLE response_checkpoint(slot INTEGER PRIMARY KEY CHECK(slot=1), user_id INTEGER NOT NULL, body TEXT NOT NULL, provider TEXT NOT NULL)")
+ }
+ private fun lastUserId(db: SQLiteDatabase): Long? = db.rawQuery("SELECT id,provider FROM messages ORDER BY id DESC LIMIT 1", null).use {
+  if (it.moveToFirst() && !it.getString(1).startsWith("AI:")) it.getLong(0) else null
+ }
+ internal fun requestAnchor(): Long = checkNotNull(lastUserId(readableDatabase)) { "No unanswered user message" }
+ internal fun stageResponse(anchor: Long, body: String, provider: String) {
+  require(provider in setOf("AI:Local", "AI:Gemini", "AI:OpenAI", "AI:Compatible"))
+  require(body.isNotBlank() && body.toByteArray(Charsets.UTF_8).size <= 4 * 1024 * 1024) { "Response exceeds checkpoint limit" }
+  val db = writableDatabase
+  db.beginTransaction()
+  try {
+   check(lastUserId(db) == anchor) { "Conversation changed while generating" }
+   db.execSQL("INSERT OR REPLACE INTO response_checkpoint(slot,user_id,body,provider) VALUES(1,?,?,?)", arrayOf(anchor,body,provider))
+   db.setTransactionSuccessful()
+  } finally { db.endTransaction() }
+ }
+ /** Append a fully generated response once. A crash before commit leaves the checkpoint intact. */
+ internal fun recoverResponse(): Boolean {
+  val db = writableDatabase
+  db.beginTransaction()
+  try {
+   val pending = db.rawQuery("SELECT user_id,body,provider FROM response_checkpoint WHERE slot=1", null).use {
+    if (it.moveToFirst()) Triple(it.getLong(0), it.getString(1), it.getString(2)) else null
+   }
+   if (pending == null) { db.setTransactionSuccessful(); return false }
+   check(lastUserId(db) == pending.first) { "Saved response conflicts with the current conversation" }
+   db.execSQL("INSERT INTO messages(body,provider) VALUES(?,?)", arrayOf(pending.second,pending.third))
+   db.execSQL("DELETE FROM response_checkpoint WHERE slot=1")
+   db.setTransactionSuccessful()
+   return true
+  } finally { db.endTransaction() }
+ }
  fun save(body: String, provider: String) { writableDatabase.execSQL("INSERT INTO messages(body,provider) VALUES(?,?)", arrayOf(body,provider)) }
  fun load(): List<Pair<String,String>> = readableDatabase.rawQuery("SELECT body,provider FROM messages ORDER BY id",null).use { c -> buildList { while(c.moveToNext()) add(c.getString(0) to c.getString(1)) } }
  internal fun restoreBackup(backup: List<Pair<String,String>>): List<Pair<String,String>> {
@@ -486,10 +526,12 @@ class MainActivity: ComponentActivity() {
       importJob = scope.launch {
        try {
         val imported = kotlinx.coroutines.runInterruptible(Dispatchers.IO) { library.importModel(uri) }
-        models = withContext(Dispatchers.IO) { residentSession.unload(); library.list() }
-        selectedModelName = imported.name
-        prefs.edit().putString("local_model", imported.name).apply()
-        status = "Model imported and selected"
+        models = withContext(Dispatchers.IO) { library.list() }
+        if (models.none { it.name == selectedModelName }) {
+         selectedModelName = imported.name
+         prefs.edit().putString("local_model", imported.name).apply()
+         status = "Model imported and selected"
+        } else status = "Model imported into library; current selection retained"
        } catch (e: CancellationException) { throw e }
        catch (e: Exception) { status = "Import failed: ${e.message ?: "Unknown error"}" }
        finally { residentPath = residentSession.loadedPath; importing = false }
@@ -502,7 +544,20 @@ class MainActivity: ComponentActivity() {
      } catch (e: CancellationException) { throw e }
      catch (e: Exception) { status = "Could not restore model library" }
     }
-    LaunchedEffect(Unit) { try { messages = withContext(Dispatchers.IO) { store.load() }; status = if (recoveredGpu) "GPU disabled after an interrupted operation · CPU mode is available. Re-enable Vulkan in Options to retry." else "Saved workspace loaded" } catch(e: Exception) { status = "Could not load: ${e.message}" } finally { busy = false } }
+    LaunchedEffect(Unit) { try {
+     val recovered = withContext(Dispatchers.IO) {
+      val recovery = runCatching { store.recoverResponse() }
+      store.load() to recovery
+     }
+     messages = recovered.first
+     status = when {
+      recovered.second.isFailure -> "Saved response recovery refused: conversation or database changed."
+      recovered.second.getOrDefault(false) -> "Recovered a completed reply without regenerating."
+      recoveredGpu -> "GPU disabled after an interrupted operation · CPU mode is available. Re-enable Vulkan in Options to retry."
+      else -> "Saved workspace loaded"
+     }
+    } catch(e: CancellationException) { throw e }
+    catch(e: Exception) { status = "Could not load: ${e.message}" } finally { busy = false } }
     var downloadEntry by remember { mutableStateOf<CatalogModel?>(null) }
     var downloadFilename by remember { mutableStateOf("") }
     var downloadPercent by remember { mutableStateOf<Int?>(null) }
@@ -603,10 +658,12 @@ class MainActivity: ComponentActivity() {
            }
           }
          }
-         models = withContext(Dispatchers.IO) { residentSession.unload(); library.list() }
-         selectedModelName = imported.name
-         prefs.edit().putString("local_model", imported.name).apply()
-         status = "Model downloaded and selected"
+         models = withContext(Dispatchers.IO) { library.list() }
+         if (models.none { it.name == selectedModelName }) {
+          selectedModelName = imported.name
+          prefs.edit().putString("local_model", imported.name).apply()
+          status = "Model downloaded and selected"
+         } else status = "Model downloaded into library; current selection retained"
         } catch (e: CancellationException) { status = "Download cancelled"; throw e }
         catch (e: Exception) { status = "Download failed: ${e.message ?: "Unknown error"}" }
         finally { residentPath = residentSession.loadedPath; importing = false; downloadPercent = null }
@@ -947,6 +1004,7 @@ class MainActivity: ComponentActivity() {
          draft = ""; prefs.edit().remove("draft").apply()
          status = "Message saved locally"
         } else status = "Retrying saved message with $source; no duplicate user message added"
+        val anchor = withContext(Dispatchers.IO) { store.requestAnchor() }
        if (source == "Local") {
         check(BuildConfig.NATIVE_ENABLED) { "Local engine not included in this APK" }
         checkNotNull(localFile) { "Select an imported GGUF first" }
@@ -961,7 +1019,7 @@ class MainActivity: ComponentActivity() {
          residentSession.generate(localFile, history)
         }
         val elapsedMs = android.os.SystemClock.elapsedRealtime() - startedAt
-        withContext(Dispatchers.IO) { store.save(response, "AI:Local") }
+        withContext(Dispatchers.IO) { store.stageResponse(anchor, response, "AI:Local"); check(store.recoverResponse()) }
         messages = messages + (response to "AI:Local")
         val loadMs = residentSession.lastLoadMillis
         val loadLabel = if (loadMs == null) "model reused" else "load %.2f s".format(loadMs / 1000.0)
@@ -986,7 +1044,7 @@ class MainActivity: ComponentActivity() {
          OfficialCloudProvider(selected) { key }.generate(CloudRequest(model, history, listOfNotNull(image))).collect { answer.append(it) }
          answer.toString()
         }
-        withContext(Dispatchers.IO) { store.save(response, "AI:$source") }
+        withContext(Dispatchers.IO) { store.stageResponse(anchor, response, "AI:$source"); check(store.recoverResponse()) }
         messages = messages + (response to "AI:$source")
         selectedAttachment = null
         status = "Response saved locally"
