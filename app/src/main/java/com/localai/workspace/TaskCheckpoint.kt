@@ -14,7 +14,8 @@ internal data class TaskCheckpoint(val id: String, val title: String, val phase:
         require(completedSteps >= 0)
         require(reviewFingerprint == null || reviewFingerprint.matches(Regex("[0-9a-f]{64}")))
         require(reviewNotes.size <= 4 && reviewNotes.all { it.length <= 500 })
-        require(reviewNotes.isEmpty() || (reviewFingerprint != null && completedSteps == reviewNotes.size))
+        require(reviewFingerprint != null || reviewNotes.isEmpty())
+        require(reviewFingerprint == null || completedSteps == reviewNotes.size)
     }
     fun recovered() = if (phase == TaskPhase.RUNNING) copy(phase = TaskPhase.INTERRUPTED) else this
 }
