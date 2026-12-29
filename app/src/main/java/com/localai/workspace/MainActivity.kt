@@ -206,6 +206,7 @@ class MainActivity: ComponentActivity() {
     var allowVulkan by remember { mutableStateOf(prefs.getBoolean("experimental_vulkan", false)) }
     var gpuOffload by remember { mutableStateOf(GpuOffloadProfile.fromSaved(prefs.getString("gpu_offload_profile", null))) }
     var showMemoryOptions by remember { mutableStateOf(false) }
+    var showAppRelease by remember { mutableStateOf(false) }
     var cleanupReport by remember { mutableStateOf<String?>(null) }
     var liveBudget by remember { mutableStateOf(MemoryMonitor.snapshot(applicationContext)) }
     LaunchedEffect(Unit) {
@@ -781,11 +782,13 @@ class MainActivity: ComponentActivity() {
      onProjectFiles = { dismissSetup(); showProjectIndex = true },
      onTasks = { dismissSetup(); showTasks = true },
      onClose = { dismissSetup() })
+    if (showAppRelease) AppReleasePanel(networkAllowed = !offlineOnly, onClose = { showAppRelease = false })
     if (showMemoryOptions) AlertDialog(
      onDismissRequest = { if (!busy) showMemoryOptions = false },
-     title = { Text("Options · Local inference") },
+     title = { Text("Options") },
      text = {
       Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+       TextButton(enabled = !busy && !importing, onClick = { showMemoryOptions = false; showAppRelease = true }) { Text("Check app releases") }
        Text("Network and agent permissions", style = MaterialTheme.typography.titleMedium)
        Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Offline-only request mode", modifier = Modifier.weight(1f))
