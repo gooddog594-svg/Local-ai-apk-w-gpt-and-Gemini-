@@ -59,6 +59,43 @@ class LocalSmokeRunner : Instrumentation() {
             }
         } finally { targetContext.deleteDatabase(name) }
     }
+    private fun testV2Migration() {
+        val name = "recovery-v2-" + java.util.UUID.randomUUID() + ".db"
+        try {
+            targetContext.openOrCreateDatabase(name, 0, null).use { db ->
+                db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY, body TEXT NOT NULL, provider TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE response_checkpoint(slot INTEGER PRIMARY KEY CHECK(slot=1), user_id INTEGER NOT NULL, body TEXT NOT NULL, provider TEXT NOT NULL)")
+                db.execSQL("INSERT INTO messages(id,body,provider) VALUES(1,'Saved question','Local')")
+                db.execSQL("INSERT INTO response_checkpoint(slot,user_id,body,provider) VALUES(1,1,'Saved answer','AI:Local')")
+                db.version = 2
+            }
+            ChatStore(targetContext, name).use { store ->
+                check(store.recoverResponse())
+                check(store.load() == listOf("Saved question" to "Local", "Saved answer" to "AI:Local"))
+                store.save("Next", "Local")
+                store.stagePartialResponse(store.requestAnchor(), "New fragment")
+                check(store.loadPartialResponse()?.text == "New fragment")
+            }
+        } finally { targetContext.deleteDatabase(name) }
+    }
+
+    private fun testRepositoryBackup() {
+        val directory = File(targetContext.cacheDir, "repository-smoke-" + java.util.UUID.randomUUID()).apply { mkdirs() }
+        val secret = "repository instrumentation".toCharArray()
+        try {
+            val file = GitHubFile(GitHubTarget("example/repository", "main"), "README.md", WorkspaceReview.gitBlobHash("old"), "old")
+            val snapshot = GitHubWorkspaceSnapshot(listOf(GitHubStagedFile(file, "new")), listOf(file))
+            val encoded = EncryptedGitHubBackup.encode(snapshot, secret)
+            val decoded = EncryptedGitHubBackup.decode(java.io.ByteArrayInputStream(encoded), secret)
+            val storage = GitHubWorkspaceStore(directory)
+            storage.restoreBackup(decoded)
+            check(storage.load() == snapshot)
+            storage.restoreBackup(decoded)
+            check(runCatching { storage.restoreBackup(GitHubWorkspaceSnapshot()) }.isFailure)
+            check(storage.load() == snapshot)
+        } finally { secret.fill('\u0000'); directory.deleteRecursively() }
+    }
+
     private fun testAndroidBackupAndStartup() {
         val messages = listOf("Device fixture" to "Local", "Device answer" to "AI:Local")
         val passphrase = "instrumentation secret".toCharArray()
@@ -97,6 +134,8 @@ class LocalSmokeRunner : Instrumentation() {
         try {
             testResponseRecovery()
             if (recoveryOnly) {
+                testV2Migration()
+                testRepositoryBackup()
                 testAndroidBackupAndStartup()
                 result.putString("stream", "SQLite v1 migration, response crash recovery, encrypted backup and Android activity startup smoke test passed.\n")
                 finish(Activity.RESULT_OK, result)
