@@ -389,7 +389,7 @@ class MainActivity: ComponentActivity() {
        Text("Repository: ${entry.repository}", style = MaterialTheme.typography.bodySmall)
        Text(if (entry.sha256 != null && downloadFilename == entry.suggestedFilename) "SHA-256 verification enabled" else "No trusted hash for this filename; only size and header checks.", style = MaterialTheme.typography.bodySmall)
       } },
-      confirmButton = { TextButton(enabled = !busy && !importing && downloadFilename.matches(Regex("[A-Za-z0-9._-]+\\.gguf")), onClick = {
+      confirmButton = { TextButton(enabled = !busy && !importing && runCatching { modelDownloadChecksum(entry.repository, downloadFilename, entry.sha256.takeIf { downloadFilename == entry.suggestedFilename }); true }.getOrDefault(false), onClick = {
        val filename = downloadFilename
        downloadEntry = null
        showModels = false
