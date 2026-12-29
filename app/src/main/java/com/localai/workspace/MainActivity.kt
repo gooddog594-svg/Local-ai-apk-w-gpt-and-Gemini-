@@ -1408,7 +1408,7 @@ class MainActivity: ComponentActivity() {
  }
 
  override fun onDestroy() {
-  ModelTransferService.end()
+  ModelTransferService.endAll()
   super.onDestroy()
   // Closing may wait for native decode to stop; never block the UI thread.
   if (::residentSession.isInitialized) {
