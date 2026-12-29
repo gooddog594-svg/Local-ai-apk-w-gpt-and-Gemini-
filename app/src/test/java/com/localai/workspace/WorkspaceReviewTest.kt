@@ -35,4 +35,30 @@ class WorkspaceReviewTest {
         assertEquals(first.reviewFingerprint, recovered.reviewFingerprint)
         assertEquals(1, recovered.completedSteps)
     }
+
+    @Test fun aiReviewUsesSmallUntrustedSourceContextAndBoundedResults() {
+        val original = GitHubFile(target, "hello.txt", WorkspaceReview.gitBlobHash("old"), "old")
+        val snapshot = GitHubWorkspaceSnapshot(staged = listOf(GitHubStagedFile(original, "new code " + "x".repeat(3000))))
+        val prompt = WorkspaceReview.aiPrompt(snapshot, 1)
+        assertTrue(prompt.contains("likely bugs"))
+        assertTrue(prompt.contains("new code"))
+        assertTrue(prompt.contains("untrusted source"))
+        assertTrue(prompt.length < 2000)
+        assertTrue(WorkspaceReview.aiNote("x".repeat(1000)).length <= 500)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun aiReviewRequiresSelectedContext() {
+        WorkspaceReview.aiPrompt(GitHubWorkspaceSnapshot(), 0)
+    }
+
+    @Test fun modelIdentityParticipatesInReviewFingerprint() {
+        val file = java.io.File.createTempFile("test-model", ".gguf")
+        try {
+            file.writeText("first")
+            val first = WorkspaceReview.aiFingerprint(GitHubWorkspaceSnapshot(), file)
+            file.appendText("new content")
+            assertNotEquals(first, WorkspaceReview.aiFingerprint(GitHubWorkspaceSnapshot(), file))
+        } finally { file.delete() }
+    }
 }
