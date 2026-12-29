@@ -88,6 +88,11 @@ internal class GitHubWorkspaceStore(directory: File) {
             GitHubWorkspaceCodec.decode(out.toByteArray())
         }
     }
+    /** Restore only into empty or identical local staging; never overwrite active work. */
+    @Synchronized fun restoreBackup(snapshot: GitHubWorkspaceSnapshot) {
+        require(EncryptedGitHubBackup.canRestore(load(), snapshot)) { "Existing workspace differs from backup" }
+        save(snapshot)
+    }
     @Synchronized fun save(snapshot: GitHubWorkspaceSnapshot) {
         val bytes = GitHubWorkspaceCodec.encode(snapshot)
         val stream = file.startWrite()
