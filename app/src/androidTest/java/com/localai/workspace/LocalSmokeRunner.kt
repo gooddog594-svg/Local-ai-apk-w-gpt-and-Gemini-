@@ -45,12 +45,31 @@ class LocalSmokeRunner : Instrumentation() {
             }
         } finally { targetContext.deleteDatabase(name) }
     }
+    private fun testAndroidBackupAndStartup() {
+        val messages = listOf("Device fixture" to "Local", "Device answer" to "AI:Local")
+        val passphrase = "instrumentation secret".toCharArray()
+        try {
+            val encoded = EncryptedChatBackup.encode(messages, passphrase)
+            check(EncryptedChatBackup.decode(java.io.ByteArrayInputStream(encoded), passphrase) == messages)
+            check(runCatching { EncryptedChatBackup.decode(java.io.ByteArrayInputStream(encoded), "wrong password".toCharArray()) }.isFailure)
+        } finally { passphrase.fill('\u0000') }
+        val activity = startActivitySync(android.content.Intent(targetContext, MainActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            waitForIdleSync()
+            check(!activity.isFinishing)
+        } finally {
+            runOnMainSync { activity.finish() }
+            waitForIdleSync()
+        }
+    }
     override fun onStart() {
         val result = Bundle()
         try {
             testResponseRecovery()
             if (recoveryOnly) {
-                result.putString("stream", "SQLite v1 migration and response crash recovery smoke test passed.\n")
+                testAndroidBackupAndStartup()
+                result.putString("stream", "SQLite v1 migration, response crash recovery, encrypted backup and Android activity startup smoke test passed.\n")
                 finish(Activity.RESULT_OK, result)
                 return
             }
