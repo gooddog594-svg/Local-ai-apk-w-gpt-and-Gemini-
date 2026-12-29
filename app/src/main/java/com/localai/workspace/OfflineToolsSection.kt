@@ -18,6 +18,8 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
     var output by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var toolJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var resourceReport by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     val recipePrefs = remember { context.getSharedPreferences("local_tool_recipe", android.content.Context.MODE_PRIVATE) }
@@ -81,13 +83,27 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
             val tool = selected
             val arguments = input
             val selectedRecipe = if (recipeMode) recipe else null
-            scope.launch {
-                try { output = kotlinx.coroutines.runInterruptible(Dispatchers.Default) { selectedRecipe?.run(arguments) ?: OfflineTools.run(tool, arguments) }; error = "" }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { error = "Invalid input or tool limit reached."; output = null }
-                finally { busy = false }
+            output = null
+            error = ""
+            resourceReport = ""
+            toolJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                val started = android.os.SystemClock.elapsedRealtime()
+                try {
+                    output = kotlinx.coroutines.withTimeout(5000L) {
+                        kotlinx.coroutines.runInterruptible(Dispatchers.Default) { selectedRecipe?.run(arguments) ?: OfflineTools.run(tool, arguments) }
+                    }
+                    resourceReport = "Finished in ${android.os.SystemClock.elapsedRealtime() - started} ms · ${arguments.length} input characters · ${output?.length ?: 0} output characters"
+                } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                    error = "Tool time limit reached."; output = null
+                } catch (e: CancellationException) {
+                    error = "Tool cancelled."; output = null
+                    throw e
+                } catch (_: Exception) { error = "Invalid input or tool limit reached."; output = null }
+                finally { busy = false; toolJob = null }
             }
         }) { Text(if (busy) "Running…" else "Run offline tool") }
+        if (toolJob?.isActive == true) TextButton(onClick = { toolJob?.cancel() }) { Text("Cancel tool") }
+        if (resourceReport.isNotBlank()) Text(resourceReport, style = MaterialTheme.typography.bodySmall)
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         output?.let { result ->
             androidx.compose.foundation.text.selection.SelectionContainer { Text(result, style = MaterialTheme.typography.bodySmall) }

@@ -19,6 +19,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
+/** A local review can pause at a checkpoint instead of starting another inference under resource pressure. */
+internal class ReviewResourcePause : Exception()
+
 /** Keep this host composed even when its dialog is hidden so local work can continue. */
 @Composable
 internal fun WorkspaceTasks(
@@ -78,7 +81,7 @@ internal fun WorkspaceTasks(
             val startedAt = android.os.SystemClock.elapsedRealtime()
             fun elapsed(): Long = (task.activeMillis + (android.os.SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)).coerceAtMost(31_536_000_000L)
             try {
-                val runWork: suspend () -> Unit = {
+                val runWork: suspend () -> Unit = runWork@{
                 // Freeze the input in memory. If it changes before a later resume, stop rather than mixing reports.
                 val snapshot = withContext(Dispatchers.IO) { workspace.load() }
                 val fingerprint = withContext(Dispatchers.Default) {
@@ -96,7 +99,16 @@ internal fun WorkspaceTasks(
                     status = "Reviewing workspace · step ${index + 1} of ${WorkspaceReview.STEPS}"
                     val note = if (ai) {
                         val prompt = withContext(Dispatchers.Default) { WorkspaceReview.aiPrompt(snapshot, index) }
-                        WorkspaceReview.aiNote(generateLocalReview(requireNotNull(model), prompt))
+                        try {
+                            WorkspaceReview.aiNote(generateLocalReview(requireNotNull(model), prompt))
+                        } catch (_: ReviewResourcePause) {
+                            withContext(Dispatchers.IO) {
+                                queue.transition(current, current.copy(phase = TaskPhase.PAUSED, activeMillis = elapsed()))
+                            }
+                            tasks = withContext(Dispatchers.IO) { queue.load() }
+                            status = "Review paused before the next inference because Android reports low RAM or critical heat. Resume when resources recover."
+                            return@runWork
+                        }
                     } else withContext(Dispatchers.Default) { WorkspaceReview.step(snapshot, index) }
                     current = withContext(Dispatchers.IO) {
                         queue.transition(current, current.copy(completedSteps = index + 1, reviewNotes = current.reviewNotes + note, activeMillis = elapsed()))

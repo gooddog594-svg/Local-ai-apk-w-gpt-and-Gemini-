@@ -20,6 +20,15 @@ class RequestRouteAdvisorTest {
         assertEquals("Local", RequestRouteAdvisor.recommend(options, "OpenAI")?.provider)
         assertTrue(options.first().reason.contains("resident"))
     }
+    @Test fun sendValidationMatchesRouteAdvice() {
+        for (mime in listOf(null, "image/png", "text/plain", "application/pdf", "application/zip")) {
+            val options = RequestRouteAdvisor.evaluate(false, true, true, mime, configured)
+            for (option in options) {
+                assertEquals(option.eligible, RequestRouteAdvisor.acceptsAttachment(option.provider, mime))
+            }
+        }
+        assertFalse(RequestRouteAdvisor.acceptsAttachment("Unknown", null))
+    }
     @Test fun unknownAttachmentDoesNotOfferAnUnsupportedRoute() {
         assertNull(RequestRouteAdvisor.recommend(RequestRouteAdvisor.evaluate(false, true, true, "application/zip", configured), "Local"))
     }

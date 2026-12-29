@@ -44,6 +44,7 @@ class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLite
  private fun createResponseCheckpoint(db: SQLiteDatabase) {
   db.execSQL("CREATE TABLE response_checkpoint(slot INTEGER PRIMARY KEY CHECK(slot=1), user_id INTEGER NOT NULL, body TEXT NOT NULL, provider TEXT NOT NULL)")
  }
+ private fun pendingResponse(db: SQLiteDatabase): Boolean = db.rawQuery("SELECT 1 FROM response_checkpoint WHERE slot=1", null).use { it.moveToFirst() }
  private fun lastUserId(db: SQLiteDatabase): Long? = db.rawQuery("SELECT id,provider FROM messages ORDER BY id DESC LIMIT 1", null).use {
   if (it.moveToFirst() && !it.getString(1).startsWith("AI:")) it.getLong(0) else null
  }
@@ -55,7 +56,8 @@ class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLite
   db.beginTransaction()
   try {
    check(lastUserId(db) == anchor) { "Conversation changed while generating" }
-   db.execSQL("INSERT OR REPLACE INTO response_checkpoint(slot,user_id,body,provider) VALUES(1,?,?,?)", arrayOf(anchor,body,provider))
+   check(!pendingResponse(db)) { "A completed response is already saved; recover it first" }
+   db.execSQL("INSERT INTO response_checkpoint(slot,user_id,body,provider) VALUES(1,?,?,?)", arrayOf(anchor,body,provider))
    db.setTransactionSuccessful()
   } finally { db.endTransaction() }
  }
@@ -75,12 +77,21 @@ class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLite
    return true
   } finally { db.endTransaction() }
  }
- fun save(body: String, provider: String) { writableDatabase.execSQL("INSERT INTO messages(body,provider) VALUES(?,?)", arrayOf(body,provider)) }
+ fun save(body: String, provider: String) {
+  val db = writableDatabase
+  db.beginTransaction()
+  try {
+   check(!pendingResponse(db)) { "Recover the saved response before adding another message" }
+   db.execSQL("INSERT INTO messages(body,provider) VALUES(?,?)", arrayOf(body,provider))
+   db.setTransactionSuccessful()
+  } finally { db.endTransaction() }
+ }
  fun load(): List<Pair<String,String>> = readableDatabase.rawQuery("SELECT body,provider FROM messages ORDER BY id",null).use { c -> buildList { while(c.moveToNext()) add(c.getString(0) to c.getString(1)) } }
  internal fun restoreBackup(backup: List<Pair<String,String>>): List<Pair<String,String>> {
   val db = writableDatabase
   db.beginTransaction()
   try {
+   check(!pendingResponse(db)) { "Recover the saved response before restoring a backup" }
    val current = load()
    val missing = ChatBackup.missingSuffix(current, backup)
    missing.forEach { (body, source) -> db.execSQL("INSERT INTO messages(body,provider) VALUES(?,?)", arrayOf(body,source)) }
@@ -822,6 +833,10 @@ class MainActivity: ComponentActivity() {
      },
      generateLocalReview = { model, prompt ->
       kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+       val budget = MemoryMonitor.snapshot(app)
+       val power = app.getSystemService(android.os.PowerManager::class.java)
+       val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else -1
+       if (budget.lowMemory || thermal >= 4) throw ReviewResourcePause()
        residentSession.generate(model, listOf(InferenceMessage(InferenceMessage.Role.USER, prompt)))
       }
      },
@@ -1054,7 +1069,18 @@ class MainActivity: ComponentActivity() {
        val localFile = selectedModel
        busy = true
        sendJob = scope.launch { try {
+        val recovered = withContext(Dispatchers.IO) {
+         if (store.recoverResponse()) store.load() else null
+        }
+        if (recovered != null) {
+         messages = recovered
+         status = "Recovered a completed reply. Review it before sending another message."
+         return@launch
+        }
         check(!offlineOnly || source == "Local") { "Offline-only mode blocks cloud requests" }
+        require(RequestRouteAdvisor.acceptsAttachment(source, image?.mimeType)) {
+         "Selected provider does not support this attachment. Choose another route or remove the attachment."
+        }
         if (!retryLast) {
          withContext(Dispatchers.IO) { store.save(body,source) }
          messages = messages + (body to source)
@@ -1076,7 +1102,7 @@ class MainActivity: ComponentActivity() {
          residentSession.generate(localFile, history)
         }
         val elapsedMs = android.os.SystemClock.elapsedRealtime() - startedAt
-        withContext(Dispatchers.IO) { store.stageResponse(anchor, response, "AI:Local"); check(store.recoverResponse()) }
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { store.stageResponse(anchor, response, "AI:Local"); check(store.recoverResponse()) }
         messages = messages + (response to "AI:Local")
         val loadMs = residentSession.lastLoadMillis
         val loadLabel = if (loadMs == null) "model reused" else "load %.2f s".format(loadMs / 1000.0)
@@ -1101,18 +1127,20 @@ class MainActivity: ComponentActivity() {
          OfficialCloudProvider(selected) { key }.generate(CloudRequest(model, history, listOfNotNull(image))).collect { answer.append(it) }
          answer.toString()
         }
-        withContext(Dispatchers.IO) { store.stageResponse(anchor, response, "AI:$source"); check(store.recoverResponse()) }
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { store.stageResponse(anchor, response, "AI:$source"); check(store.recoverResponse()) }
         messages = messages + (response to "AI:$source")
         selectedAttachment = null
         status = "Response saved locally"
        }
        } catch(e: CancellationException) {
         // A database commit may have completed immediately before cancellation. Refresh the UI.
-        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { store.load() } }.getOrNull()?.let { messages = it }
-        status = "Request cancelled"; throw e
+        val reconciled = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { store.recoverResponse(); store.load() } }
+        reconciled.getOrNull()?.let { messages = it }
+        status = if (reconciled.isFailure) "Request stopped; saved response needs recovery before retrying." else "Request stopped. Any completed saved reply is retained."; throw e
        } catch(e: Exception) {
-        withContext(Dispatchers.IO) { runCatching { store.load() } }.getOrNull()?.let { messages = it }
-        status = "Request failed: ${e.message}"
+        val reconciled = withContext(Dispatchers.IO) { runCatching { store.recoverResponse(); store.load() } }
+        reconciled.getOrNull()?.let { messages = it }
+        status = if (reconciled.isFailure) "Request failed; saved response needs recovery before retrying." else "Request failed: ${e.message}. Any completed saved reply is retained."
        } finally { residentPath = residentSession.loadedPath; busy = false } } }
     if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") },
      text = { Text(if (provider == "Compatible") "Send up to the last 256 text messages to ${prefs.getString("compatible_endpoint", "").orEmpty()}. This is a remote server; retrying may repeat a previously processed request." else if (retryOnline) "Retry the last saved unanswered message with $provider. The latest 256 messages and any selected attachment will be sent. An earlier attempt may already have been processed; API charges may apply again." else "Up to the latest 256 chat messages, including your new message, and any selected attachment will be sent to $provider. API charges may apply.") },
@@ -1279,12 +1307,17 @@ class MainActivity: ComponentActivity() {
         TextButton(enabled = !liveBudget.lowMemory, onClick = { preloadModel() }) { Text("Load model") }
        }
       }
-      val canRetrySaved = lastUnansweredMessage(messages) != null && !attachmentBusy && !busy && !importing &&
+      val attachmentSupported = RequestRouteAdvisor.acceptsAttachment(provider, selectedAttachment?.mimeType)
+      if (!attachmentSupported && !busy) {
+       Text("This provider cannot use the selected attachment.", style = MaterialTheme.typography.bodySmall)
+       TextButton(onClick = { showRouteAdvice = true }) { Text("Choose a compatible route") }
+      }
+      val canRetrySaved = attachmentSupported && lastUnansweredMessage(messages) != null && !attachmentBusy && !busy && !importing &&
        (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory))
       if (canRetrySaved) TextButton(onClick = { if (provider == "Local") send(true) else { retryOnline = true; confirmOnline = true } }) {
        Text("Retry last unanswered message with $provider")
       }
-      val canSend = draft.isNotBlank() && !attachmentBusy && !busy && !importing &&
+      val canSend = attachmentSupported && draft.isNotBlank() && !attachmentBusy && !busy && !importing &&
        (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory))
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
        var attachmentMenu by remember { mutableStateOf(false) }

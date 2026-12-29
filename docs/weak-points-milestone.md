@@ -122,3 +122,15 @@ Not yet released. The following are implemented on the development branch and aw
 - Plugin resources: approximately 35% (bounded input/step/output sizes and interruptible checks; no arbitrary code sandbox).
 
 The remaining below-50% features are unchanged unless listed above. Never regard these estimates as verified release acceptance.
+
+
+## Post-0.5.19 recovery and resource safeguards
+
+Development changes; CI and physical device verification are tracked separately. These estimates do not mean the entire master prompt is 50% complete.
+
+- Inference recovery: completed response checkpoints cannot be replaced by another response, a new user message or a backup restore. Before a new request, reconcile a pending completed response without sending again; cancellation/error paths attempt recovery. Completed replies are saved with a non-cancellable database commit. Tokens that have not reached the Kotlin layer and KV-cache state are still not recoverable (approximately 40%).
+- Model routing: advice and actual send/retry share one attachment-capability matrix. Unsupported attachments block sending instead of being silently omitted; route changes and cloud requests still require user interaction (approximately 50%).
+- Android resource management: existing foreground transfer service plus review step-boundary low-RAM/critical-thermal pause, saved progress and explicit resume. No foreground inference execution or dynamic mid-generation thermal controls (approximately 40%).
+- Plugin resources: bounded built-in work has a cooperative five-second timeout and cancellation, and reports measured elapsed milliseconds and input/output character counts. This does not guarantee hard CPU/memory isolation (approximately 45%).
+- Backups: reject restores while a completed response is pending; existing encrypted chat export remains. Full project/settings/model backups and incremental history remain unfinished.
+- Reliability: extend SQLite migration/recovery smoke test to reject checkpoint overwrite, new sends and conflicting restores, and confirm exactly-once recovery. Extend route unit tests to assert advice and send policy match. Android instrumentation must still be executed on a compatible device, not merely compiled.

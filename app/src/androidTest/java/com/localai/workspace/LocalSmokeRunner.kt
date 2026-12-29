@@ -39,9 +39,15 @@ class LocalSmokeRunner : Instrumentation() {
                 store.save("Next", "Local")
                 val anchor = store.requestAnchor()
                 store.stageResponse(anchor, "Stale answer", "AI:Local")
-                store.save("Different message", "Local")
-                check(runCatching { store.recoverResponse() }.isFailure)
-                check(store.load().none { it.first == "Stale answer" })
+                check(runCatching { store.save("Different message", "Local") }.isFailure)
+                check(runCatching { store.stageResponse(anchor, "Replacement", "AI:Local") }.isFailure)
+                check(runCatching { store.restoreBackup(store.load() + ("Different message" to "Local")) }.isFailure)
+                check(store.recoverResponse())
+                check(!store.recoverResponse())
+                check(store.load().last() == ("Stale answer" to "AI:Local"))
+                check(store.load().none { it.first == "Replacement" || it.first == "Different message" })
+                store.save("After recovery", "Local")
+                check(store.load().last() == ("After recovery" to "Local"))
             }
         } finally { targetContext.deleteDatabase(name) }
     }

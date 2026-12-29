@@ -2,10 +2,17 @@ package com.localai.workspace
 
 internal data class RouteCandidate(val provider: String, val eligible: Boolean, val reason: String)
 internal object RequestRouteAdvisor {
+    /** Use one capability matrix for advice and send validation. Unknown connectors fail closed. */
+    fun acceptsAttachment(provider: String, mimeType: String?): Boolean = when (provider) {
+        "Local", "Compatible" -> mimeType == null
+        "Gemini" -> mimeType == null || mimeType in setOf("image/jpeg", "image/png", "image/webp", "application/pdf", "text/plain")
+        "OpenAI" -> mimeType == null || mimeType in setOf("image/jpeg", "image/png", "image/webp", "text/plain")
+        else -> false
+    }
     fun evaluate(offlineOnly: Boolean, localReady: Boolean, localResident: Boolean, mimeType: String?,
                  configured: Set<String>): List<RouteCandidate> {
         val attachment = mimeType != null
-        val local = RouteCandidate("Local", localReady && !attachment,
+        val local = RouteCandidate("Local", localReady && acceptsAttachment("Local", mimeType),
             when {
                 attachment -> "Local chat is text-only. Use on-device OCR or a reviewed text excerpt instead."
                 !localReady -> "Select a compatible model and ensure sufficient RAM."
@@ -13,11 +20,7 @@ internal object RequestRouteAdvisor {
                 else -> "Offline text generation; selected model will load first."
             })
         val online = listOf("Gemini", "OpenAI", "Compatible").map { name ->
-            val accepts = when (name) {
-                "Gemini" -> mimeType == null || mimeType in setOf("image/jpeg", "image/png", "image/webp", "application/pdf", "text/plain")
-                "OpenAI" -> mimeType == null || mimeType in setOf("image/jpeg", "image/png", "image/webp", "text/plain")
-                else -> !attachment
-            }
+            val accepts = acceptsAttachment(name, mimeType)
             val ready = name in configured
             RouteCandidate(name, !offlineOnly && accepts && ready,
                 when {
