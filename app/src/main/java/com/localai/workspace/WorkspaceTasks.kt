@@ -33,6 +33,8 @@ internal fun WorkspaceTasks(
     onPrepareResult: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    var reviewPriority by remember { mutableStateOf(false) }
     var tasks by remember { mutableStateOf(emptyList<TaskCheckpoint>()) }
     var ready by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
@@ -73,6 +75,10 @@ internal fun WorkspaceTasks(
         runningId = task.id
         if (ai) onAiBusy(true)
         requestedStop = null
+        if (ai) reviewPriority = ModelTransferService.beginReview(appContext) {
+            requestedStop = TaskPhase.PAUSED
+            job?.cancel()
+        }
         status = "Reading saved workspace…"
         job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val startedAt = android.os.SystemClock.elapsedRealtime()
@@ -140,7 +146,11 @@ internal fun WorkspaceTasks(
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { status = "Could not persist review failure. Reopen the app to recover." }
             } finally {
-                if (ai) onAiBusy(false)
+                if (ai) {
+                    if (reviewPriority) ModelTransferService.endReview()
+                    reviewPriority = false
+                    onAiBusy(false)
+                }
                 runningId = null
                 requestedStop = null
                 job = null
@@ -154,7 +164,7 @@ internal fun WorkspaceTasks(
         text = {
             LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
-                    Text("Review saved GitHub files offline. Tasks run while the app is open, even if this panel is closed. You can run deterministic checks or ask the selected local model for four short review findings. No remote requests, builds or commits are executed.")
+                    Text("Review saved GitHub files offline. AI reviews request foreground priority while the activity remains alive. Android may still stop the process; saved checkpoints require explicit resume. No remote requests, builds or commits are executed.")
                     Text(status, style = MaterialTheme.typography.bodySmall)
                     Box {
                         TextButton(enabled = ready && !editing && runningId == null, onClick = { limitMenu = true }) {
@@ -175,6 +185,7 @@ internal fun WorkspaceTasks(
                     }) { Text("Queue local AI review") }
                     if (!canStartAi && runningId == null) Text("To start an AI review, choose Local mode, select a GGUF model, and add repository context.", style = MaterialTheme.typography.bodySmall)
                     if (runningId != null) {
+                        if (reviewPriority) Text("Foreground review requested · Android time limits still apply", style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(enabled = requestedStop == null, onClick = { requestedStop = TaskPhase.PAUSED; job?.cancel() }) { Text("Pause") }
                             TextButton(enabled = requestedStop == null, onClick = { requestedStop = TaskPhase.CANCELLED; job?.cancel() }) { Text("Cancel task") }
