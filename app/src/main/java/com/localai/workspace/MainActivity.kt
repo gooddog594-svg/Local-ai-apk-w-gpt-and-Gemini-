@@ -882,6 +882,8 @@ class MainActivity: ComponentActivity() {
      showStarter = false
      status = "Project planning draft prepared; review before sending."
     }
+    var showGitHubBackup by remember { mutableStateOf(false) }
+    GitHubBackupPanel(showGitHubBackup, { showGitHubBackup = false }, githubStore)
     var showBackup by remember { mutableStateOf(false) }
     ChatBackupPanel(showBackup, { showBackup = false }, store) { restored -> messages = restored; status = "Chat backup restored" }
     var showProjectIndex by remember { mutableStateOf(false) }
@@ -1215,7 +1217,10 @@ class MainActivity: ComponentActivity() {
            TextButton(enabled = !busy && !importing, onClick = { showBackup = true }) { Text("Chat backup") }
            TextButton(enabled = !busy && !importing, onClick = { showSetup = true }) { Text("Get started") }
           }
-          if (advancedWorkspace) TextButton(enabled = !busy && !importing, onClick = { showStarter = true }) { Text("Create a project") }
+          if (advancedWorkspace) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+           TextButton(enabled = !busy && !importing, onClick = { showStarter = true }) { Text("Create a project") }
+           TextButton(enabled = !busy && !importing && githubReady, onClick = { showGitHubBackup = true }) { Text("Repository backup") }
+          }
          Text("RAM: %.1f GiB available / %.1f GiB".format(liveBudget.availableBytes / 1073741824.0, memory.totalMem / 1073741824.0),
           style = MaterialTheme.typography.bodySmall)
          if (liveBudget.lowMemory) Text("Android reports low memory.", color = MaterialTheme.colorScheme.error)
