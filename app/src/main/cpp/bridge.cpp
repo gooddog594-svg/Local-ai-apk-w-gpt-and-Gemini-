@@ -405,6 +405,7 @@ static jbyteArray generate_impl(
         const auto prefillEnd = Clock::now();
         jlong firstToken = -1;
         jlong generated = 0;
+        jlong progressUs = 0;
         std::string output;
         jmethodID progressMethod = nullptr;
         if (progress) {
@@ -432,18 +433,20 @@ static jbyteArray generate_impl(
             if (output.size() > 262144) throw std::runtime_error("Model output exceeds size limit");
             // Bounded periodic snapshots; no callback for the ordinary host/native path.
             if (progressMethod && generated % 16 == 0 && !output.empty()) {
+                const auto callbackStart = Clock::now();
                 auto snapshot = env->NewByteArray(output.size());
                 if (!snapshot) return nullptr;
                 env->SetByteArrayRegion(snapshot, 0, output.size(), reinterpret_cast<const jbyte *>(output.data()));
                 if (!env->ExceptionCheck()) env->CallVoidMethod(progress, progressMethod, snapshot);
                 env->DeleteLocalRef(snapshot);
                 if (env->ExceptionCheck()) return nullptr;
+                progressUs += micros(callbackStart, Clock::now());
             }
             if (i + 1 < maxOutput && llama_decode(ctx, llama_batch_get_one(&token, 1)) != 0)
                 throw std::runtime_error("Token generation failed");
         }
         interrupt.check();
-        const jlong values[] = {static_cast<jlong>(tokens.size()), generated, capacity, micros(prefillStart, prefillEnd), micros(prefillEnd, Clock::now()), firstToken};
+        const jlong values[] = {static_cast<jlong>(tokens.size()), generated, capacity, micros(prefillStart, prefillEnd), std::max<jlong>(0, micros(prefillEnd, Clock::now()) - progressUs), firstToken};
         env->SetLongArrayRegion(metrics, 0, 6, values);
         if (env->ExceptionCheck()) return nullptr;
         auto result = env->NewByteArray(output.size());
