@@ -517,6 +517,21 @@ class MainActivity: ComponentActivity() {
       showGitHub = false
       status = "${files.size} repository file excerpt(s) added to draft; review before sending"
      })
+    var showSetup by remember { mutableStateOf(!prefs.getBoolean("quick_start_seen", false)) }
+    fun dismissSetup() {
+     showSetup = false
+     prefs.edit().putBoolean("quick_start_seen", true).apply()
+    }
+    if (showSetup && !busy && !importing && githubReady) QuickStartPanel(
+     ramGiB = memory.totalMem / 1073741824.0, availableGiB = liveBudget.availableBytes / 1073741824.0,
+     localEnabled = BuildConfig.NATIVE_ENABLED, modelSelected = selectedModel != null,
+     profile = memoryProfile.name.replace('_', ' '),
+     onModels = { dismissSetup(); showModels = true },
+     onOptions = { dismissSetup(); showMemoryOptions = true },
+     onGitHub = { dismissSetup(); showGitHub = true },
+     onProjectFiles = { dismissSetup(); showProjectIndex = true },
+     onTasks = { dismissSetup(); showTasks = true },
+     onClose = { dismissSetup() })
     if (showMemoryOptions) AlertDialog(
      onDismissRequest = { if (!busy) showMemoryOptions = false },
      title = { Text("Options · Local inference") },
@@ -649,7 +664,10 @@ class MainActivity: ComponentActivity() {
            TextButton(enabled = !busy && !importing, onClick = { showTasks = true }) { Text("Workspace tasks") }
            TextButton(enabled = !busy && !importing, onClick = { showProjectIndex = true }) { Text("Project files") }
           }
-          TextButton(enabled = !busy && !importing, onClick = { showBackup = true }) { Text("Chat backup") }
+          Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+           TextButton(enabled = !busy && !importing, onClick = { showBackup = true }) { Text("Chat backup") }
+           TextButton(enabled = !busy && !importing, onClick = { showSetup = true }) { Text("Get started") }
+          }
          Text("RAM: %.1f GiB available / %.1f GiB".format(liveBudget.availableBytes / 1073741824.0, memory.totalMem / 1073741824.0),
           style = MaterialTheme.typography.bodySmall)
          if (liveBudget.lowMemory) Text("Android reports low memory.", color = MaterialTheme.colorScheme.error)
