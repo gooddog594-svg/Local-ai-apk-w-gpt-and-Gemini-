@@ -452,6 +452,9 @@ class MainActivity: ComponentActivity() {
     })
     var showGitHub by remember { mutableStateOf(false) }
     val githubStore = remember { GitHubWorkspaceStore(app.noBackupFilesDir) }
+    val taskQueue = remember { TaskQueueStore(app.noBackupFilesDir) }
+    var showTasks by remember { mutableStateOf(false) }
+    WorkspaceTasks(showTasks, { showTasks = false }, taskQueue, githubStore)
     var githubWorkspace by remember { mutableStateOf(GitHubWorkspaceSnapshot()) }
     var githubReady by remember { mutableStateOf(false) }
     var githubCacheError by remember { mutableStateOf<String?>(null) }
@@ -616,6 +619,7 @@ class MainActivity: ComponentActivity() {
            TextButton(enabled = !busy && !importing && githubReady, onClick = { showGitHub = true }) { Text("GitHub repository") }
            TextButton(enabled = !busy && !importing, onClick = { showPlugins = true }) { Text("Plugin Hub") }
           }
+          TextButton(enabled = !busy && !importing, onClick = { showTasks = true }) { Text("Workspace tasks") }
          Text("RAM: %.1f GiB available / %.1f GiB".format(liveBudget.availableBytes / 1073741824.0, memory.totalMem / 1073741824.0),
           style = MaterialTheme.typography.bodySmall)
          if (liveBudget.lowMemory) Text("Android reports low memory.", color = MaterialTheme.colorScheme.error)
