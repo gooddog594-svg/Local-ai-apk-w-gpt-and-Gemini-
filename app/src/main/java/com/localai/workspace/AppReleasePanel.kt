@@ -43,7 +43,7 @@ internal fun AppReleasePanel(networkAllowed: Boolean, onClose: () -> Unit) {
                             val current = PreviewVersion.parse(installed)
                             val candidate = found?.let { PreviewVersion.parse(it.tag) }
                             status = when {
-                                candidate == null || current == null -> "No matching published APK and checksum found in the first 20 releases."
+                                found == null || candidate == null || current == null -> "No matching published APK and checksum found in the first 20 releases."
                                 candidate > current -> "Newer compatible preview available: ${found.tag}"
                                 else -> "No newer compatible version in the first 20 releases."
                             }
