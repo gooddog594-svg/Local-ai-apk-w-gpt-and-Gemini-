@@ -63,6 +63,8 @@ internal data class GitHubJobStep(val name: String, val status: String, val conc
 internal data class GitHubJobInfo(val id: Long, val name: String, val status: String, val conclusion: String?, val steps: List<GitHubJobStep>)
 internal data class GitHubRunInfo(val id: Long, val name: String, val status: String, val conclusion: String?)
 
+internal data class RunArtifact(val id: Long, val name: String, val bytes: Long, val expired: Boolean)
+internal data class RunArtifacts(val items: List<RunArtifact>, val more: Boolean)
 internal data class GitHubReleaseAsset(val name: String, val bytes: Long)
 internal data class GitHubReleaseInfo(val id: Long, val tag: String, val name: String, val prerelease: Boolean, val assets: List<GitHubReleaseAsset>)
 internal data class GitHubIssueInfo(val number: Int, val title: String, val body: String)
@@ -279,6 +281,23 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
         }
         return GitHubRunInfo(runId, item.optString("name", "Workflow").take(100), item.getString("status"),
             if (item.isNull("conclusion")) null else item.optString("conclusion"))
+    }
+
+    fun workflowArtifacts(target: GitHubTarget, runId: Long): RunArtifacts {
+        workflowRun(target, runId) // Recheck the branch before using a previously selected run.
+        val root = JSONObject(transport.request("GET", "/repos/${target.repository}/actions/runs/$runId/artifacts?per_page=30"))
+        val list = root.getJSONArray("artifacts")
+        val seen = mutableSetOf<Long>()
+        val entries = (0 until minOf(30, list.length())).map { index ->
+            val item = list.getJSONObject(index)
+            val id = item.getLong("id")
+            val bytes = item.getLong("size_in_bytes")
+            val name = item.getString("name")
+            require(id > 0 && seen.add(id) && bytes >= 0 && name.isNotBlank() && name.none { it.isISOControl() })
+            if (!item.isNull("workflow_run")) require(item.getJSONObject("workflow_run").getLong("id") == runId)
+            RunArtifact(id, name.take(180), bytes, item.getBoolean("expired"))
+        }
+        return RunArtifacts(entries, root.getInt("total_count") > entries.size || list.length() > entries.size)
     }
 
     fun workflowJobs(target: GitHubTarget, runId: Long): List<GitHubJobInfo> {

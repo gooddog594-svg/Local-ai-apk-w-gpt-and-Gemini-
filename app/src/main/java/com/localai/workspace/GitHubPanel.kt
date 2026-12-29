@@ -80,6 +80,7 @@ internal fun GitHubPanel(
     var prFiles by remember { mutableStateOf<List<GitHubPrFile>?>(null) }
     var selectedPrFile by remember { mutableStateOf<GitHubPrFile?>(null) }
     var selectedRun by remember { mutableStateOf<GitHubRunInfo?>(null) }
+    var artifacts by remember { mutableStateOf<RunArtifacts?>(null) }
     var jobs by remember { mutableStateOf<List<GitHubJobInfo>?>(null) }
     var watchJob by remember { mutableStateOf<Job?>(null) }
     var catalogTarget by remember { mutableStateOf<GitHubTarget?>(null) }
@@ -94,7 +95,7 @@ internal fun GitHubPanel(
     val dirty = if (savedChange != null) editor != savedChange.replacement else hasChanges
     val target = runCatching { GitHubTarget(repository.trim(), branch.trim()) }.getOrNull()
     fun api(credential: String) = GitHubRepository(GitHubHttpsTransport(credential.trim().takeIf { it.isNotEmpty() }, networkAllowed, remoteWritesAllowed))
-    fun reset() { catalogTarget = null; releaseList = null; issueList = null; file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; prDetails = null; prFiles = null; selectedPrFile = null }
+    fun reset() { catalogTarget = null; releaseList = null; issueList = null; file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; selectedPrFile = null }
     fun openWeb(url: String) {
         if (!networkAllowed) { status = "Offline-only mode blocks opening network links"; return }
         try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -120,7 +121,7 @@ internal fun GitHubPanel(
                 var completed = false
                 for (attempt in 1..12) {
                     val latest = runInterruptible(Dispatchers.IO) { client.workflowRun(selected, run.id) }
-                    selectedRun = latest
+                    selectedRun = latest; jobs = null; artifacts = null
                     runs = runs?.map { if (it.id == latest.id) latest else it }
                     status = "Watching run #${run.id} · ${latest.conclusion ?: latest.status} · check $attempt/12"
                     if (latest.status == "completed") {
@@ -272,7 +273,7 @@ internal fun GitHubPanel(
                 withContext(Dispatchers.IO) {
                     api(credential).retryWorkflow(retryTarget, retryRun.id, retryRun.conclusion == "cancelled")
                 }
-                selectedRun = null; jobs = null; prDetails = null; prFiles = null; selectedPrFile = null; runs = null
+                selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; selectedPrFile = null; runs = null
                 status = "GitHub accepted retry. Refresh Actions for status."
             }
         }) { Text("Retry") } },
@@ -613,21 +614,21 @@ internal fun GitHubPanel(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(enabled = !busy && target != null, onClick = {
                         val selected = target ?: return@TextButton; val credential = token
-                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; prDetails = null; prFiles = null; selectedPrFile = null
+                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; selectedPrFile = null
                             commits = withContext(Dispatchers.IO) { api(credential).recentCommits(selected) }
                             status = "Recent commits for ${selected.branch}"
                         }
                     }) { Text("Commits") }
                     TextButton(enabled = !busy && target != null, onClick = {
                         val selected = target ?: return@TextButton; val credential = token
-                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; prDetails = null; prFiles = null; selectedPrFile = null
+                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; selectedPrFile = null
                             openPrs = withContext(Dispatchers.IO) { api(credential).openPullRequests(selected) }
                             status = "Open pull requests into ${selected.branch}"
                         }
                     }) { Text("Pull requests") }
                     TextButton(enabled = !busy && target != null, onClick = {
                         val selected = target ?: return@TextButton; val credential = token
-                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; prDetails = null; prFiles = null; selectedPrFile = null
+                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; selectedPrFile = null
                             runs = withContext(Dispatchers.IO) { api(credential).workflowRuns(selected) }
                             status = "Recent workflow runs for ${selected.branch}"
                         }
@@ -659,7 +660,7 @@ internal fun GitHubPanel(
                                 TextButton(enabled = !busy, onClick = {
                                     val credential = token
                                     request {
-                                        selectedRun = item; jobs = null
+                                        selectedRun = item; jobs = null; artifacts = null
                                         jobs = withContext(Dispatchers.IO) { api(credential).workflowJobs(selected, item.id) }
                                         status = "Loaded jobs for ${item.name}"
                                     }
@@ -720,7 +721,7 @@ internal fun GitHubPanel(
                                 val credential = token
                                 request {
                                     val latest = withContext(Dispatchers.IO) { api(credential).workflowRun(selected, run.id) }
-                                    selectedRun = latest
+                                    selectedRun = latest; jobs = null; artifacts = null
                                     runs = runs?.map { if (it.id == latest.id) latest else it }
                                     jobs = withContext(Dispatchers.IO) { api(credential).workflowJobs(selected, latest.id) }
                                     status = "Run refreshed · ${latest.conclusion ?: latest.status}"
@@ -728,6 +729,30 @@ internal fun GitHubPanel(
                             }) { Text("Refresh run") }
                             if (watchJob != null) TextButton(onClick = { watchJob?.cancel() }) { Text("Stop watching") }
                             else if (run.status != "completed") TextButton(enabled = !busy, onClick = { watchRun(selected, run) }) { Text("Watch run") }
+                        }
+                        TextButton(enabled = networkAllowed && !busy, onClick = {
+                            val credential = token
+                            request {
+                                artifacts = null
+                                val result = withContext(Dispatchers.IO) { api(credential).workflowArtifacts(selected, run.id) }
+                                if (selectedRun?.id == run.id && activityTarget == selected) {
+                                    artifacts = result
+                                    status = "Loaded artifacts for run #${run.id}"
+                                }
+                            }
+                        }) { Text(if (artifacts == null) "Show build artifacts" else "Refresh artifacts") }
+                        artifacts?.let { page ->
+                            if (page.items.isEmpty()) Text("No artifacts available for this run.")
+                            Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
+                                page.items.forEach { artifact ->
+                                    TextButton(enabled = networkAllowed && !artifact.expired, onClick = {
+                                        openWeb("https://github.com/${selected.repository}/actions/runs/${run.id}/artifacts/${artifact.id}")
+                                    }) {
+                                        Text("${artifact.name} · ${artifact.bytes} bytes · " + if (artifact.expired) "Expired" else "Open on GitHub")
+                                    }
+                                }
+                            }
+                            if (page.more) Text("First 30 artifacts shown. Open the run for more.")
                         }
                         if (run.status == "completed" && run.conclusion != "success" && jobs != null) {
                             TextButton(enabled = !busy && !dirty, onClick = {
