@@ -5,7 +5,7 @@ require(!vulkanEnabled || nativeEnabled) { "Vulkan requires native inference" }
 android {
  namespace = "com.localai.workspace"
  compileSdk = 35
- defaultConfig { applicationId = "com.localai.workspace"; minSdk = if (vulkanEnabled) 28 else 26; targetSdk = 35; versionCode = 25; versionName = if (vulkanEnabled) "0.5.18-vulkan-preview" else "0.5.18-preview" }
+ defaultConfig { applicationId = "com.localai.workspace"; minSdk = if (vulkanEnabled) 28 else 26; targetSdk = 35; versionCode = 26; versionName = if (vulkanEnabled) "0.5.19-vulkan-preview" else "0.5.19-preview" }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  buildFeatures { compose = true; buildConfig = true }
  defaultConfig { testInstrumentationRunner = "com.localai.workspace.LocalSmokeRunner" }
