@@ -362,6 +362,7 @@ class MainActivity: ComponentActivity() {
     var customFilename by remember { mutableStateOf("") }
     var customChecksum by remember { mutableStateOf("") }
     var catalogQuery by remember { mutableStateOf("") }
+    var modelPreference by remember { mutableStateOf(ModelPreference.QUICK) }
     if (showCustomModel) AlertDialog(onDismissRequest = { showCustomModel = false },
      title = { Text("Public Hugging Face GGUF") },
      text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -425,12 +426,31 @@ class MainActivity: ComponentActivity() {
       dismissButton = { TextButton(onClick = { downloadEntry = null }) { Text("Cancel") } })
     }
     if (showModels) {
+     val modelCandidates = remember(models, liveBudget, memoryProfile, residentPath) {
+      models.map { model ->
+       val bytes = model.length()
+       ModelCandidate(model.name, bytes, LocalModelPlanner.choose(bytes.coerceAtLeast(1L), liveBudget, Runtime.getRuntime().availableProcessors(), memoryProfile)?.contextTokens, residentPath == model.absolutePath)
+      }
+     }
+     val advice = ModelAdvisor.recommend(modelCandidates, modelPreference)
      AlertDialog(onDismissRequest = { showModels = false },
       title = { Text("Local models · ${models.size}") },
       text = {
        LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Storage used: %.2f GiB".format(models.sumOf { it.length() } / 1073741824.0)) }
         if (models.isEmpty()) item { Text("No models imported yet.") }
+        else item {
+         Text("Recommend an imported local model", style = MaterialTheme.typography.titleSmall)
+         ModelPreference.entries.forEach { preference ->
+          Row(verticalAlignment = Alignment.CenterVertically) {
+           RadioButton(selected = modelPreference == preference, onClick = { modelPreference = preference })
+           Text(preference.label)
+          }
+         }
+         if (advice == null) Text("No model currently meets this estimated fit criterion.")
+         else Text("${displayModelName(advice.candidate.name)} · ${advice.reason}", style = MaterialTheme.typography.bodySmall)
+         Text("Advice only: no model, provider or memory profile is changed automatically.", style = MaterialTheme.typography.bodySmall)
+        }
         item {
          Text("Browse starter models")
          OutlinedTextField(catalogQuery, { catalogQuery = it.take(120) }, label = { Text("Filter model catalog") }, singleLine = true)
@@ -454,7 +474,7 @@ class MainActivity: ComponentActivity() {
          val plan = LocalModelPlanner.choose(size.coerceAtLeast(1L), budget, Runtime.getRuntime().availableProcessors(), memoryProfile)
          val loaded = residentPath == model.absolutePath
          Column {
-          Text(displayModelName(model.name))
+          Text(displayModelName(model.name) + if (advice?.candidate?.name == model.name) " · Recommended" else "")
           Text("%.2f GiB · %s".format(size / 1073741824.0,
            if (loaded) "Loaded in memory" else if (plan != null) "Estimated to fit" else "Insufficient available RAM"))
           if (plan != null) Text("Conservative pre-load estimate: ${plan.contextTokens} tokens · ${plan.threads} CPU threads", style = MaterialTheme.typography.bodySmall)
