@@ -32,14 +32,21 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 
-class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLiteOpenHelper(context, databaseName, null, 2) {
+internal data class PartialResponse(val anchor: Long, val text: String)
+
+class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLiteOpenHelper(context, databaseName, null, 3) {
  override fun onCreate(db: SQLiteDatabase) {
   db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY, body TEXT NOT NULL, provider TEXT NOT NULL)")
   createResponseCheckpoint(db)
+  createPartialResponse(db)
  }
  override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-  if (oldVersion == 1 && newVersion == 2) createResponseCheckpoint(db)
-  else error("Migration required")
+  require(newVersion == 3 && oldVersion in 1..2) { "Migration required" }
+  if (oldVersion == 1) createResponseCheckpoint(db)
+  createPartialResponse(db)
+ }
+ private fun createPartialResponse(db: SQLiteDatabase) {
+  db.execSQL("CREATE TABLE partial_response(slot INTEGER PRIMARY KEY CHECK(slot=1), user_id INTEGER NOT NULL, body TEXT NOT NULL)")
  }
  private fun createResponseCheckpoint(db: SQLiteDatabase) {
   db.execSQL("CREATE TABLE response_checkpoint(slot INTEGER PRIMARY KEY CHECK(slot=1), user_id INTEGER NOT NULL, body TEXT NOT NULL, provider TEXT NOT NULL)")
@@ -48,6 +55,39 @@ class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLite
   if (it.moveToFirst() && !it.getString(1).startsWith("AI:")) it.getLong(0) else null
  }
  internal fun requestAnchor(): Long = checkNotNull(lastUserId(readableDatabase)) { "No unanswered user message" }
+ internal fun stagePartialResponse(anchor: Long, body: String) {
+  if (body.isBlank()) return
+  require(body.toByteArray(Charsets.UTF_8).size <= 300 * 1024)
+  val db = writableDatabase
+  db.beginTransaction()
+  try {
+   check(lastUserId(db) == anchor)
+   db.execSQL("INSERT OR REPLACE INTO partial_response(slot,user_id,body) VALUES(1,?,?)", arrayOf(anchor,body))
+   db.setTransactionSuccessful()
+  } finally { db.endTransaction() }
+ }
+ internal fun loadPartialResponse(): PartialResponse? {
+  val db = readableDatabase
+  val anchor = lastUserId(db) ?: return null
+  if (db.rawQuery("SELECT 1 FROM response_checkpoint WHERE user_id=?", arrayOf(anchor.toString())).use { it.moveToFirst() }) return null
+  return db.rawQuery("SELECT body FROM partial_response WHERE user_id=?", arrayOf(anchor.toString())).use {
+   if (it.moveToFirst()) PartialResponse(anchor, it.getString(0)) else null
+  }
+ }
+ internal fun discardPartialResponse(anchor: Long) {
+  writableDatabase.execSQL("DELETE FROM partial_response WHERE user_id=?", arrayOf(anchor))
+ }
+ internal fun acceptPartialResponse(partial: PartialResponse): List<Pair<String,String>> {
+  val db = writableDatabase
+  db.beginTransaction()
+  try {
+   check(loadPartialResponse() == partial) { "Partial response changed" }
+   db.execSQL("INSERT INTO messages(body,provider) VALUES(?,?)", arrayOf("[Recovered incomplete local reply]\n" + partial.text, "AI:Local"))
+   discardPartialResponse(partial.anchor)
+   db.setTransactionSuccessful()
+  } finally { db.endTransaction() }
+  return load()
+ }
  internal fun stageResponse(anchor: Long, body: String, provider: String) {
   require(provider in setOf("AI:Local", "AI:Gemini", "AI:OpenAI", "AI:Compatible"))
   require(body.isNotBlank() && body.toByteArray(Charsets.UTF_8).size <= 4 * 1024 * 1024) { "Response exceeds checkpoint limit" }
@@ -71,6 +111,7 @@ class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLite
    check(lastUserId(db) == pending.first) { "Saved response conflicts with the current conversation" }
    db.execSQL("INSERT INTO messages(body,provider) VALUES(?,?)", arrayOf(pending.second,pending.third))
    db.execSQL("DELETE FROM response_checkpoint WHERE slot=1")
+   db.execSQL("DELETE FROM partial_response WHERE user_id=?", arrayOf(pending.first))
    db.setTransactionSuccessful()
    return true
   } finally { db.endTransaction() }
@@ -112,6 +153,8 @@ class MainActivity: ComponentActivity() {
     var provider by remember { mutableStateOf(if (offlineOnly) "Local" else prefs.getString("provider","Local") ?: "Local") }
     var draft by remember { mutableStateOf(prefs.getString("draft", "") ?: "") }
     var messages by remember { mutableStateOf(emptyList<Pair<String,String>>()) }
+    var partialReply by remember { mutableStateOf<PartialResponse?>(null) }
+    var showPartialReply by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Loading saved messages…") }
     var showStatus by remember { mutableStateOf(false) }
     if (showStatus) AlertDialog(onDismissRequest = { showStatus = false }, title = { Text("Status") },
@@ -574,9 +617,10 @@ class MainActivity: ComponentActivity() {
     LaunchedEffect(Unit) { try {
      val recovered = withContext(Dispatchers.IO) {
       val recovery = runCatching { store.recoverResponse() }
-      store.load() to recovery
+      Triple(store.load(), recovery, store.loadPartialResponse())
      }
      messages = recovered.first
+     partialReply = recovered.third
      status = when {
       recovered.second.isFailure -> "Saved response recovery refused: conversation or database changed."
       recovered.second.getOrDefault(false) -> "Recovered a completed reply without regenerating."
@@ -1061,7 +1105,10 @@ class MainActivity: ComponentActivity() {
          draft = ""; prefs.edit().remove("draft").apply()
          status = "Message saved locally"
         } else status = "Retrying saved message with $source; no duplicate user message added"
-        val anchor = withContext(Dispatchers.IO) { store.requestAnchor() }
+        val anchor = withContext(Dispatchers.IO) {
+         store.requestAnchor().also { store.discardPartialResponse(it) }
+        }
+        partialReply = null
        if (source == "Local") {
         check(BuildConfig.NATIVE_ENABLED) { "Local engine not included in this APK" }
         checkNotNull(localFile) { "Select an imported GGUF first" }
@@ -1073,7 +1120,10 @@ class MainActivity: ComponentActivity() {
         status = if (modelResident) "Generating offline with loaded model…" else "Loading model and generating offline…"
         val startedAt = android.os.SystemClock.elapsedRealtime()
         val response = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
-         residentSession.generate(localFile, history)
+         residentSession.generate(localFile, history) { snapshot ->
+          // Recovery snapshots are best effort and never interrupt an otherwise valid inference.
+          runCatching { store.stagePartialResponse(anchor, snapshot) }
+         }
         }
         val elapsedMs = android.os.SystemClock.elapsedRealtime() - startedAt
         withContext(Dispatchers.IO) { store.stageResponse(anchor, response, "AI:Local"); check(store.recoverResponse()) }
@@ -1113,7 +1163,10 @@ class MainActivity: ComponentActivity() {
        } catch(e: Exception) {
         withContext(Dispatchers.IO) { runCatching { store.load() } }.getOrNull()?.let { messages = it }
         status = "Request failed: ${e.message}"
-       } finally { residentPath = residentSession.loadedPath; busy = false } } }
+       } finally {
+        partialReply = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { store.loadPartialResponse() }.getOrNull() }
+        residentPath = residentSession.loadedPath; busy = false
+       } } }
     if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") },
      text = { Text(if (provider == "Compatible") "Send up to the last 256 text messages to ${prefs.getString("compatible_endpoint", "").orEmpty()}. This is a remote server; retrying may repeat a previously processed request." else if (retryOnline) "Retry the last saved unanswered message with $provider. The latest 256 messages and any selected attachment will be sent. An earlier attempt may already have been processed; API charges may apply again." else "Up to the latest 256 chat messages, including your new message, and any selected attachment will be sent to $provider. API charges may apply.") },
      confirmButton = { TextButton(onClick = { confirmOnline = false; send(retryOnline); retryOnline = false }) { Text(if (retryOnline) "Retry" else "Send") } },
@@ -1279,10 +1332,42 @@ class MainActivity: ComponentActivity() {
         TextButton(enabled = !liveBudget.lowMemory, onClick = { preloadModel() }) { Text("Load model") }
        }
       }
+      if (!busy && partialReply != null) TextButton(onClick = { showPartialReply = true }) { Text("Review recovered incomplete reply") }
+      if (showPartialReply && partialReply != null) {
+       val partial = partialReply!!
+       AlertDialog(onDismissRequest = { showPartialReply = false }, title = { Text("Incomplete local reply") },
+        text = { Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+         Text("Recovered text from a periodic checkpoint; generation did not complete. It is not a saved token context and cannot resume at the exact token.")
+         SelectionContainer { Text(partial.text) }
+        } },
+        confirmButton = { TextButton(enabled = !busy, onClick = {
+         showPartialReply = false; busy = true
+         scope.launch {
+          try {
+           messages = withContext(Dispatchers.IO) { store.acceptPartialResponse(partial) }
+           partialReply = null; status = "Incomplete reply saved with a recovery label."
+          } catch (e: CancellationException) { throw e }
+          catch (_: Exception) { status = "Could not save incomplete reply; chat preserved." }
+          finally { busy = false }
+         }
+        }) { Text("Save as incomplete reply") } },
+        dismissButton = { Row {
+         TextButton(onClick = { showPartialReply = false }) { Text("Close") }
+         TextButton(enabled = !busy, onClick = {
+          showPartialReply = false; busy = true
+          scope.launch {
+           try { withContext(Dispatchers.IO) { store.discardPartialResponse(partial.anchor) }; partialReply = null; status = "Incomplete reply discarded." }
+           catch (e: CancellationException) { throw e }
+           catch (_: Exception) { status = "Could not discard checkpoint." }
+           finally { busy = false }
+          }
+         }) { Text("Discard") }
+        } })
+      }
       val canRetrySaved = lastUnansweredMessage(messages) != null && !attachmentBusy && !busy && !importing &&
        (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory))
       if (canRetrySaved) TextButton(onClick = { if (provider == "Local") send(true) else { retryOnline = true; confirmOnline = true } }) {
-       Text("Retry last unanswered message with $provider")
+       Text(if (partialReply != null) "Retry with $provider (replace partial)" else "Retry last unanswered message with $provider")
       }
       val canSend = draft.isNotBlank() && !attachmentBusy && !busy && !importing &&
        (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory))
