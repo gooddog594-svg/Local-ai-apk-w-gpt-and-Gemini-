@@ -10,12 +10,32 @@ internal fun validateModelDownloadUrl(url: URL) {
     require(host == "huggingface.co" || host.endsWith(".huggingface.co") || host.endsWith(".hf.co")) { "Unexpected download host" }
 }
 
+internal fun validateModelRepository(repository: String) {
+    val parts = repository.split('/')
+    require(parts.size == 2 && parts.all {
+        it.matches(Regex("[A-Za-z0-9_][A-Za-z0-9._-]{0,95}")) && !it.contains("..") &&
+            !it.contains("--") && !it.endsWith('.') && !it.endsWith('-')
+    }) { "Enter a public Hugging Face owner/repository" }
+}
+
+internal fun modelDownloadChecksum(repository: String, filename: String, supplied: String?): String? {
+    validateModelRepository(repository)
+    require(filename.matches(Regex("[A-Za-z0-9._-]{1,200}\\.gguf")) && !filename.contains("..")) {
+        "Enter a GGUF filename without a directory"
+    }
+    val expected = ModelCatalog.entries.firstOrNull { it.repository == repository && it.suggestedFilename == filename }?.sha256
+    val manual = supplied?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { it.isNotEmpty() }
+    require(manual == null || manual.matches(Regex("[0-9a-f]{64}"))) { "Invalid SHA-256" }
+    require(expected == null || manual == null || manual == expected) { "Checksum does not match the curated model" }
+    return expected ?: manual
+}
+
 class ModelDownloader(private val library: ModelLibrary) {
-    fun download(repository: String, filename: String, progress: (Long, Long) -> Unit): File {
-        val entry = ModelCatalog.entries.firstOrNull { it.repository == repository }
-            ?: throw IllegalArgumentException("Unknown model repository")
-        val expectedSha256 = entry.sha256.takeIf { filename == entry.suggestedFilename }
-        require(filename.matches(Regex("[A-Za-z0-9._-]+\\.gguf")))
+    fun download(repository: String, filename: String, progress: (Long, Long) -> Unit): File =
+        download(repository, filename, null, progress)
+
+    fun download(repository: String, filename: String, checksum: String?, progress: (Long, Long) -> Unit): File {
+        val expectedSha256 = modelDownloadChecksum(repository, filename, checksum)
         var url = URL("https://huggingface.co/$repository/resolve/main/$filename")
         repeat(6) {
             validateModelDownloadUrl(url)
