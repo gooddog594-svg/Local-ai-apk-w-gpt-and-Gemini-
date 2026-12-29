@@ -12,6 +12,43 @@ class ModelLibrary(private val context: Context) {
         ?.filter { it.isFile && it.extension == "gguf" }
         ?.sortedBy { it.name } ?: emptyList()
 
+    private fun checkedModel(model: File): File {
+        val file = model.canonicalFile
+        require(file.parentFile == directory.canonicalFile && file.extension == "gguf" && file.isFile) {
+            "Invalid model location"
+        }
+        return file
+    }
+
+    @Synchronized fun inspect(model: File): ModelHeader.Info =
+        checkedModel(model).inputStream().use(ModelHeader::read)
+
+    /** Explicit destination via Android picker; stream the GGUF without loading another copy into RAM. */
+    @Synchronized fun exportModel(model: File, destination: Uri, progress: (Long, Long) -> Unit = { _, _ -> }) {
+        require(destination.scheme == "content")
+        val source = checkedModel(model)
+        val total = source.length()
+        require(total > 0)
+        val output = context.contentResolver.openOutputStream(destination, "wt") ?: error("Cannot open export destination")
+        output.use { out ->
+            source.inputStream().use { input ->
+                val buffer = ByteArray(256 * 1024)
+                var copied = 0L
+                while (true) {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException("Model export cancelled")
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    copied += count
+                    require(copied <= total) { "Model changed during export" }
+                    out.write(buffer, 0, count)
+                    progress(copied, total)
+                }
+                check(copied == total) { "Incomplete model export" }
+                out.flush()
+            }
+        }
+    }
+
     @Synchronized fun remove(model: File) {
         val file = model.canonicalFile
         require(file.parentFile == directory.canonicalFile && file.extension == "gguf") { "Invalid model location" }
