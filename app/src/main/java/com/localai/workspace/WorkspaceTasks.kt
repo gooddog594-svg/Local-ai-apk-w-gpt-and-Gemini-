@@ -76,7 +76,7 @@ internal fun WorkspaceTasks(
         status = "Reading saved workspace…"
         job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val startedAt = android.os.SystemClock.elapsedRealtime()
-            fun elapsed(): Long = task.activeMillis + (android.os.SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
+            fun elapsed(): Long = (task.activeMillis + (android.os.SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)).coerceAtMost(31_536_000_000L)
             try {
                 val runWork: suspend () -> Unit = {
                 // Freeze the input in memory. If it changes before a later resume, stop rather than mixing reports.
@@ -92,7 +92,7 @@ internal fun WorkspaceTasks(
                 }
                 tasks = withContext(Dispatchers.IO) { queue.load() }
                 for (index in current.completedSteps until WorkspaceReview.STEPS) {
-                    ensureActive()
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     status = "Reviewing workspace · step ${index + 1} of ${WorkspaceReview.STEPS}"
                     val note = if (ai) {
                         val prompt = withContext(Dispatchers.Default) { WorkspaceReview.aiPrompt(snapshot, index) }
@@ -111,7 +111,7 @@ internal fun WorkspaceTasks(
             } catch (e: CancellationException) {
                 val timedOut = e is TimeoutCancellationException
                 val stop = if (timedOut) TaskPhase.PAUSED else requestedStop
-                // Only explicit UI stop requests mutate state here. Lifecycle cancellation is recovered next opening.
+                // Explicit stop or a per-run timeout checkpoints; lifecycle cancellation is recovered next opening.
                 if (stop != null) withContext(NonCancellable) {
                     try {
                         tasks = withContext(Dispatchers.IO) {
@@ -124,7 +124,7 @@ internal fun WorkspaceTasks(
                             }
                             queue.load()
                         }
-                        status = if (timedOut) "Per-run time limit reached. Saved progress can be resumed." else "Stop requested; see saved task state."
+                        status = if (tasks.any { it.id == task.id && it.phase == TaskPhase.COMPLETED }) "Review completed before stop was saved." else if (timedOut) "Per-run time limit reached. Saved progress can be resumed." else "Stop requested; see saved task state."
                     } catch (_: Exception) { status = "Could not save stop state. Reopen the app to recover." }
                 }
                 throw e
