@@ -551,7 +551,7 @@ class MainActivity: ComponentActivity() {
       draft = if (draft.isBlank()) instructions else draft + "\n\n" + instructions
       prefs.edit().putString("draft", draft).apply()
       showGitHub = false
-      status = "Actions diagnosis draft prepared. Review before sending."
+      status = "GitHub task draft prepared. Review before sending."
      },
      onAskEdit = { files ->
       val question = draft.ifBlank { "Describe the changes you want here." }
