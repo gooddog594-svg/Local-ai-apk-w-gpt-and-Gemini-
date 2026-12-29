@@ -36,6 +36,9 @@ class ModelDownloader(private val library: ModelLibrary) {
 
     fun download(repository: String, filename: String, checksum: String?, progress: (Long, Long) -> Unit): File {
         val expectedSha256 = modelDownloadChecksum(repository, filename, checksum)
+        if (expectedSha256 != null) return synchronized(VerifiedDownloadCache.lock) {
+            downloadVerified(repository, filename, expectedSha256, progress)
+        }
         var url = URL("https://huggingface.co/$repository/resolve/main/$filename")
         repeat(6) {
             validateModelDownloadUrl(url)
@@ -66,6 +69,46 @@ class ModelDownloader(private val library: ModelLibrary) {
             } finally {
                 connection.disconnect()
             }
+        }
+        error("Too many download redirects")
+    }
+
+    private fun downloadVerified(repository: String, filename: String, hash: String, progress: (Long, Long) -> Unit): File {
+        val cache = library.verifiedDownloads()
+        val part = cache.part(hash)
+        val offset = part.length()
+        var url = URL("https://huggingface.co/$repository/resolve/main/$filename")
+        repeat(6) {
+            validateModelDownloadUrl(url)
+            if (Thread.currentThread().isInterrupted) throw InterruptedException("Download paused")
+            val connection = url.openConnection() as HttpsURLConnection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 15000
+                connection.readTimeout = 15000
+                connection.setRequestProperty("Accept-Encoding", "identity")
+                if (offset > 0) connection.setRequestProperty("Range", "bytes=$offset-")
+                val code = connection.responseCode
+                if (code in listOf(301, 302, 303, 307, 308)) {
+                    url = URL(url, connection.getHeaderField("Location") ?: error("Missing redirect"))
+                } else {
+                    check(connection.contentEncoding.isNullOrBlank() || connection.contentEncoding.equals("identity", ignoreCase = true)) { "Unexpected compressed response" }
+                    if (code == 416 && offset > 0) {
+                        require(connection.getHeaderField("Content-Range") == "bytes */$offset") { "Saved partial no longer matches remote size; clear unfinished downloads to restart" }
+                        progress(offset, offset)
+                        return cache.finish(part, filename, hash, offset)
+                    }
+                    val length = connection.contentLengthLong
+                    val (start, total) = when (code) {
+                        200 -> 0L to length // Server ignored Range: restart from byte zero.
+                        206 -> offset to VerifiedDownloadCache.rangeTotal(connection.getHeaderField("Content-Range"), offset, length)
+                        else -> error("Model download failed (HTTP $code); saved verified bytes can be retried")
+                    }
+                    require(total > 0) { "Model server did not provide a download size" }
+                    connection.inputStream.use { input -> cache.append(part, input, start, total) { progress(it, total) } }
+                    return cache.finish(part, filename, hash, total)
+                }
+            } finally { connection.disconnect() }
         }
         error("Too many download redirects")
     }

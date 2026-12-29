@@ -143,3 +143,8 @@ Development changes; CI and physical device verification are tracked separately.
 ### Conservative large-model profile
 
 - New optional Large model profile caps context at 1,024 tokens and CPU workers at three, with GPU loading disabled. It does not relax weight memory, Android reserve, model training context or current low-memory checks. Unit tests cover a synthetic 4 GiB weight estimate, oversized rejection, low-memory rejection and persistence. A synthetic fit is not a real 7B/70B model benchmark. Larger-model compatibility remains experimental (approximately 40%); device model measurements remain required.
+
+### Recoverable verified model downloads
+
+- Download manager: trusted SHA-256 model downloads retain up to four bounded-by-disk partial files privately; choose the same verified model again to resume via an exact HTTP Range request. Range mismatches are rejected, an HTTP 200 response restarts from zero, and final promotion requires a complete GGUF header and full SHA-256 check. No unverified partial is listed as installed. Explicit clearing removes only unfinished verified downloads. Unverified custom imports keep the previous one-shot behavior. No auto retry, concurrent queue, Wi-Fi policy, or real network/device validation claimed (approximately 50%).
+- Unit tests cover interrupted stream/reopen/resume, incomplete/incorrect ranges, checksum failure, and clearing partials without deleting models. CI and actual HF range behavior must be checked separately.

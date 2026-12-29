@@ -8,6 +8,7 @@ import java.util.UUID
 
 class ModelLibrary(private val context: Context) {
     private val directory = File(context.filesDir, "models")
+    internal fun verifiedDownloads() = VerifiedDownloadCache(directory)
     fun list(): List<File> = directory.listFiles()
         ?.filter { it.isFile && it.extension == "gguf" }
         ?.sortedBy { it.name } ?: emptyList()

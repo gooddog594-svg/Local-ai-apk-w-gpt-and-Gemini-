@@ -599,6 +599,7 @@ class MainActivity: ComponentActivity() {
     var downloadEntry by remember { mutableStateOf<CatalogModel?>(null) }
     var downloadFilename by remember { mutableStateOf("") }
     var downloadPercent by remember { mutableStateOf<Int?>(null) }
+    var confirmClearDownloads by remember { mutableStateOf(false) }
     var exportingModel by remember { mutableStateOf(false) }
     var pendingModelExport by remember { mutableStateOf<java.io.File?>(null) }
     var confirmModelExport by remember { mutableStateOf<java.io.File?>(null) }
@@ -671,7 +672,7 @@ class MainActivity: ComponentActivity() {
        Text("A suggested Q4 filename is filled in. If unavailable, check the publisher's model page. Downloads may use significant mobile data; Wi-Fi is recommended.")
        OutlinedTextField(value = downloadFilename, onValueChange = { downloadFilename = it.take(205) }, label = { Text("GGUF filename") }, singleLine = true)
        Text("Repository: ${entry.repository}", style = MaterialTheme.typography.bodySmall)
-       Text(if (entry.sha256 != null && downloadFilename == entry.suggestedFilename) "SHA-256 verification enabled" else "No trusted hash for this filename; only size and header checks.", style = MaterialTheme.typography.bodySmall)
+       Text(if (entry.sha256 != null && downloadFilename == entry.suggestedFilename) "SHA-256 verification enabled. Restart this download to resume saved bytes." else "No trusted hash for this filename; only size and header checks.", style = MaterialTheme.typography.bodySmall)
       } },
       confirmButton = { TextButton(enabled = !offlineOnly && !busy && !importing && runCatching { modelDownloadChecksum(entry.repository, downloadFilename, entry.sha256.takeIf { downloadFilename == entry.suggestedFilename }); true }.getOrDefault(false), onClick = {
        val filename = downloadFilename
@@ -685,15 +686,17 @@ class MainActivity: ComponentActivity() {
         try {
          val imported = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
           var lastPercent = -1
+          var initialBytes: Long? = null
           val started = android.os.SystemClock.elapsedRealtime()
           ModelDownloader(library).download(entry.repository, filename, entry.sha256.takeIf { filename == entry.suggestedFilename }) { received, total ->
            val percent = (received.toDouble() / total * 100).toInt().coerceIn(0, 100)
            if (percent != lastPercent) {
             lastPercent = percent
             val elapsed = (android.os.SystemClock.elapsedRealtime() - started).coerceAtLeast(1L) / 1000.0
-            val rate = received / elapsed
-            val eta = if (rate > 0) ((total - received) / rate).toLong().coerceAtLeast(0) else 0L
-            val detail = "%.1f / %.1f MiB · %.2f MiB/s · ~%ds left".format(received / 1048576.0, total / 1048576.0, rate / 1048576.0, eta)
+            val first = initialBytes ?: received.also { initialBytes = it }
+            val rate = (received - first).coerceAtLeast(0L) / elapsed
+            val eta = if (rate > 0) "~${((total - received) / rate).toLong().coerceAtLeast(0)}s left" else "estimating speed"
+            val detail = if (received == total) "All bytes received · checking model" else "%.1f / %.1f MiB · %.2f MiB/s · %s".format(received / 1048576.0, total / 1048576.0, rate / 1048576.0, eta)
             runOnUiThread { if (importing && downloadPercent != null) { downloadPercent = percent; status = detail } }
            }
           }
@@ -704,13 +707,24 @@ class MainActivity: ComponentActivity() {
           prefs.edit().putString("local_model", imported.name).apply()
           status = "Model downloaded and selected"
          } else status = "Model downloaded into library; current selection retained"
-        } catch (e: CancellationException) { status = "Download cancelled"; throw e }
+        } catch (e: CancellationException) { status = "Download stopped. Verified downloads can be resumed by choosing the same file."; throw e }
         catch (e: Exception) { status = "Download failed: ${e.message ?: "Unknown error"}" }
         finally { endTransferPriority(); residentPath = residentSession.loadedPath; importing = false; downloadPercent = null }
        }
       }) { Text("Download") } },
       dismissButton = { TextButton(onClick = { downloadEntry = null }) { Text("Cancel") } })
     }
+    if (confirmClearDownloads) AlertDialog(onDismissRequest = { confirmClearDownloads = false }, title = { Text("Clear unfinished model downloads?") },
+     text = { Text("Deletes saved partial download bytes, not installed models. You will need to restart interrupted downloads.") },
+     confirmButton = { TextButton(onClick = {
+      confirmClearDownloads = false; importing = true
+      scope.launch {
+       try { val count = withContext(Dispatchers.IO) { library.verifiedDownloads().clear() }; status = "Cleared $count unfinished downloads" }
+       catch (e: CancellationException) { throw e }
+       catch (_: Exception) { status = "Could not clear unfinished downloads" }
+       finally { importing = false }
+      }
+     }) { Text("Clear partial downloads") } }, dismissButton = { TextButton(onClick = { confirmClearDownloads = false }) { Text("Cancel") } })
     if (showModels) {
      val modelCandidates = remember(models, liveBudget, memoryProfile, residentPath) {
       models.map { model ->
@@ -723,7 +737,9 @@ class MainActivity: ComponentActivity() {
       title = { Text("Local models · ${models.size}") },
       text = {
        LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Text("Storage used: %.2f GiB".format(models.sumOf { it.length() } / 1073741824.0)) }
+        item { Text("Installed model storage: %.2f GiB".format(models.sumOf { it.length() } / 1073741824.0))
+         TextButton(enabled = !busy && !importing, onClick = { confirmClearDownloads = true }) { Text("Clear unfinished downloads") }
+        }
         if (models.isEmpty()) item { Text("No models imported yet.") }
         else item {
          Text("Recommend an imported local model", style = MaterialTheme.typography.titleSmall)
