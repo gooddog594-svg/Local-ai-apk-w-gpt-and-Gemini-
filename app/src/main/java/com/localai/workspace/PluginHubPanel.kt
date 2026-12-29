@@ -70,6 +70,8 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
     var discoveryResult by remember { mutableStateOf<org.json.JSONObject?>(null) }
     var discoveryError by remember { mutableStateOf("") }
     var selectedTools by remember(discoveryResult) { mutableStateOf(emptySet<Int>()) }
+    var toolGoal by remember(discoveryResult) { mutableStateOf("") }
+    var recommendations by remember(discoveryResult) { mutableStateOf<List<RecommendedMcpTool>?>(null) }
     var promptPreview by remember(discoveryResult, selectedTools) { mutableStateOf("") }
     var proposalText by remember(discoveryResult, selectedTools) { mutableStateOf("") }
     var reviewText by remember(discoveryResult, selectedTools, proposalText) { mutableStateOf("") }
@@ -194,6 +196,19 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                 discoveryResult?.let { result ->
                     val tools = result.getJSONArray("tools")
                     Text("Discovered tools: " + tools.length())
+                    OutlinedTextField(toolGoal, { toolGoal = it.take(200); recommendations = null },
+                        label = { Text("What tool task do you need?") }, enabled = !discoveryBusy, maxLines = 2)
+                    TextButton(enabled = !discoveryBusy && toolGoal.isNotBlank(), onClick = {
+                        recommendations = McpToolMatcher.recommend(toolGoal, tools)
+                    }) { Text("Recommend matching tools") }
+                    recommendations?.let { choices ->
+                        if (choices.isEmpty()) Text("No matching tools with all required read-only hints.")
+                        else {
+                            choices.forEach { choice -> Text("${choice.name} · matched: ${choice.matchedTerms.joinToString()}", style = MaterialTheme.typography.bodySmall) }
+                            Text("Recommendations use untrusted server metadata; nothing is executed or approved.", style = MaterialTheme.typography.bodySmall)
+                            TextButton(enabled = !discoveryBusy, onClick = { selectedTools = choices.map { it.index }.toSet() }) { Text("Select recommended tools for review") }
+                        }
+                    }
                     val selectContext: (String, org.json.JSONObject) -> Unit = { kind, item ->
                         contextKind = kind
                         contextItem = item
