@@ -65,4 +65,19 @@ class LocalModelPlannerTest {
         assertTrue(large > small)
         assertEquals((2048L - 256) * 512 * 1024, large - small)
     }
+
+    @Test fun batterySaverLimitsThreadsAndContext() {
+        val budget = MemoryBudget(8192*mib, 768*mib, false)
+        val options = LocalModelPlanner.choose(400*mib, budget, 8, LocalMemoryProfile.BATTERY_SAVER)
+        assertEquals(2048, options?.contextTokens)
+        assertEquals(2, options?.threads)
+        assertTrue(LocalMemoryProfile.BATTERY_SAVER.cpuOnly)
+    }
+
+    @Test fun highPerformanceStillRespectsAvailableCpuCount() {
+        assertEquals(6, LocalMemoryProfile.HIGH_PERFORMANCE.threads(8))
+        assertEquals(1, LocalMemoryProfile.HIGH_PERFORMANCE.threads(2))
+        assertEquals(1, LocalMemoryProfile.ADAPTIVE.threads(1))
+        assertEquals(10240, LocalMemoryProfile.ADAPTIVE.contextCap)
+    }
 }
