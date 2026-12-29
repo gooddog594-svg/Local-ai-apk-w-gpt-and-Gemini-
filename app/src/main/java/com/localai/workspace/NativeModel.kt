@@ -19,6 +19,8 @@ internal data class InferenceStats(val promptTokens: Long, val outputTokens: Lon
         usedTokens, contextCapacity, firstTokenSeconds?.let { "%.3f s".format(it) } ?: "Unavailable")
 }
 
+internal fun interface NativeProgressListener { fun onProgress(bytes: ByteArray) }
+
 class NativeModel : AutoCloseable {
     internal var lastStats: InferenceStats? = null
         private set
@@ -40,7 +42,12 @@ class NativeModel : AutoCloseable {
         maxOutput: Int, contextLimit: Int, metrics: LongArray
     ): ByteArray
 
-    @Synchronized fun generate(messages: List<InferenceMessage>): String {
+    private external fun generateNativeWithProgress(
+        model: Long, context: Long, roles: IntArray, bodies: Array<ByteArray>,
+        maxOutput: Int, contextLimit: Int, metrics: LongArray, listener: NativeProgressListener
+    ): ByteArray
+
+    @Synchronized fun generate(messages: List<InferenceMessage>, onProgress: ((String) -> Unit)? = null): String {
         val options = checkNotNull(activeOptions) { "No native model loaded" }
         check(isLoaded()) { "No native model loaded" }
         if (Thread.currentThread().isInterrupted) throw InterruptedException("Generation cancelled")
@@ -55,7 +62,11 @@ class NativeModel : AutoCloseable {
         }.toIntArray()
         val bodies = prepared.map { it.content.toByteArray(Charsets.UTF_8) }.toTypedArray()
         val metrics = LongArray(6)
-        val generate = { generateNative(handle, context, roles, bodies, options.maxOutputTokens, options.contextTokens, metrics) }
+        val generate = {
+            if (onProgress == null) generateNative(handle, context, roles, bodies, options.maxOutputTokens, options.contextTokens, metrics)
+            else generateNativeWithProgress(handle, context, roles, bodies, options.maxOutputTokens, options.contextTokens, metrics,
+                NativeProgressListener { bytes -> onProgress(bytes.toString(Charsets.UTF_8)) })
+        }
         val output = gpuJournal?.run(generate) ?: generate()
         return output.toString(Charsets.UTF_8).also {
                 check(it.isNotBlank()) { "Model returned an empty response" }
