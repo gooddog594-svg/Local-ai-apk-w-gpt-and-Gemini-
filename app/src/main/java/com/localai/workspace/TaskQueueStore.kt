@@ -9,7 +9,7 @@ import org.json.JSONObject
 internal class TaskQueueStore(directory: File) {
     private val file = AtomicFile(File(directory, "task-queue-v1.json"))
 
-    @Synchronized fun load(): List<TaskCheckpoint> = read().map { it.recovered() }
+    @Synchronized fun load(): List<TaskCheckpoint> = read()
 
     @Synchronized fun enqueue(task: TaskCheckpoint) {
         require(task.phase == TaskPhase.QUEUED && task.completedSteps == 0)
@@ -17,6 +17,37 @@ internal class TaskQueueStore(directory: File) {
         require(tasks.size < 64) { "Task queue is full" }
         require(tasks.none { it.id == task.id }) { "Task already exists" }
         write(tasks + task)
+    }
+
+    /** Explicit recovery at startup; never replays a task. */
+    @Synchronized fun recoverInterrupted(): List<TaskCheckpoint> {
+        val tasks = read()
+        val recovered = tasks.map { it.recovered() }
+        if (tasks != recovered) write(recovered)
+        return recovered
+    }
+
+    /** Compare-and-set progress for a single task; stale workers cannot overwrite newer state. */
+    @Synchronized fun transition(expected: TaskCheckpoint, next: TaskCheckpoint): TaskCheckpoint {
+        val tasks = read()
+        val index = tasks.indexOfFirst { it.id == expected.id }
+        require(index >= 0 && tasks[index] == expected) { "Task changed; reload before continuing" }
+        require(next.id == expected.id && next.title == expected.title)
+        require(next.completedSteps >= expected.completedSteps)
+        val allowed = when (expected.phase) {
+            TaskPhase.QUEUED -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.FAILED)
+            TaskPhase.RUNNING -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.COMPLETED, TaskPhase.FAILED)
+            TaskPhase.PAUSED, TaskPhase.INTERRUPTED -> setOf(TaskPhase.RUNNING, TaskPhase.FAILED)
+            TaskPhase.COMPLETED, TaskPhase.FAILED -> emptySet()
+        }
+        require(next.phase in allowed) { "Invalid task phase transition" }
+        if (next.phase == TaskPhase.RUNNING) {
+            require(tasks.none { it.id != next.id && it.phase == TaskPhase.RUNNING }) {
+                "Another task is running"
+            }
+        }
+        write(tasks.toMutableList().apply { set(index, next) })
+        return next
     }
 
     @Synchronized fun removeFinished(id: String) {
