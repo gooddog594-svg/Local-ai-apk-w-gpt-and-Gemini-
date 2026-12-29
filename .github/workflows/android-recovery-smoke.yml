@@ -39,10 +39,9 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: |
-            set -o pipefail
             adb install app/build/outputs/apk/debug/app-debug.apk
             adb install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w -e recovery_only true com.localai.workspace.test/com.localai.workspace.LocalSmokeRunner | tee recovery-smoke.txt
+            bash -o pipefail -c 'adb shell am instrument -r -w -e recovery_only true com.localai.workspace.test/com.localai.workspace.LocalSmokeRunner | tee recovery-smoke.txt'
             grep -q 'INSTRUMENTATION_CODE: -1' recovery-smoke.txt
             grep -q 'Android activity startup smoke test passed' recovery-smoke.txt
       - uses: actions/upload-artifact@v4
