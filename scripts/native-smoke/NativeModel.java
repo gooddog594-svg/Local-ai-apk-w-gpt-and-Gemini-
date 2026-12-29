@@ -74,9 +74,10 @@ public final class NativeModel {
     }
 
     public static void main(String[] args) throws InterruptedException {
-        if (args.length < 3 || args.length > 4 || (args.length == 4 && !args[3].equals("--vulkan")))
-            throw new IllegalArgumentException("Expected lib and two model paths, optionally --vulkan");
-        boolean vulkan = args.length == 4;
+        boolean vulkan = args.length > 0 && args[args.length - 1].equals("--vulkan");
+        int modelCount = args.length - 1 - (vulkan ? 1 : 0);
+        if (modelCount < 2 || modelCount > 3 || (vulkan && modelCount != 2))
+            throw new IllegalArgumentException("Expected lib and two or three CPU model paths, or two with --vulkan");
         System.load(args[0]);
         NativeModel test = new NativeModel();
         try {
@@ -114,8 +115,7 @@ public final class NativeModel {
             }
             System.out.println("PASS invalid GPU layers and unsupported GPU rejection");
         }
-        test.smoke(args[1], false);
-        test.smoke(args[2], false);
+        for (int i = 1; i <= modelCount; i++) test.smoke(args[i], false);
         if (vulkan) {
             System.out.println("Running additional Vulkan offload smoke (not a physical GPU benchmark)");
             test.smoke(args[1], true);
