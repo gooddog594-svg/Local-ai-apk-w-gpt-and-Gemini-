@@ -148,3 +148,8 @@ Development changes; CI and physical device verification are tracked separately.
 
 - Download manager: trusted SHA-256 model downloads retain up to four bounded-by-disk partial files privately; choose the same verified model again to resume via an exact HTTP Range request. Range mismatches are rejected, an HTTP 200 response restarts from zero, and final promotion requires a complete GGUF header and full SHA-256 check. No unverified partial is listed as installed. Explicit clearing removes only unfinished verified downloads. Unverified custom imports keep the previous one-shot behavior. No auto retry, concurrent queue, Wi-Fi policy, or real network/device validation claimed (approximately 50%).
 - Unit tests cover interrupted stream/reopen/resume, incomplete/incorrect ranges, checksum failure, and clearing partials without deleting models. CI and actual HF range behavior must be checked separately.
+
+### AI-generated web project source
+
+- One-click app creation: prepare an explicit provider-neutral source generation request from a project name/description, then review the latest AI response as four bounded text files with fixed safe paths. Each source file is readable in the review panel; all four must be marked reviewed before exporting a real ZIP. No source execution, testing, publishing or APK generation is performed. This complements the two working templates (approximately 45%).
+- Unit tests cover actual ZIP export, missing/duplicate/traversing paths, oversized content, trailing text and overly nested JSON. Model output quality and device UI remain unverified.
