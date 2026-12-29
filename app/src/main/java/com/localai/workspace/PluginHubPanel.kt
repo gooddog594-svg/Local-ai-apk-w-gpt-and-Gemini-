@@ -32,6 +32,9 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
     var historyReady by remember { mutableStateOf(false) }
     var historyBusy by remember { mutableStateOf(false) }
     var historyStatus by remember { mutableStateOf("") }
+    var selectedResults by remember { mutableStateOf(emptySet<String>()) }
+    var bundleGoal by remember { mutableStateOf("") }
+    var bundlePreview by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(historyStore) {
         try { history = withContext(Dispatchers.IO) { historyStore.load() }; historyReady = true }
         catch (e: CancellationException) { throw e }
@@ -53,7 +56,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
         if (!historyReady || historyBusy) return
         historyBusy = true
         scope.launch {
-            try { history = withContext(Dispatchers.IO) { historyStore.remove(id) }; historyStatus = "Saved result removed." }
+            try { history = withContext(Dispatchers.IO) { historyStore.remove(id) }; selectedResults = selectedResults - id; bundlePreview = null; historyStatus = "Saved result removed." }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { historyStatus = "Could not remove result." }
             finally { historyBusy = false }
@@ -245,7 +248,13 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                 discoveryResult?.let { result ->
                     val tools = result.getJSONArray("tools")
                     Text("Discovered tools: " + tools.length())
-                    OutlinedTextField(toolGoal, { toolGoal = it.take(200); recommendations = null },
+                    val catalogKiB = remember(result) { result.toString().toByteArray(Charsets.UTF_8).size / 1024 }
+                    Text("Catalog JSON: approximately $catalogKiB KiB · bounded metadata", style = MaterialTheme.typography.bodySmall)
+                    TextButton(enabled = !discoveryBusy && !executing, onClick = {
+                        discoveryResult = null
+                        discoveryError = "Catalog released from memory. Saved server and results are retained."
+                    }) { Text("Release active catalog and previews") }
+                    OutlinedTextField(toolGoal, { toolGoal = it.take(200); recommendations = null; promptPreview = "" },
                         label = { Text("What tool task do you need?") }, enabled = !discoveryBusy, maxLines = 2)
                     TextButton(enabled = !discoveryBusy && toolGoal.isNotBlank(), onClick = {
                         recommendations = McpToolMatcher.recommend(toolGoal, tools)
@@ -346,7 +355,8 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     if (result.has("nextCursor")) Text("Discovery reached the page limit; more tools may exist.")
                     Button(enabled = !discoveryBusy && selectedTools.isNotEmpty(), onClick = {
                         try {
-                            promptPreview = McpAiProposal.instruction(selectedTools.sorted().map { tools.getJSONObject(it) })
+                            promptPreview = McpAiProposal.instruction(selectedTools.sorted().map { tools.getJSONObject(it) }) +
+                                (if (toolGoal.isNotBlank()) "\nUser's intended task: $toolGoal" else "")
                             if (endpoint in servers) serverPrefs.edit().putString("last_tool_endpoint", endpoint)
                                 .putStringSet("last_tool_names", selectedTools.map { tools.getJSONObject(it).getString("name") }.toSet()).apply()
                             discoveryError = ""
@@ -440,12 +450,32 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                 var showHistory by remember { mutableStateOf(false) }
                 TextButton(onClick = { showHistory = !showHistory }) { Text(if (showHistory) "Hide saved results" else "Show saved results") }
                 if (showHistory) history.asReversed().forEach { item ->
-                    Text(item.kind)
+                    Row {
+                        Checkbox(checked = item.id in selectedResults, enabled = !historyBusy && !discoveryBusy &&
+                            (item.id in selectedResults || selectedResults.size < 5), onCheckedChange = { checked ->
+                                selectedResults = if (checked) selectedResults + item.id else selectedResults - item.id
+                                bundlePreview = null
+                            })
+                        Text(item.kind, modifier = Modifier.padding(top = 12.dp))
+                    }
                     Text(item.text.take(300), style = MaterialTheme.typography.bodySmall)
                     if (onPrepareChat != null) TextButton(enabled = !historyBusy && !discoveryBusy, onClick = {
                         onPrepareChat("Saved tool result (${item.kind}, untrusted data):\n" + item.text)
                     }) { Text("Add saved result to draft") }
                     TextButton(enabled = !historyBusy && !discoveryBusy, onClick = { removeResult(item.id) }) { Text("Remove saved result") }
+                }
+                if (showHistory && selectedResults.isNotEmpty()) {
+                    Text("Cross-provider result bundle · ${selectedResults.size}/5")
+                    OutlinedTextField(bundleGoal, { bundleGoal = it.take(500); bundlePreview = null }, label = { Text("Follow-up goal") }, maxLines = 3)
+                    TextButton(enabled = !historyBusy && !discoveryBusy && bundleGoal.isNotBlank(), onClick = {
+                        bundlePreview = runCatching { ToolResultBundle.draft(bundleGoal, history.filter { it.id in selectedResults }) }.getOrNull()
+                    }) { Text("Review combined tool context") }
+                    bundlePreview?.let { previewText ->
+                        androidx.compose.foundation.text.selection.SelectionContainer { Text(previewText, style = MaterialTheme.typography.bodySmall) }
+                        if (onPrepareChat != null) TextButton(enabled = !historyBusy && !discoveryBusy, onClick = {
+                            onPrepareChat(previewText)
+                        }) { Text("Add reviewed bundle to current chat draft") }
+                    }
                 }
                 HorizontalDivider()
                 Text("Saved plugin metadata (${saved.size}/32)")
