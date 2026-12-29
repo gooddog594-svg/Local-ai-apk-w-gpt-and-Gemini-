@@ -463,7 +463,7 @@ class MainActivity: ComponentActivity() {
     })
     var showGitHub by remember { mutableStateOf(false) }
     val githubStore = remember { GitHubWorkspaceStore(app.noBackupFilesDir) }
-    val taskQueue = remember { TaskQueueStore(app.noBackupFilesDir) }
+    val taskQueue = remember { TaskQueueStore.get(app.noBackupFilesDir) }
     var showTasks by remember { mutableStateOf(false) }
     WorkspaceTasks(showTasks, { showTasks = false }, taskQueue, githubStore)
     var showBackup by remember { mutableStateOf(false) }
