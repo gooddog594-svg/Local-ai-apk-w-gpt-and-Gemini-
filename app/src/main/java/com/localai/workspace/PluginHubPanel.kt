@@ -99,8 +99,8 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
     fun saveServers(next: Set<String>) {
         if (next.size > 16) return
         val update = serverPrefs.edit().putStringSet("endpoints", next.toSet())
-        if (serverPrefs.getString("last_endpoint", null) !in next) update.remove("last_endpoint")
-        if (serverPrefs.getString("last_tool_endpoint", null) !in next) update.remove("last_tool_endpoint").remove("last_tool_names")
+        if (serverPrefs.getString("last_endpoint", null).orEmpty() !in next) update.remove("last_endpoint")
+        if (serverPrefs.getString("last_tool_endpoint", null).orEmpty() !in next) update.remove("last_tool_endpoint").remove("last_tool_names")
         update.apply()
         servers = next
     }
@@ -358,7 +358,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                         if (onPrepareChat != null) TextButton(enabled = !discoveryBusy, onClick = { onPrepareChat(promptPreview) }) { Text("Add instructions to chat draft") }
                     }
                     if (!latestAssistantReply.isNullOrBlank()) TextButton(enabled = !discoveryBusy && selectedTools.isNotEmpty(), onClick = {
-                        proposalText = latestAssistantReply.take(65536)
+                        proposalText = latestAssistantReply.orEmpty().take(65536)
                     }) { Text("Use latest AI reply as proposal") }
                     OutlinedTextField(enabled = !discoveryBusy, value = proposalText, onValueChange = { proposalText = it.take(65536) },
                         label = { Text("Paste AI tool proposal") }, maxLines = 5)
