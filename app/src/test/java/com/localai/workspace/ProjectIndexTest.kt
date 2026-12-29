@@ -67,4 +67,26 @@ class ProjectIndexTest {
         assertTrue(hits.first().excerpt.contains("retry"))
         assertTrue(index.searchRelevant("the and").isEmpty())
     }
+
+    @Test fun savesEditedTextAndExportsOnlyIndexedFiles() {
+        val original = ProjectIndexer.zip(zip("src/main.kt" to "old source", "photo.jpg" to "ignored"))
+        val edited = original.replaceText("src/main.kt", "new source")
+        assertEquals("old source", original.files.single().text)
+        assertEquals("new source", edited.files.single().text)
+        val out = ByteArrayOutputStream()
+        edited.exportTextArchive(out)
+        val restored = ProjectIndexer.zip(ByteArrayInputStream(out.toByteArray()))
+        assertEquals(listOf("src/main.kt"), restored.files.map { it.path })
+        assertEquals("new source", restored.files.single().text)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun cannotEditUnindexedPath() {
+        ProjectIndexer.zip(zip("source.txt" to "old")).replaceText("other.txt", "new")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsOversizedUtf8Edit() {
+        ProjectIndexer.zip(zip("source.txt" to "old")).replaceText("source.txt", "é".repeat(20000))
+    }
 }
