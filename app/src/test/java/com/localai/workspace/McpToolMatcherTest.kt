@@ -22,4 +22,9 @@ class McpToolMatcherTest {
         assertTrue(McpToolMatcher.recommend("search", tools).isEmpty())
         assertTrue(McpToolMatcher.recommend("the and", tools).isEmpty())
     }
+
+    @Test fun restoresOnlyUnambiguousPreviouslySelectedNames() {
+        val tools = JSONArray("""[{"name":"one"},{"name":"duplicate"},{"name":"duplicate"},{"name":"new"}]""")
+        assertEquals(setOf(0), McpToolMatcher.restoreSelection(setOf("one", "duplicate", "missing"), tools))
+    }
 }
