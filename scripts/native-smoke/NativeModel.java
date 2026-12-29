@@ -15,6 +15,20 @@ public final class NativeModel {
     private native byte[] generateNative(long model, long context, int[] roles,
                                          byte[][] bodies, int maxOutput, int contextLimit, long[] metrics) throws InterruptedException;
 
+    private native byte[] generateNativeWithProgress(long model, long context, int[] roles, byte[][] bodies,
+        int maxOutput, int contextLimit, long[] metrics, Progress progress) throws InterruptedException;
+
+    public static final class Progress {
+        private byte[] last = new byte[0];
+        private int count = 0;
+        public void onProgress(byte[] snapshot) {
+            if (snapshot.length < last.length || !java.util.Arrays.equals(last, java.util.Arrays.copyOf(snapshot, last.length)))
+                throw new AssertionError("Non-monotonic native progress snapshot");
+            last = snapshot.clone();
+            count++;
+        }
+    }
+
     private static byte[] bytes(String text) { return text.getBytes(StandardCharsets.UTF_8); }
 
     private String generate(long model, long ctx, int[] roles, String... content) throws InterruptedException {
@@ -56,6 +70,14 @@ public final class NativeModel {
                 "Reply briefly with the word hello.", first, "Now say goodbye.");
             System.out.println("PASS " + Path.of(path).getFileName()
                 + ": both turns returned nonblank text (" + first.length() + ", " + next.length() + " chars)");
+            Progress progress = new Progress();
+            long[] progressMetrics = new long[6];
+            byte[] finished = generateNativeWithProgress(model, ctx, new int[]{1},
+                new byte[][]{bytes("Write a detailed paragraph about how a garden grows. Include many words.")}, 64, 512, progressMetrics, progress);
+            if (finished == null || finished.length == 0 || (progressMetrics[1] >= 16 && progress.count == 0) ||
+                !java.util.Arrays.equals(progress.last, java.util.Arrays.copyOf(finished, progress.last.length)))
+                throw new AssertionError("Missing or inconsistent native progress snapshot");
+            System.out.println("PASS native progress callback; " + progress.count + " checkpoints for " + progressMetrics[1] + " tokens");
             freeContext(ctx);
             ctx = 0;
             ctx = createContext(model, 10240, 2);
