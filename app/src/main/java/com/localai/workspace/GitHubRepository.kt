@@ -231,6 +231,17 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
         }
     }
 
+    /** Poll the exact selected run rather than searching a changing first page. */
+    fun workflowRun(target: GitHubTarget, runId: Long): GitHubRunInfo {
+        require(runId > 0)
+        val item = JSONObject(transport.request("GET", "/repos/${target.repository}/actions/runs/$runId"))
+        require(item.getLong("id") == runId && item.optString("head_branch") == target.branch) {
+            "Run no longer matches the selected branch"
+        }
+        return GitHubRunInfo(runId, item.optString("name", "Workflow").take(100), item.getString("status"),
+            if (item.isNull("conclusion")) null else item.optString("conclusion"))
+    }
+
     fun workflowJobs(target: GitHubTarget, runId: Long): List<GitHubJobInfo> {
         require(runId > 0)
         val array = JSONObject(transport.request("GET", "/repos/${target.repository}/actions/runs/$runId/jobs?per_page=30&filter=latest")).getJSONArray("jobs")
