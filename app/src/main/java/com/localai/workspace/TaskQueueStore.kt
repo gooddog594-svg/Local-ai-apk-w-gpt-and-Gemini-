@@ -18,7 +18,7 @@ internal class TaskQueueStore(directory: File) {
     @Synchronized fun load(): List<TaskCheckpoint> = read()
 
     @Synchronized fun enqueue(task: TaskCheckpoint) {
-        require(task.phase == TaskPhase.QUEUED && task.completedSteps == 0)
+        require(task.phase == TaskPhase.QUEUED && task.completedSteps == 0 && task.activeMillis == 0L)
         val tasks = read()
         require(tasks.size < 64) { "Task queue is full" }
         require(tasks.none { it.id == task.id }) { "Task already exists" }
@@ -53,7 +53,7 @@ internal class TaskQueueStore(directory: File) {
         val tasks = read()
         val previous = tasks.single { it.id == id }
         require(previous.phase in setOf(TaskPhase.FAILED, TaskPhase.CANCELLED)) { "Only failed or cancelled tasks can be retried" }
-        val next = TaskCheckpoint(newId, previous.title, TaskPhase.QUEUED, 0)
+        val next = TaskCheckpoint(newId, previous.title, TaskPhase.QUEUED, 0, maxRunMinutes = previous.maxRunMinutes)
         enqueue(next)
         return next
     }
@@ -87,7 +87,8 @@ internal class TaskQueueStore(directory: File) {
             TaskCheckpoint(item.getString("id"), item.getString("title"),
                 TaskPhase.valueOf(item.getString("phase")), item.getInt("completedSteps"),
                 if (item.isNull("reviewFingerprint")) null else item.getString("reviewFingerprint"),
-                item.optJSONArray("reviewNotes")?.let { notes -> (0 until notes.length()).map { notes.getString(it) } } ?: emptyList())
+                item.optJSONArray("reviewNotes")?.let { notes -> (0 until notes.length()).map { notes.getString(it) } } ?: emptyList(),
+                item.optInt("maxRunMinutes", 0), item.optLong("activeMillis", 0))
         }
         require(tasks.map { it.id }.distinct().size == tasks.size)
         require(tasks.count { it.phase == TaskPhase.RUNNING } <= 1)
@@ -100,7 +101,7 @@ internal class TaskQueueStore(directory: File) {
             array.put(JSONObject().put("id", it.id).put("title", it.title)
                 .put("phase", it.phase.name).put("completedSteps", it.completedSteps)
                 .put("reviewFingerprint", it.reviewFingerprint ?: JSONObject.NULL)
-                .put("reviewNotes", JSONArray(it.reviewNotes)))
+                .put("reviewNotes", JSONArray(it.reviewNotes)).put("maxRunMinutes", it.maxRunMinutes).put("activeMillis", it.activeMillis))
         }
         val bytes = JSONObject().put("version", 1).put("tasks", array).toString().toByteArray(Charsets.UTF_8)
         require(bytes.size <= 262144)
