@@ -459,7 +459,7 @@ class MainActivity: ComponentActivity() {
         draft = if (draft.isBlank()) instructions else draft + "\n\n" + instructions
         prefs.edit().putString("draft", draft).apply()
         showPlugins = false
-        status = "MCP instructions added to draft. Review before sending."
+        status = "Tool content added to draft. Review before sending."
     })
     var showGitHub by remember { mutableStateOf(false) }
     val githubStore = remember { GitHubWorkspaceStore(app.noBackupFilesDir) }
