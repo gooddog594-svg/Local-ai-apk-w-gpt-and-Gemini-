@@ -964,6 +964,9 @@ class MainActivity: ComponentActivity() {
      onTasks = { dismissSetup(); showTasks = true },
      onClose = { dismissSetup() })
     if (showAppRelease) AppReleasePanel(networkAllowed = !offlineOnly, onClose = { showAppRelease = false })
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+     status = if (granted) "Task notifications enabled." else "Task notifications not enabled; tasks remain available in app."
+    }
     if (showMemoryOptions) AlertDialog(
      onDismissRequest = { if (!busy) showMemoryOptions = false },
      title = { Text("Options") },
@@ -978,6 +981,12 @@ class MainActivity: ComponentActivity() {
         })
        }
        Text("Beginner mode keeps chat, models and setup visible. Switch back for GitHub, source editing, tasks and plugins.", style = MaterialTheme.typography.bodySmall)
+       if (android.os.Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+        TextButton(enabled = !busy && !importing, onClick = {
+         notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }) { Text("Enable task notifications") }
+       }
+       Text("Long transfers and local repository reviews can request foreground priority. Android may still pause or stop work; resume saved tasks from the workspace.", style = MaterialTheme.typography.bodySmall)
        Text("Network and agent permissions", style = MaterialTheme.typography.titleMedium)
        Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Offline-only request mode", modifier = Modifier.weight(1f))
