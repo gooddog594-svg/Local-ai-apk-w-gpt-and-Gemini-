@@ -29,6 +29,8 @@ dependencies {
  implementation("androidx.activity:activity-compose:1.10.0")
  implementation("androidx.compose.material3:material3")
  implementation("androidx.compose.foundation:foundation")
+ // Bundled Latin-script OCR: no first-use model download required.
+ implementation("com.google.mlkit:text-recognition:16.0.1")
 }
 
 kotlin { jvmToolchain(17) }
