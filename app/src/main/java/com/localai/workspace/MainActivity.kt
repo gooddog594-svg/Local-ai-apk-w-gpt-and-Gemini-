@@ -512,20 +512,34 @@ class MainActivity: ComponentActivity() {
      status = "Local excerpt added to draft. Review before sending."
     }
     var githubWorkspace by remember { mutableStateOf(GitHubWorkspaceSnapshot()) }
-    var githubReady by remember { mutableStateOf(false) }
+    var githubReady by remember { mutableStateOf(true) }
     var githubCacheError by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
-     try { githubWorkspace = withContext(Dispatchers.IO) { githubStore.load() } }
+    fun openGitHub() {
+     githubReady = false
+     showGitHub = true
+    }
+    LaunchedEffect(showGitHub) {
+     if (!showGitHub) {
+      githubWorkspace = GitHubWorkspaceSnapshot()
+      githubCacheError = null
+      githubReady = true
+      return@LaunchedEffect
+     }
+     try { githubWorkspace = withContext(Dispatchers.IO) { githubStore.load() }; githubCacheError = null }
      catch (e: CancellationException) { throw e }
      catch (_: Exception) { githubCacheError = "Saved GitHub workspace could not be restored. Clear it explicitly to start again." }
      finally { githubReady = true }
     }
+    if (showGitHub && !githubReady) AlertDialog(onDismissRequest = { showGitHub = false },
+     title = { Text("Opening GitHub workspace") },
+     text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+     confirmButton = { TextButton(onClick = { showGitHub = false }) { Text("Cancel") } })
     suspend fun saveGitHubWorkspace(next: GitHubWorkspaceSnapshot) {
      withContext(Dispatchers.IO) { githubStore.save(next) }
      githubWorkspace = next
      githubCacheError = null
     }
-    if (showGitHub) GitHubPanel(onClose = { showGitHub = false },
+    if (showGitHub && githubReady) GitHubPanel(onClose = { showGitHub = false },
      latestAssistantReply = messages.lastOrNull { it.second.startsWith("AI:") }?.first,
      staged = githubWorkspace.staged, onStaged = { saveGitHubWorkspace(githubWorkspace.copy(staged = it)) },
      contextFiles = githubWorkspace.context, onContextFiles = { saveGitHubWorkspace(githubWorkspace.copy(context = it)) },
@@ -564,7 +578,7 @@ class MainActivity: ComponentActivity() {
      profile = memoryProfile.name.replace('_', ' '),
      onModels = { dismissSetup(); showModels = true },
      onOptions = { dismissSetup(); showMemoryOptions = true },
-     onGitHub = { dismissSetup(); showGitHub = true },
+     onGitHub = { dismissSetup(); openGitHub() },
      onProjectFiles = { dismissSetup(); showProjectIndex = true },
      onTasks = { dismissSetup(); showTasks = true },
      onClose = { dismissSetup() })
@@ -693,7 +707,7 @@ class MainActivity: ComponentActivity() {
          if (showChatControls) {
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
            TextButton(enabled = !busy && !importing && !attachmentBusy, onClick = { showMemoryOptions = true }) { Text("Options") }
-           TextButton(enabled = !busy && !importing && githubReady, onClick = { showGitHub = true }) { Text("GitHub repository") }
+           TextButton(enabled = !busy && !importing && githubReady, onClick = { openGitHub() }) { Text("GitHub repository") }
            TextButton(enabled = !busy && !importing, onClick = { showPlugins = true }) { Text("Plugin Hub") }
           }
           Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
