@@ -22,7 +22,11 @@ internal fun WorkspaceTasks(
     visible: Boolean,
     onClose: () -> Unit,
     queue: TaskQueueStore,
-    workspace: GitHubWorkspaceStore
+    workspace: GitHubWorkspaceStore,
+    selectedModel: java.io.File?,
+    canStartAi: Boolean,
+    onAiBusy: (Boolean) -> Unit,
+    generateLocalReview: suspend (java.io.File, String) -> String
 ) {
     val scope = rememberCoroutineScope()
     var tasks by remember { mutableStateOf(emptyList<TaskCheckpoint>()) }
@@ -56,15 +60,21 @@ internal fun WorkspaceTasks(
     }
 
     fun start(task: TaskCheckpoint) {
-        if (!ready || editing || runningId != null || task.title != WorkspaceReview.TITLE) return
+        val ai = task.title == WorkspaceReview.AI_TITLE
+        if (!ready || editing || runningId != null || task.title !in setOf(WorkspaceReview.TITLE, WorkspaceReview.AI_TITLE)) return
+        val model = selectedModel
+        if (ai && (!canStartAi || model == null)) return
         runningId = task.id
+        if (ai) onAiBusy(true)
         requestedStop = null
         status = "Reading saved workspace…"
         job = scope.launch {
             try {
                 // Freeze the input in memory. If it changes before a later resume, stop rather than mixing reports.
                 val snapshot = withContext(Dispatchers.IO) { workspace.load() }
-                val fingerprint = withContext(Dispatchers.Default) { WorkspaceReview.fingerprint(snapshot) }
+                val fingerprint = withContext(Dispatchers.Default) {
+                    if (ai) WorkspaceReview.aiFingerprint(snapshot, requireNotNull(model)) else WorkspaceReview.fingerprint(snapshot)
+                }
                 require(task.reviewFingerprint == null || task.reviewFingerprint == fingerprint) {
                     "Workspace changed since this review started. Cancel and create a new review."
                 }
@@ -75,7 +85,10 @@ internal fun WorkspaceTasks(
                 for (index in current.completedSteps until WorkspaceReview.STEPS) {
                     ensureActive()
                     status = "Reviewing workspace · step ${index + 1} of ${WorkspaceReview.STEPS}"
-                    val note = withContext(Dispatchers.Default) { WorkspaceReview.step(snapshot, index) }
+                    val note = if (ai) {
+                        val prompt = withContext(Dispatchers.Default) { WorkspaceReview.aiPrompt(snapshot, index) }
+                        WorkspaceReview.aiNote(generateLocalReview(requireNotNull(model), prompt))
+                    } else withContext(Dispatchers.Default) { WorkspaceReview.step(snapshot, index) }
                     current = withContext(Dispatchers.IO) {
                         queue.transition(current, current.copy(completedSteps = index + 1, reviewNotes = current.reviewNotes + note))
                     }
@@ -83,7 +96,7 @@ internal fun WorkspaceTasks(
                 }
                 withContext(Dispatchers.IO) { queue.transition(current, current.copy(phase = TaskPhase.COMPLETED)) }
                 tasks = withContext(Dispatchers.IO) { queue.load() }
-                status = "Local review complete. Results saved; no remote changes made."
+                status = if (ai) "Local AI review complete. Suggestions saved; no edits or tests were run." else "Local review complete. Results saved; no remote changes made."
             } catch (e: CancellationException) {
                 val stop = requestedStop
                 // Only explicit UI stop requests mutate state here. Lifecycle cancellation is recovered next opening.
@@ -115,6 +128,7 @@ internal fun WorkspaceTasks(
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { status = "Could not persist review failure. Reopen the app to recover." }
             } finally {
+                if (ai) onAiBusy(false)
                 runningId = null
                 requestedStop = null
                 job = null
@@ -128,11 +142,15 @@ internal fun WorkspaceTasks(
         text = {
             LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
-                    Text("Review your saved GitHub files offline. Tasks run while the app is open, even if this panel is closed. No AI, network requests, builds or commits are executed.")
+                    Text("Review saved GitHub files offline. Tasks run while the app is open, even if this panel is closed. You can run deterministic checks or ask the selected local model for four short review findings. No remote requests, builds or commits are executed.")
                     Text(status, style = MaterialTheme.typography.bodySmall)
                     Button(enabled = ready && !editing && runningId == null && tasks.size < 64, onClick = {
                         mutate { queue.enqueue(TaskCheckpoint(UUID.randomUUID().toString(), WorkspaceReview.TITLE, TaskPhase.QUEUED, 0)) }
                     }) { Text("Queue workspace review") }
+                    Button(enabled = ready && !editing && runningId == null && tasks.size < 64, onClick = {
+                        mutate { queue.enqueue(TaskCheckpoint(UUID.randomUUID().toString(), WorkspaceReview.AI_TITLE, TaskPhase.QUEUED, 0)) }
+                    }) { Text("Queue local AI review") }
+                    if (!canStartAi && runningId == null) Text("To start an AI review, choose Local mode, select a GGUF model, and add repository context.", style = MaterialTheme.typography.bodySmall)
                     if (runningId != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(enabled = requestedStop == null, onClick = { requestedStop = TaskPhase.PAUSED; job?.cancel() }) { Text("Pause") }
@@ -150,7 +168,9 @@ internal fun WorkspaceTasks(
                         if (runningId == null && ready && !editing) {
                             when (task.phase) {
                                 TaskPhase.QUEUED, TaskPhase.PAUSED, TaskPhase.INTERRUPTED -> {
-                                    if (task.title == WorkspaceReview.TITLE) TextButton(onClick = { start(task) }) {
+                                    if (task.title in setOf(WorkspaceReview.TITLE, WorkspaceReview.AI_TITLE)) TextButton(
+                                        enabled = task.title != WorkspaceReview.AI_TITLE || canStartAi,
+                                        onClick = { start(task) }) {
                                         Text(if (task.phase == TaskPhase.QUEUED) "Start review" else "Resume review")
                                     }
                                     TextButton(onClick = { mutate { queue.transition(task, task.copy(phase = TaskPhase.CANCELLED)) } }) { Text("Cancel task") }
