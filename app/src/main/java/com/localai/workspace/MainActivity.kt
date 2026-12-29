@@ -994,6 +994,34 @@ class MainActivity: ComponentActivity() {
       }
      },
      confirmButton = { TextButton(enabled = !busy, onClick = { showMemoryOptions = false }) { Text("Close") } })
+    var showRouteAdvice by remember { mutableStateOf(false) }
+    if (showRouteAdvice) {
+     val localReady = BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory &&
+      (modelResident || LocalModelPlanner.choose(selectedModel.length().coerceAtLeast(1L), liveBudget, Runtime.getRuntime().availableProcessors(), memoryProfile) != null)
+     val configured = buildSet {
+      if (!prefs.getString("model_GEMINI", "").isNullOrBlank()) add("Gemini")
+      if (!prefs.getString("model_OPENAI", "").isNullOrBlank()) add("OpenAI")
+      if (!prefs.getString("compatible_model", "").isNullOrBlank() &&
+       runCatching { CompatibleEndpoint.validate(prefs.getString("compatible_endpoint", "").orEmpty()) }.isSuccess) add("Compatible")
+     }
+     val candidates = RequestRouteAdvisor.evaluate(offlineOnly, localReady, modelResident, selectedAttachment?.mimeType, configured)
+     val suggested = RequestRouteAdvisor.recommend(candidates, provider)
+     AlertDialog(onDismissRequest = { showRouteAdvice = false }, title = { Text("Request routing") },
+      text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+       Text("Capability advice only. Selecting a route never sends a message, changes your memory profile, or unloads a resident model. Online authentication and server capability are checked when you send.")
+       candidates.forEach { candidate ->
+        Text(candidate.provider + if (candidate == suggested) " · Suggested" else "", style = MaterialTheme.typography.titleSmall)
+        Text(candidate.reason, style = MaterialTheme.typography.bodySmall)
+        TextButton(enabled = candidate.eligible && !busy && !importing && !attachmentBusy, onClick = {
+         provider = candidate.provider
+         prefs.edit().putString("provider", provider).apply()
+         showRouteAdvice = false
+         status = "Route selected; review and send manually."
+        }) { Text("Select ${candidate.provider}") }
+       }
+      } },
+      confirmButton = { TextButton(onClick = { showRouteAdvice = false }) { Text("Close") } })
+    }
     var showChatControls by remember { mutableStateOf(false) }
     val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -1120,6 +1148,7 @@ class MainActivity: ComponentActivity() {
            }, label = { Text(name) })
           }
          }
+         TextButton(enabled = !busy && !importing && !attachmentBusy, onClick = { showRouteAdvice = true }) { Text("Recommend a route") }
          if (advancedWorkspace || provider == "Compatible") FilterChip(enabled = !busy && !importing && !offlineOnly, selected = provider == "Compatible", onClick = {
           provider = "Compatible"; selectedAttachment = null
           prefs.edit().putString("provider", provider).apply()
