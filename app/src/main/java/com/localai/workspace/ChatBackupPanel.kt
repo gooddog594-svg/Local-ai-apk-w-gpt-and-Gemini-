@@ -27,7 +27,7 @@ internal fun ChatBackupPanel(
     var pendingRestore by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
     var missingCount by remember { mutableStateOf(0) }
 
-    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && !busy) {
             busy = true
             scope.launch {
@@ -73,7 +73,7 @@ internal fun ChatBackupPanel(
                 Text("Backups contain chat messages as readable JSON, not models, attachments, API keys or settings. Choose a private destination. No upload is made by the app.")
                 Text(status, style = MaterialTheme.typography.bodySmall)
                 TextButton(enabled = !busy && pendingRestore == null, onClick = { export.launch("local-ai-chat-backup.json") }) { Text("Export chat backup") }
-                TextButton(enabled = !busy && pendingRestore == null, onClick = { import.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text("Inspect backup to restore") }
+                TextButton(enabled = !busy && pendingRestore == null, onClick = { importPicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text("Inspect backup to restore") }
                 val backup = pendingRestore
                 if (backup != null) {
                     Text("Append $missingCount missing messages? Existing messages will not be deleted or duplicated.")
