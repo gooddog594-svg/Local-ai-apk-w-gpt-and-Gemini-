@@ -1,0 +1,60 @@
+package com.localai.workspace
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import org.junit.Assert.*
+import org.junit.Test
+
+class ProjectIndexTest {
+    private fun zip(vararg files: Pair<String, String>): ByteArrayInputStream {
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { out ->
+            files.forEach { (name, text) ->
+                out.putNextEntry(ZipEntry(name))
+                out.write(text.toByteArray(Charsets.UTF_8))
+                out.closeEntry()
+            }
+        }
+        return ByteArrayInputStream(bytes.toByteArray())
+    }
+
+    @Test fun indexesTextAndFindsExactSourceLine() {
+        val index = ProjectIndexer.zip(zip("src/Main.kt" to "class Demo\nfun calculate() = 42\n", "photo.jpg" to "ignored"))
+        assertEquals(2, index.scanned)
+        assertEquals(1, index.skipped)
+        val hit = index.search("CALCULATE").single()
+        assertEquals("src/Main.kt", hit.path)
+        assertEquals(2, hit.line)
+        assertTrue(hit.excerpt.contains("calculate"))
+        assertTrue(index.report().contains("src/Main.kt"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsTraversal() {
+        ProjectIndexer.zip(zip("../escape.txt" to "not extracted"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsBackslashTraversal() {
+        ProjectIndexer.zip(zip("..\\escape.txt" to "not extracted"))
+    }
+
+    @Test fun skipsOversizedAndKnownSecretFiles() {
+        val index = ProjectIndexer.zip(zip("big.txt" to "a".repeat(ProjectIndexer.MAX_TEXT_BYTES + 1),
+            ".env" to "PRIVATE=value", "readme.md" to "valid"))
+        assertEquals(listOf("readme.md"), index.files.map { it.path })
+        assertEquals(2, index.skipped)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsExcessExpandedBytesEvenWhenSkipped() {
+        ProjectIndexer.zip(zip("large.bin" to "x".repeat(16 * 1024 * 1024 + 1)))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsInvalidUtf8Text() {
+        ProjectIndexer.text(ByteArrayInputStream(byteArrayOf(0xC3.toByte(), 0x28)))
+    }
+}
