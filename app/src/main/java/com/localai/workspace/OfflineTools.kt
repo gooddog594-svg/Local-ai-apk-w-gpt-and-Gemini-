@@ -5,7 +5,9 @@ import org.json.JSONObject
 import org.json.JSONTokener
 
 internal enum class OfflineTool(val label: String) {
-    TEXT_STATS("Text statistics"), JSON_FORMAT("JSON format"), CALCULATOR("Calculator")
+    TEXT_STATS("Text statistics"), JSON_FORMAT("JSON format"), CALCULATOR("Calculator"),
+    SHA256("SHA-256 text digest"), UNIQUE_LINES("Unique sorted lines"), URI_INSPECT("URI inspection (no request)"),
+    JSON_KEYS("JSON top-level keys")
 }
 
 /** Built-in deterministic tools only: no network, shell, filesystem or model access. */
@@ -20,6 +22,21 @@ internal object OfflineTools {
                 "Characters (UTF-16): ${input.length}\nUTF-8 bytes: ${input.toByteArray(Charsets.UTF_8).size}\nWords: $words\nLines: $lines"
             }
             OfflineTool.JSON_FORMAT -> formatJson(input)
+            OfflineTool.SHA256 -> java.security.MessageDigest.getInstance("SHA-256")
+                .digest(input.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+            OfflineTool.UNIQUE_LINES -> input.lineSequence().toSet().sorted().joinToString("\n")
+                .also { require(it.length <= 8192) { "Result exceeds limit" } }
+            OfflineTool.URI_INSPECT -> {
+                val uri = java.net.URI(input.trim())
+                require(uri.isAbsolute && uri.rawUserInfo == null && uri.rawFragment == null) { "Use an absolute URI without credentials or fragment" }
+                "Scheme: ${uri.scheme}\nHost: ${uri.host.orEmpty()}\nPort: ${uri.port}\nPath: ${uri.rawPath.orEmpty()}\nQuery present: ${uri.rawQuery != null}"
+                    .also { require(it.length <= 8192) }
+            }
+            OfflineTool.JSON_KEYS -> {
+                val formatted = formatJson(input)
+                val obj = JSONObject(formatted)
+                obj.keys().asSequence().sorted().joinToString("\n").also { require(it.length <= 8192) }
+            }
             OfflineTool.CALCULATOR -> {
                 require(input.length <= 160) { "Expression too long" }
                 Arithmetic(input).evaluate().toString()
