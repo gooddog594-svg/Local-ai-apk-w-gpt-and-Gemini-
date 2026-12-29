@@ -152,6 +152,55 @@ class MainActivity: ComponentActivity() {
     var keyDraft by remember { mutableStateOf("") }
     var modelDraft by remember { mutableStateOf("") }
     var settingsProvider by remember { mutableStateOf(CloudProviderId.GEMINI) }
+    var compatibleSettings by remember { mutableStateOf(false) }
+    var endpointDraft by remember { mutableStateOf("") }
+    var compatibleModelDraft by remember { mutableStateOf("") }
+    var compatibleTokenDraft by remember { mutableStateOf("") }
+    if (compatibleSettings) {
+     AlertDialog(onDismissRequest = { compatibleSettings = false; compatibleTokenDraft = "" },
+      title = { Text("Compatible server") },
+      text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+       Text("Connect only to an authorized HTTPS server. Your chat is shared only after you confirm each request. Text only.")
+       OutlinedTextField(value = endpointDraft, onValueChange = { endpointDraft = it }, label = { Text("HTTPS chat/completions URL") })
+       OutlinedTextField(value = compatibleModelDraft, onValueChange = { compatibleModelDraft = it }, label = { Text("Model ID") })
+       OutlinedTextField(value = compatibleTokenDraft, onValueChange = { compatibleTokenDraft = it }, label = { Text("New server token (optional)") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+       TextButton(onClick = {
+        val endpoint = prefs.getString("compatible_endpoint", "").orEmpty()
+        compatibleSettings = false; compatibleTokenDraft = ""; busy = true
+        scope.launch {
+         try { withContext(Dispatchers.IO) { if (endpoint.isNotBlank()) keyStore.removeCompatibleKey(endpoint) }; status = "Server token removed" }
+         catch (e: CancellationException) { throw e }
+         catch (_: Exception) { status = "Could not remove server token" }
+         finally { busy = false }
+        }
+       }) { Text("Remove current server token") }
+      } },
+      confirmButton = { TextButton(onClick = {
+       val verified = runCatching { CompatibleEndpoint.validate(endpointDraft) }
+       val model = compatibleModelDraft.trim()
+       val token = compatibleTokenDraft.trim()
+       if (verified.isFailure || runCatching { CompatibleEndpoint.validateModel(model) }.isFailure ||
+        token.length > 8192 || token.any { it.code !in 33..126 }) {
+        status = "Invalid server URL, model ID or token"; return@TextButton
+       }
+       val endpoint = verified.getOrThrow()
+       compatibleSettings = false; compatibleTokenDraft = ""; busy = true
+       scope.launch {
+        try {
+         withContext(Dispatchers.IO) {
+          val previous = prefs.getString("compatible_endpoint", "").orEmpty()
+          if (token.isNotBlank()) keyStore.saveCompatibleKey(endpoint, token)
+          if (previous.isNotBlank() && previous != endpoint) keyStore.removeCompatibleKey(previous)
+          check(prefs.edit().putString("compatible_endpoint", endpoint).putString("compatible_model", model).commit())
+         }
+         status = "Compatible server settings saved"
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { status = "Could not save server settings" }
+        finally { busy = false }
+       }
+      }) { Text("Save") } },
+      dismissButton = { TextButton(onClick = { compatibleSettings = false; compatibleTokenDraft = "" }) { Text("Cancel") } })
+    }
     if (settings) {
      AlertDialog(onDismissRequest = { settings = false; keyDraft = "" },
       title = { Text("${settingsProvider.name} settings") },
@@ -408,7 +457,7 @@ class MainActivity: ComponentActivity() {
          Text(attachment.displayName)
          Text(attachment.mimeType, style = MaterialTheme.typography.bodySmall)
          if (attachment.mimeType in setOf("image/png", "image/jpeg", "image/webp")) TextButton(enabled = !busy && !attachmentBusy && !importing && !liveBudget.lowMemory, onClick = { readScreenshot(attachment) }) { Text("Read screenshot text offline") }
-         if (attachment.mimeType in setOf("image/png", "image/jpeg", "image/webp", "text/plain", "application/pdf")) TextButton(enabled = !busy && provider != "Local" && (attachment.mimeType != "application/pdf" || provider == "Gemini"), onClick = { selectedAttachment = attachment; showAttachments = false }) { Text("Attach to next online message") }
+         if (attachment.mimeType in setOf("image/png", "image/jpeg", "image/webp", "text/plain", "application/pdf")) TextButton(enabled = !busy && provider in listOf("Gemini", "OpenAI") && (attachment.mimeType != "application/pdf" || provider == "Gemini"), onClick = { selectedAttachment = attachment; showAttachments = false }) { Text("Attach to next online message") }
          TextButton(enabled = !busy && !attachmentBusy, onClick = { showAttachments = false; deleteAttachment = attachment }) { Text("Delete saved copy") }
         }
        }
@@ -909,18 +958,25 @@ class MainActivity: ComponentActivity() {
         val loadLabel = if (loadMs == null) "model reused" else "load %.2f s".format(loadMs / 1000.0)
         status = "Offline response saved · $loadLabel · %.2f s total".format(elapsedMs / 1000.0)
        } else {
-        val selected = if (source == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
-        val model = prefs.getString("model_${selected.name}", "") ?: ""
-        val key = withContext(Dispatchers.IO) { keyStore.read(selected) }
-        check(!key.isNullOrBlank() && model.isNotBlank()) { "Configure API key and model first" }
         // Bound the online history allocation as well as the native history.
         val history = messages.takeLast(256).map { (text, origin) ->
          InferenceMessage(if (origin.startsWith("AI:")) InferenceMessage.Role.ASSISTANT else InferenceMessage.Role.USER, text)
         }
         status = "Waiting for $source…"
-        val answer = StringBuilder()
-        OfficialCloudProvider(selected) { key }.generate(CloudRequest(model, history, listOfNotNull(image))).collect { answer.append(it) }
-        val response = answer.toString()
+        val response = if (source == "Compatible") {
+         val endpoint = CompatibleEndpoint.validate(prefs.getString("compatible_endpoint", "").orEmpty())
+         val model = prefs.getString("compatible_model", "").orEmpty()
+         val token = withContext(Dispatchers.IO) { keyStore.readCompatibleKey(endpoint) }
+         CompatibleCloudProvider(endpoint, token).generate(CloudRequest(model, history))
+        } else {
+         val selected = if (source == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
+         val model = prefs.getString("model_${selected.name}", "").orEmpty()
+         val key = withContext(Dispatchers.IO) { keyStore.read(selected) }
+         check(!key.isNullOrBlank() && model.isNotBlank()) { "Configure API key and model first" }
+         val answer = StringBuilder()
+         OfficialCloudProvider(selected) { key }.generate(CloudRequest(model, history, listOfNotNull(image))).collect { answer.append(it) }
+         answer.toString()
+        }
         withContext(Dispatchers.IO) { store.save(response, "AI:$source") }
         messages = messages + (response to "AI:$source")
         selectedAttachment = null
@@ -928,7 +984,7 @@ class MainActivity: ComponentActivity() {
        }
        } catch(e: CancellationException) { status = "Request cancelled"; throw e } catch(e: Exception) { status = "Request failed: ${e.message}" } finally { residentPath = residentSession.loadedPath; busy = false } } }
     if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") },
-     text = { Text(if (retryOnline) "Retry the last saved unanswered message with $provider. The latest 256 messages and any selected attachment will be sent. An earlier attempt may already have been processed; API charges may apply again." else "Up to the latest 256 chat messages, including your new message, and any selected attachment will be sent to $provider. API charges may apply.") },
+     text = { Text(if (provider == "Compatible") "Send up to the last 256 text messages to ${prefs.getString("compatible_endpoint", "").orEmpty()}. This is a remote server; retrying may repeat a previously processed request." else if (retryOnline) "Retry the last saved unanswered message with $provider. The latest 256 messages and any selected attachment will be sent. An earlier attempt may already have been processed; API charges may apply again." else "Up to the latest 256 chat messages, including your new message, and any selected attachment will be sent to $provider. API charges may apply.") },
      confirmButton = { TextButton(onClick = { confirmOnline = false; send(retryOnline); retryOnline = false }) { Text(if (retryOnline) "Retry" else "Send") } },
      dismissButton = { TextButton(onClick = { confirmOnline = false }) { Text("Cancel") } })
     Surface(Modifier.fillMaxSize()) {
@@ -971,6 +1027,10 @@ class MainActivity: ComponentActivity() {
            }, label = { Text(name) })
           }
          }
+         FilterChip(enabled = !busy && !importing && !offlineOnly, selected = provider == "Compatible", onClick = {
+          provider = "Compatible"; selectedAttachment = null
+          prefs.edit().putString("provider", provider).apply()
+         }, label = { Text("Compatible server") })
          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
           Button(enabled = !importing && !busy, onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) }) {
            Text(if (importing) "Importing…" else "Import GGUF")
@@ -981,9 +1041,15 @@ class MainActivity: ComponentActivity() {
           Text(if (exportingModel) "Cancel export" else if (downloadPercent != null) "Cancel download" else "Cancel import")
          }
          if (provider != "Local") TextButton(enabled = !busy && !importing, onClick = {
-          settingsProvider = if (provider == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
-          modelDraft = prefs.getString("model_${settingsProvider.name}", "") ?: ""
-          keyDraft = ""; settings = true
+          if (provider == "Compatible") {
+           endpointDraft = prefs.getString("compatible_endpoint", "").orEmpty()
+           compatibleModelDraft = prefs.getString("compatible_model", "").orEmpty()
+           compatibleTokenDraft = ""; compatibleSettings = true
+          } else {
+           settingsProvider = if (provider == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
+           modelDraft = prefs.getString("model_${settingsProvider.name}", "") ?: ""
+           keyDraft = ""; settings = true
+          }
          }) { Text("Configure $provider") }
          Text(when {
           provider != "Local" -> "Online mode · requires confirmation"
