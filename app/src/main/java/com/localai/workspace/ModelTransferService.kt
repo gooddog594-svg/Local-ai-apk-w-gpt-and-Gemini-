@@ -27,8 +27,17 @@ internal class ModelTransferService : Service() {
             .setContentTitle(if (requestedOperation == REVIEW) "Local AI repository review" else "Local AI model transfer")
             .setContentText("Open Local AI to view progress or cancel")
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build()
-        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        else startForeground(NOTIFICATION, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            else startForeground(NOTIFICATION, notification)
+        } catch (_: RuntimeException) {
+            // Android can reject promotion (for example, exhausted data-sync allowance).
+            val callback = timeoutCallback
+            requestedOperation = null
+            timeoutCallback = null
+            try { callback?.invoke() } finally { stopSelf() }
+            return START_NOT_STICKY
+        }
         instance = this
         if (requestedOperation == null) finishTransfer()
         return START_NOT_STICKY
@@ -84,6 +93,7 @@ internal class ModelTransferService : Service() {
             if (requestedOperation != operation) return
             endAll()
         }
+        internal fun isReviewForeground(): Boolean = instance != null && requestedOperation == REVIEW
         fun endAll() {
             requestedOperation = null
             timeoutCallback = null
