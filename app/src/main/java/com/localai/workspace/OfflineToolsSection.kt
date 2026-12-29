@@ -28,6 +28,49 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
     } ?: example) }
     var recipeNotice by remember { mutableStateOf("") }
     val recipe = remember(recipeText) { runCatching { OfflineToolRecipe.parse(recipeText) }.getOrNull() }
+    val importRecipe = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !busy) {
+            busy = true
+            scope.launch {
+                try {
+                    val raw = withContext(Dispatchers.IO) {
+                        requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                            val buffer = ByteArray(1024)
+                            val out = java.io.ByteArrayOutputStream()
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                require(out.size() + n <= 4096)
+                                out.write(buffer, 0, n)
+                            }
+                            val bytes = out.toByteArray()
+                            Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+                        }.also { OfflineToolRecipe.parse(it) }
+                    }
+                    recipeText = raw; output = null; error = ""; recipeNotice = "Recipe imported for review; not executed or saved."
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { recipeNotice = "Invalid recipe or file exceeds 4 KiB." }
+                finally { busy = false }
+            }
+        }
+    }
+    val exportRecipe = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null && !busy) {
+            val raw = recipeText
+            busy = true
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        OfflineToolRecipe.parse(raw)
+                        requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(raw.toByteArray(Charsets.UTF_8)) }
+                    }
+                    recipeNotice = "Recipe exported as declarative JSON."
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { recipeNotice = "Recipe export failed." }
+                finally { busy = false }
+            }
+        }
+    }
     TextButton(enabled = available && !busy, onClick = { expanded = !expanded }) { Text(if (expanded) "Hide built-in tools" else "Built-in offline tools") }
     if (expanded) {
         Text("These tools run locally without a model or internet connection. Results stay in this panel until you explicitly add them to chat.")
@@ -63,6 +106,10 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
                     recipeText = example; output = null; error = ""; recipeNotice = "Example loaded; saved recipe unchanged until Save."
                 }) { Text("Load example") }
             }
+            Row {
+                TextButton(enabled = available && !busy, onClick = { importRecipe.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text("Import recipe") }
+                TextButton(enabled = available && !busy && recipe != null, onClick = { exportRecipe.launch("local-ai-tool-recipe.json") }) { Text("Export recipe") }
+            }
             if (recipeNotice.isNotBlank()) Text(recipeNotice, style = MaterialTheme.typography.bodySmall)
         } else OfflineTool.entries.forEach { tool ->
             Row {
@@ -82,7 +129,10 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
             val arguments = input
             val selectedRecipe = if (recipeMode) recipe else null
             scope.launch {
-                try { output = kotlinx.coroutines.runInterruptible(Dispatchers.Default) { selectedRecipe?.run(arguments) ?: OfflineTools.run(tool, arguments) }; error = "" }
+                try { output = kotlinx.coroutines.withTimeout(5000L) {
+                    kotlinx.coroutines.runInterruptible(Dispatchers.Default) { selectedRecipe?.run(arguments) ?: OfflineTools.run(tool, arguments) }
+                }; error = "" }
+                catch (_: kotlinx.coroutines.TimeoutCancellationException) { error = "Tool time budget exceeded."; output = null }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { error = "Invalid input or tool limit reached."; output = null }
                 finally { busy = false }
