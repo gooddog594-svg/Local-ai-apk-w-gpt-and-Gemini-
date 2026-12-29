@@ -30,6 +30,15 @@ class ApiKeyStore(context: Context) {
     fun save(provider: CloudProviderId, value: String) = saveNamed(provider.name, value)
     fun saveGitHubToken(value: String) = saveNamed("GITHUB_TOKEN", value)
 
+    private fun compatibleName(endpoint: String): String {
+        val normalized = CompatibleEndpoint.validate(endpoint)
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(Charsets.UTF_8))
+        return "COMPATIBLE_" + digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+    fun saveCompatibleKey(endpoint: String, value: String) = saveNamed(compatibleName(endpoint), value)
+    fun readCompatibleKey(endpoint: String): String? = readNamed(compatibleName(endpoint))
+    fun removeCompatibleKey(endpoint: String) = removeNamed(compatibleName(endpoint))
+
     private fun saveNamed(name: String, value: String) {
         require(value.isNotBlank()) { "API key is empty" }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
