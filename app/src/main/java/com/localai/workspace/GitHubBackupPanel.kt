@@ -44,7 +44,7 @@ internal fun GitHubBackupPanel(visible: Boolean, onClose: () -> Unit, store: Git
             }
         } else clear()
     }
-    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && !busy) {
             val secret = passphrase.toCharArray()
             clear(); busy = true
@@ -72,7 +72,7 @@ internal fun GitHubBackupPanel(visible: Boolean, onClose: () -> Unit, store: Git
                     OutlinedTextField(passphrase, { passphrase = it.take(128) }, label = { Text("Passphrase (8–128 characters)") },
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true, enabled = !busy)
                     TextButton(enabled = !busy && passphrase.length >= 8, onClick = { export.launch("local-ai-github-workspace.laig") }) { Text("Export encrypted workspace") }
-                    TextButton(enabled = !busy && passphrase.length >= 8, onClick = { import.launch(arrayOf("application/octet-stream", "*/*")) }) { Text("Inspect encrypted workspace backup") }
+                    TextButton(enabled = !busy && passphrase.length >= 8, onClick = { importPicker.launch(arrayOf("application/octet-stream", "*/*")) }) { Text("Inspect encrypted workspace backup") }
                 }
                 preview?.let { snapshot ->
                     Text("${snapshot.staged.size} staged files · ${snapshot.context.size} saved context files")
