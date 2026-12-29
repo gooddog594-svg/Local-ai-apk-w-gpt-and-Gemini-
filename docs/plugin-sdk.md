@@ -19,18 +19,22 @@ All requested permissions must be explicitly granted before a plugin can be perm
 
 Run the Android unit tests to validate the parser and permission checks.
 
-## MCP preview (0.5.16)
+## MCP preview (0.5.18)
 
 Open Menu → Plugin Hub, enter a trusted HTTPS MCP endpoint, and choose Discover server. The preview uses the 2025-03-26 Streamable HTTP protocol, supports JSON and SSE response bodies (LF, CRLF and CR), closes server-assigned sessions on a best-effort basis, and accepts an optional in-memory bearer token. Tokens are not saved. Catalogs support bounded pagination for tools, resources, resource templates and prompts.
 
 ### Try a tool
-1. Select a tool and preview the AI instructions; add them to a chat draft if desired.
-2. Paste a standalone proposal with `name` and `arguments`, then review the exact request, schema, endpoint and server hints.
+1. Select a tool and preview the AI instructions; add them to a chat draft if desired. The local metadata matcher can recommend up to four explicitly declared read-only/non-destructive/closed-world tools and display matched terms. Recommendations are not permissions.
+2. Paste a standalone proposal with `name` and `arguments`, or explicitly import the latest AI reply into the proposal field. Review the exact request, schema, endpoint and server hints. If the endpoint was saved, the last selected unique tool names may be restored after rediscovery; no approval or access token is persisted.
 3. For explicitly read-only, non-destructive, closed-world tools, confirm trust and run once. A fresh catalog check must match the review. Server hints are unverified claims, so use a trusted server and never supply unnecessary sensitive data.
-4. Review the bounded text result and optionally add it to the existing chat draft. There is no automatic submission or automatic retry.
+4. Review the bounded text result and optionally add it to the existing chat draft. Explicitly save a preview to the private journal (20 results, 4,000 characters each), or remove it later. The journal contains result text that may be sensitive; no credential or endpoint fields are included. There is no automatic submission or automatic retry.
 
 ### Browse context
 Select a listed resource or prompt. For prompts, enter declared string arguments as JSON. Review the complete request and explicitly approve retrieval, which rechecks the selected metadata against the current catalog. Text results are previews; binary content, extra resource URIs and over-limit text are omitted. Resource templates can be browsed but are not expanded.
+
+### Built-in offline tools
+
+The Plugin Hub exposes deterministic text statistics, bounded JSON formatting and a small arithmetic parser. These receive text inputs only, do not execute arbitrary code or open files/network connections, and return visible results that can be explicitly saved or transferred to the chat draft. Offline-only request mode blocks remote MCP calls while these built-in tools remain available. The built-in registry is not a third-party executable plugin SDK.
 
 ### Remaining limitations
 - No unattended tool execution, write-capable tool calls, stdio subprocesses, OAuth flows, or automatic resource subscriptions.
