@@ -29,13 +29,27 @@ class LocalSmokeRunner : Instrumentation() {
             }
             ChatStore(targetContext, name).use { store ->
                 check(store.load() == listOf("Question" to "Local"))
-                store.stageResponse(store.requestAnchor(), "Completed answer", "AI:Local")
+                val anchor = store.requestAnchor()
+                store.stagePartialResponse(anchor, "Incomplete snapshot")
+                check(store.loadPartialResponse()?.text == "Incomplete snapshot")
+                store.stageResponse(anchor, "Completed answer", "AI:Local")
+                check(store.loadPartialResponse() == null)
                 // Simulate a process interruption before the final append.
             }
             ChatStore(targetContext, name).use { store ->
                 check(store.recoverResponse())
                 check(!store.recoverResponse())
                 check(store.load() == listOf("Question" to "Local", "Completed answer" to "AI:Local"))
+                check(store.loadPartialResponse() == null)
+                store.save("Interrupted", "Local")
+                store.stagePartialResponse(store.requestAnchor(), "Recovered fragment")
+            }
+            ChatStore(targetContext, name).use { store ->
+                val recovered = checkNotNull(store.loadPartialResponse())
+                check(recovered.text == "Recovered fragment")
+                val history = store.acceptPartialResponse(recovered)
+                check(history.last() == ("[Recovered incomplete local reply]\nRecovered fragment" to "AI:Local"))
+                check(store.loadPartialResponse() == null)
                 store.save("Next", "Local")
                 val anchor = store.requestAnchor()
                 store.stageResponse(anchor, "Stale answer", "AI:Local")
