@@ -34,11 +34,13 @@ internal class TaskQueueStore(directory: File) {
         require(index >= 0 && tasks[index] == expected) { "Task changed; reload before continuing" }
         require(next.id == expected.id && next.title == expected.title)
         require(next.completedSteps >= expected.completedSteps)
+        require(expected.reviewFingerprint == null || next.reviewFingerprint == expected.reviewFingerprint)
+        require(next.reviewNotes.take(expected.reviewNotes.size) == expected.reviewNotes)
         val allowed = when (expected.phase) {
-            TaskPhase.QUEUED -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.FAILED)
-            TaskPhase.RUNNING -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.COMPLETED, TaskPhase.FAILED)
-            TaskPhase.PAUSED, TaskPhase.INTERRUPTED -> setOf(TaskPhase.RUNNING, TaskPhase.FAILED)
-            TaskPhase.COMPLETED, TaskPhase.FAILED -> emptySet()
+            TaskPhase.QUEUED -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.FAILED, TaskPhase.CANCELLED)
+            TaskPhase.RUNNING -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.COMPLETED, TaskPhase.FAILED, TaskPhase.CANCELLED)
+            TaskPhase.PAUSED, TaskPhase.INTERRUPTED -> setOf(TaskPhase.RUNNING, TaskPhase.FAILED, TaskPhase.CANCELLED)
+            TaskPhase.COMPLETED, TaskPhase.FAILED, TaskPhase.CANCELLED -> emptySet()
         }
         require(next.phase in allowed) { "Invalid task phase transition" }
         if (next.phase == TaskPhase.RUNNING) {
@@ -54,7 +56,7 @@ internal class TaskQueueStore(directory: File) {
     @Synchronized fun retryFailed(id: String, newId: String): TaskCheckpoint {
         val tasks = read()
         val previous = tasks.single { it.id == id }
-        require(previous.phase == TaskPhase.FAILED) { "Only failed tasks can be retried" }
+        require(previous.phase in setOf(TaskPhase.FAILED, TaskPhase.CANCELLED)) { "Only failed or cancelled tasks can be retried" }
         val next = TaskCheckpoint(newId, previous.title, TaskPhase.QUEUED, 0)
         enqueue(next)
         return next
@@ -63,7 +65,7 @@ internal class TaskQueueStore(directory: File) {
     @Synchronized fun removeFinished(id: String) {
         val tasks = read()
         val task = tasks.single { it.id == id }
-        require(task.phase == TaskPhase.COMPLETED || task.phase == TaskPhase.FAILED)
+        require(task.phase in setOf(TaskPhase.COMPLETED, TaskPhase.FAILED, TaskPhase.CANCELLED))
         write(tasks.filterNot { it.id == id })
     }
 
@@ -87,7 +89,9 @@ internal class TaskQueueStore(directory: File) {
         val tasks = (0 until array.length()).map {
             val item = array.getJSONObject(it)
             TaskCheckpoint(item.getString("id"), item.getString("title"),
-                TaskPhase.valueOf(item.getString("phase")), item.getInt("completedSteps"))
+                TaskPhase.valueOf(item.getString("phase")), item.getInt("completedSteps"),
+                if (item.isNull("reviewFingerprint")) null else item.getString("reviewFingerprint"),
+                item.optJSONArray("reviewNotes")?.let { notes -> (0 until notes.length()).map { notes.getString(it) } } ?: emptyList())
         }
         require(tasks.map { it.id }.distinct().size == tasks.size)
         return tasks
@@ -97,7 +101,9 @@ internal class TaskQueueStore(directory: File) {
         val array = JSONArray()
         tasks.forEach {
             array.put(JSONObject().put("id", it.id).put("title", it.title)
-                .put("phase", it.phase.name).put("completedSteps", it.completedSteps))
+                .put("phase", it.phase.name).put("completedSteps", it.completedSteps)
+                .put("reviewFingerprint", it.reviewFingerprint ?: JSONObject.NULL)
+                .put("reviewNotes", JSONArray(it.reviewNotes)))
         }
         val bytes = JSONObject().put("version", 1).put("tasks", array).toString().toByteArray(Charsets.UTF_8)
         require(bytes.size <= 262144)
