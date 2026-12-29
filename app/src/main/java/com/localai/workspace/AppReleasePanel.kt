@@ -3,6 +3,8 @@ package com.localai.workspace
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -22,12 +24,28 @@ internal fun AppReleasePanel(networkAllowed: Boolean, onClose: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var latest by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
     var status by remember { mutableStateOf(if (networkAllowed) "Check the official repository for a compatible release." else "Offline-only mode blocks release checks.") }
+    var expectedHash by remember { mutableStateOf("") }
+    var verification by remember { mutableStateOf("") }
+    val apkPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            busy = true
+            val digest = expectedHash
+            scope.launch {
+                try { verification = runInterruptible(Dispatchers.IO) { ApkVerification.check(context, uri, digest) } }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { verification = "Verification failed: " + (e.message ?: "cannot inspect APK") }
+                finally { busy = false }
+            }
+        }
+    }
     val installed = BuildConfig.VERSION_NAME
     AlertDialog(
         onDismissRequest = { if (!busy) onClose() },
         title = { Text("App release check") },
         text = {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Installed: $installed")
                 Text(status, style = MaterialTheme.typography.bodySmall)
                 Button(enabled = networkAllowed && !busy, onClick = {
@@ -63,6 +81,14 @@ internal fun AppReleasePanel(networkAllowed: Boolean, onClose: () -> Unit) {
                     }) { Text("Open official release page") }
                     Text("Asset metadata only. This check has not downloaded or verified the APK checksum/signature, and cannot guarantee update compatibility. Android installation remains your choice.", style = MaterialTheme.typography.bodySmall)
                 }
+                HorizontalDivider()
+                Text("Check a downloaded APK locally")
+                Text("Paste the SHA-256 digest from the official release checksum file. A matching digest alone does not authenticate a download; the app also checks the installed signing certificate. No installation or network request occurs here.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(value = expectedHash, enabled = !busy, onValueChange = { expectedHash = it.take(128); verification = "" }, label = { Text("Expected SHA-256") }, maxLines = 2)
+                Button(enabled = !busy && runCatching { ApkVerification.normalizeHash(expectedHash) }.isSuccess, onClick = {
+                    apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream", "*/*"))
+                }) { Text("Select APK and verify") }
+                if (verification.isNotBlank()) Text(verification, style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Close") } }
