@@ -27,6 +27,7 @@ internal fun StarterProjectPanel(visible: Boolean, onClose: () -> Unit, latestAs
     var aiPreview by remember { mutableStateOf<List<StarterFile>?>(null) }
     var selectedFile by remember { mutableStateOf<String?>(null) }
     var aiExport by remember { mutableStateOf(false) }
+    var inspection by remember { mutableStateOf<List<String>?>(null) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
 
@@ -84,9 +85,11 @@ internal fun StarterProjectPanel(visible: Boolean, onClose: () -> Unit, latestAs
                     try {
                         aiPreview = AiSourceProject.parse(latestAssistantReply.orEmpty())
                         selectedFile = null
+                        inspection = null
                         status = "AI source validated for path and size only. Review code; it has not been built or executed."
                     } catch (_: Exception) {
                         aiPreview = null
+                        inspection = null
                         status = "Latest AI response is not a supported bounded source project."
                     }
                 }) { Text("Review latest AI-generated project") }
@@ -100,9 +103,21 @@ internal fun StarterProjectPanel(visible: Boolean, onClose: () -> Unit, latestAs
                         }
                     }
                     TextButton(enabled = !busy, onClick = {
+                        inspection = AiSourceProject.inspect(files)
+                    }) { Text("Check source files") }
+                    inspection?.let { findings ->
+                        Text("Static checks: empty files, JSON parsing and quoted local script/link paths. Not a compiler or security scan.")
+                        if (findings.isEmpty()) Text("No issues found by these checks.")
+                        else findings.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        if (findings.isNotEmpty()) TextButton(enabled = !busy, onClick = {
+                            onPrepareChat("Review these static project findings. Return a corrected source-only JSON project using the same format. No build was run.\n" +
+                                findings.joinToString("\n").take(4000))
+                        }) { Text("Prepare AI repair request") }
+                    }
+                    TextButton(enabled = !busy, onClick = {
                         aiExport = true; pendingExport = files; export.launch("local-ai-custom-source.zip")
                     }) { Text("Export reviewed AI source ZIP") }
-                    TextButton(enabled = !busy, onClick = { aiPreview = null; selectedFile = null }) { Text("Discard AI project preview") }
+                    TextButton(enabled = !busy, onClick = { aiPreview = null; selectedFile = null; inspection = null }) { Text("Discard AI project preview") }
                 }
                 if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
             }

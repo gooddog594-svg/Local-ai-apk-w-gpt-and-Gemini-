@@ -122,3 +122,27 @@ Not yet released. The following are implemented on the development branch and aw
 - Plugin resources: approximately 35% (bounded input/step/output sizes and interruptible checks; no arbitrary code sandbox).
 
 The remaining below-50% features are unchanged unless listed above. Never regard these estimates as verified release acceptance.
+
+
+## 0.5.20 candidate — recovery, workspace portability and source checking
+
+These estimates are a planning assessment, not coverage measurements. The candidate must pass CI before promotion. Physical Android testing and eligible live API testing have not been performed. Earlier milestone rows remain historical.
+
+| Area previously below 50% | Candidate estimate | Working slice / remaining limit |
+|---|---:|---|
+| Hybrid RAM/storage | 55% | mmap, on-demand index/catalog release, mapping statistics; device paging benchmarks pending. |
+| Android resource priority | 50% | Foreground model transfer and activity-owned review leases, explicit notification permission, thermal policy; not a detached background worker. |
+| Large models | 50% | Real host smoke test for Qwen2.5 1.5B plus two smaller fixtures; larger device tests and format coverage pending. |
+| Model routing | 55% | Capability-aware selection advice with manual overrides. |
+| Inference recovery | 55% | Native partial-output checkpoint plus completed-response recovery; no exact KV/session resume. |
+| Backups | 55% | Authenticated encrypted chat and repository staging/context export, conflict-safe restoration; not full incremental device backup. |
+| One-click app creation | 48% | Custom generated source JSON, reviewed ZIP, bounded static checks and AI repair request; no arbitrary compilation or verified APK creation. |
+| Universal plugins | 48% | Manual MCP and portable bounded declarative recipes; broader protocol adapters and third-party executable sandbox missing. |
+| Plugin resources | 50% | Combined MCP catalog bounds, manual reclaim, recipe execution timeout; no OS-level arbitrary-code isolation. |
+| Cross-provider MCP | 50% | Reviewed result bundles transferable into any configured provider's chat draft, not native function calling. |
+| Reliability testing | 50% | Host native smoke and emulator migration/recovery tests; physical lifecycle and memory pressure tests outstanding. |
+| Acceptance | 48% | Host inference and selected emulator tests; full physical install/model, live API and remote Git acceptance remains outstanding. |
+
+The candidate adds source-only static checks for empty files, JSON object/array parsing and literal quoted HTML script/link paths. They are not a compiler, full parser, security scan, dependency resolver or proof of correctness. AI repair requests are manual and reviewed. Export does not execute any project code.
+
+All-50% goal remains open for broader plugin execution/compatibility, automated app compilation and overall device acceptance. In addition, the original prompt's full scope includes production signing, broader libraries and cloud integrations, and much larger models; their full completion is not implied by a planning estimate. Windows remains deferred, and voice input is removed.

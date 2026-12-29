@@ -110,12 +110,12 @@ jobs:
           TARGET_SHA: ${{ github.sha }}
         run: |
           sha256sum -c SHA256SUMS.txt
-          if gh release view v0.5.19-preview --repo "$GH_REPO" >/dev/null 2>&1; then
+          if gh release view v0.5.20-preview --repo "$GH_REPO" >/dev/null 2>&1; then
             exit 0
           fi
-          if gh release create v0.5.19-preview Local-AI-w-GPT-and-Gemini.apk SHA256SUMS.txt --target "$TARGET_SHA" --prerelease --title "v0.5.19 Recovery and integration preview" --notes "Unified ARM64 CPU APK. Adds compatible HTTPS text connectors, reversible workspace modes, local tool recipes, source change review, selected APK verification, password-encrypted chat backup, completed-response crash checkpointing, capability-aware route advice, resident model retention during extra imports, foreground priority for user-started transfers and on-demand GGUF mapping stats. CI requires Android compile, lint, unit tests and real CPU smoke tests for Qwen2.5 0.5B, Qwen3.5 0.8B and Qwen2.5 1.5B. Physical Android, notification behavior, signer checks and GPU performance remain unverified."; then
+          if gh release create v0.5.20-preview Local-AI-w-GPT-and-Gemini.apk SHA256SUMS.txt --target "$TARGET_SHA" --prerelease --title "v0.5.20 Workspace and recovery preview" --notes "Unified ARM64 CPU APK. Adds recoverable partial native replies, encrypted GitHub staging/context backups, an activity-owned foreground service for user-started local AI reviews, reviewed AI-generated source ZIPs and static source checks, portable offline tool recipes, reviewed combined MCP results and catalog memory limits. Android compile, lint, unit tests and three real host GGUF smoke tests are required. Android emulator recovery instrumentation is checked on the candidate separately. Full compiler-driven app generation, physical Android memory/GPU performance and eligible live cloud accounts remain unverified."; then
             exit 0
           fi
           # Another successful run may have published this exact version in parallel.
           # Treat only an existing release as success; other publishing failures remain failures.
-          gh release view v0.5.19-preview --repo "$GH_REPO" >/dev/null
+          gh release view v0.5.20-preview --repo "$GH_REPO" >/dev/null

@@ -50,6 +50,48 @@ internal object AiSourceProject {
         })
     }
 
+
+    /** Static checks only. No network, compiler, interpreter or browser execution. */
+    fun inspect(files: List<StarterFile>): List<String> {
+        validate(files)
+        val findings = mutableListOf<String>()
+        val paths = files.map { it.path }.toSet()
+        val htmlTag = Regex("""(?is)<(?:script|link)\b[^>]*>""")
+        val refAttribute = Regex("""(?is)\s(?:src|href)\s*=\s*(['"])(.*?)\1""")
+        files.forEach { file ->
+            if (file.content.isBlank()) findings += "${file.path}: empty source file"
+            when (file.path.substringAfterLast('.').lowercase(java.util.Locale.ROOT)) {
+                "json" -> if (runCatching {
+                    val tokener = org.json.JSONTokener(file.content)
+                    val value = tokener.nextValue()
+                    require(value is JSONObject || value is org.json.JSONArray)
+                    require(tokener.nextClean() == '\u0000')
+                }.isFailure) findings += "${file.path}: JSON object/array could not be parsed"
+                "html" -> htmlTag.findAll(file.content).take(64).forEach tagLoop@ { tag ->
+                    val raw = refAttribute.find(tag.value)?.groupValues?.get(2)?.trim() ?: return@tagLoop
+                    // External, fragment, dynamic and encoded references are outside this check.
+                    if (raw.isEmpty() || raw.startsWith("#") || raw.startsWith("//") ||
+                        raw.contains(':') || raw.contains('%') || raw.contains('&') || raw.contains('\\')) return@tagLoop
+                    val ref = raw.substringBefore('?').substringBefore('#')
+                    if (ref.isEmpty()) return@tagLoop
+                    val parts = if (ref.startsWith('/')) mutableListOf<String>() else file.path.split('/').dropLast(1).toMutableList()
+                    var escaped = false
+                    ref.split('/').forEach { segment ->
+                        when (segment) {
+                            "", "." -> Unit
+                            ".." -> if (parts.isEmpty()) escaped = true else parts.removeAt(parts.lastIndex)
+                            else -> parts.add(segment)
+                        }
+                    }
+                    if (escaped || parts.joinToString("/") !in paths) {
+                        if (findings.size < 64) findings += "${file.path}: local script/link reference not found: ${raw.take(120)}"
+                    }
+                }
+            }
+        }
+        return findings.take(64)
+    }
+
     fun writeZip(files: List<StarterFile>, output: OutputStream) {
         validate(files)
         ZipOutputStream(output).use { zip ->

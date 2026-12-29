@@ -22,6 +22,29 @@ class AiSourceProjectTest {
             assertNull(zip.nextEntry)
         }
     }
+    @Test fun staticChecksIdentifyMissingLinksEmptyFilesAndMalformedJson() {
+        val files = listOf(
+            StarterFile("index.html", """<script src="js/app.js"></script><link href="missing.css" rel="stylesheet"><script src="https://example.org/lib.js"></script>"""),
+            StarterFile("js/app.js", "console.log('ok')"),
+            StarterFile("data.json", "{"),
+            StarterFile("empty.txt", "")
+        )
+        val findings = AiSourceProject.inspect(files)
+        assertEquals(3, findings.size)
+        assertTrue(findings.any { it.contains("missing.css") })
+        assertTrue(findings.any { it.contains("data.json") })
+        assertTrue(findings.any { it.contains("empty.txt") })
+    }
+    @Test fun staticChecksResolveRelativePathsWithoutExecutingCode() {
+        val files = listOf(
+            StarterFile("pages/index.html", """<script src="../app.js?v=1"></script><link href="/style.css">"""),
+            StarterFile("app.js", "throw new Error('must not execute')"),
+            StarterFile("style.css", "body {}"),
+            StarterFile("data.json", """{"ok":true}""")
+        )
+        assertTrue(AiSourceProject.inspect(files).isEmpty())
+        assertTrue(AiSourceProject.inspect(listOf(StarterFile("index.html", """<script src="../app.js"></script>"""))).isNotEmpty())
+    }
     @Test fun rejectsTraversalExecutableAndCollisions() {
         listOf(project("../escape.js"), project("/root.txt"), project("x.exe"), project(".github/workflows/run.yml"),
             project("a.js", "A.js"), project("x.js", "x.js/a.js"), project("CON.txt"), project("dir./a.txt"),
