@@ -14,7 +14,10 @@ internal object ChatBackup {
 
     private fun validate(messages: List<Pair<String, String>>) {
         require(messages.size <= MAX_MESSAGES)
+        var bytes = 0L
         messages.forEach { (body, source) ->
+            bytes += body.toByteArray(Charsets.UTF_8).size
+            require(bytes <= MAX_BYTES)
             require(source in providers && body.length <= 262144 && '\u0000' !in body)
         }
     }
