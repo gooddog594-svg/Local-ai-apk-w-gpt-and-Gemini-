@@ -455,6 +455,13 @@ class MainActivity: ComponentActivity() {
     val taskQueue = remember { TaskQueueStore(app.noBackupFilesDir) }
     var showTasks by remember { mutableStateOf(false) }
     WorkspaceTasks(showTasks, { showTasks = false }, taskQueue, githubStore)
+    var showProjectIndex by remember { mutableStateOf(false) }
+    ProjectIndexPanel(showProjectIndex, { showProjectIndex = false }) { excerpt ->
+     draft = if (draft.isBlank()) excerpt else draft + "\n\n" + excerpt
+     prefs.edit().putString("draft", draft).apply()
+     showProjectIndex = false
+     status = "Local excerpt added to draft. Review before sending."
+    }
     var githubWorkspace by remember { mutableStateOf(GitHubWorkspaceSnapshot()) }
     var githubReady by remember { mutableStateOf(false) }
     var githubCacheError by remember { mutableStateOf<String?>(null) }
@@ -619,7 +626,10 @@ class MainActivity: ComponentActivity() {
            TextButton(enabled = !busy && !importing && githubReady, onClick = { showGitHub = true }) { Text("GitHub repository") }
            TextButton(enabled = !busy && !importing, onClick = { showPlugins = true }) { Text("Plugin Hub") }
           }
-          TextButton(enabled = !busy && !importing, onClick = { showTasks = true }) { Text("Workspace tasks") }
+          Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+           TextButton(enabled = !busy && !importing, onClick = { showTasks = true }) { Text("Workspace tasks") }
+           TextButton(enabled = !busy && !importing, onClick = { showProjectIndex = true }) { Text("Project files") }
+          }
          Text("RAM: %.1f GiB available / %.1f GiB".format(liveBudget.availableBytes / 1073741824.0, memory.totalMem / 1073741824.0),
           style = MaterialTheme.typography.bodySmall)
          if (liveBudget.lowMemory) Text("Android reports low memory.", color = MaterialTheme.colorScheme.error)
