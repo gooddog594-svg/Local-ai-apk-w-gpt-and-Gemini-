@@ -183,6 +183,12 @@ class MainActivity: ComponentActivity() {
       dismissButton = { TextButton(onClick = { settings = false; keyDraft = "" }) { Text("Cancel") } })
     }
     val library = remember { ModelLibrary(applicationContext) }
+    val modelMetadata = remember { app.getSharedPreferences("model_metadata", MODE_PRIVATE) }
+    var modelAliases by remember { mutableStateOf(modelMetadata.all.mapNotNull { (key, value) ->
+     if (key.startsWith("alias:") && value is String) key.removePrefix("alias:") to value else null
+    }.toMap()) }
+    var favoriteModels by remember { mutableStateOf(modelMetadata.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()) }
+    fun modelLabel(name: String): String = modelAliases[name]?.takeIf { it.isNotBlank() } ?: displayModelName(name)
     var models by remember { mutableStateOf(emptyList<java.io.File>()) }
     var selectedModelName by remember { mutableStateOf(prefs.getString("local_model", null)) }
     val selectedModel = models.firstOrNull { it.name == selectedModelName }
@@ -190,6 +196,9 @@ class MainActivity: ComponentActivity() {
     val modelResident = selectedModel != null && residentPath == selectedModel.absolutePath
     var showModels by remember { mutableStateOf(false) }
     var removeModel by remember { mutableStateOf<java.io.File?>(null) }
+    var renameModel by remember { mutableStateOf<java.io.File?>(null) }
+    var aliasDraft by remember { mutableStateOf("") }
+    var modelDetails by remember { mutableStateOf<Pair<java.io.File, ModelHeader.Info>?>(null) }
     var memoryProfile by remember { mutableStateOf(LocalMemoryProfile.fromSaved(prefs.getString("local_memory_profile", null))) }
     var allowVulkan by remember { mutableStateOf(prefs.getBoolean("experimental_vulkan", false)) }
     var gpuOffload by remember { mutableStateOf(GpuOffloadProfile.fromSaved(prefs.getString("gpu_offload_profile", null))) }
@@ -254,15 +263,48 @@ class MainActivity: ComponentActivity() {
       finally { residentPath = residentSession.loadedPath; busy = false }
      }
     }
+    renameModel?.let { model ->
+     AlertDialog(onDismissRequest = { renameModel = null }, title = { Text("Rename library entry") },
+      text = { Column {
+       Text("This changes the displayed name only. The GGUF file and resident model are not renamed.")
+       OutlinedTextField(aliasDraft, { aliasDraft = it.take(80).filterNot { ch -> ch.isISOControl() } }, label = { Text("Display name (blank resets)") }, singleLine = true)
+      } },
+      confirmButton = { TextButton(onClick = {
+       val alias = aliasDraft.trim()
+       if (alias.isBlank()) {
+        modelMetadata.edit().remove("alias:" + model.name).apply()
+        modelAliases = modelAliases - model.name
+       } else {
+        modelMetadata.edit().putString("alias:" + model.name, alias).apply()
+        modelAliases = modelAliases + (model.name to alias)
+       }
+       renameModel = null
+       status = "Model display name updated"
+      }) { Text("Save name") } },
+      dismissButton = { TextButton(onClick = { renameModel = null }) { Text("Cancel") } })
+    }
+    modelDetails?.let { (model, info) ->
+     AlertDialog(onDismissRequest = { modelDetails = null }, title = { Text(modelLabel(model.name)) },
+      text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+       Text("GGUF version: ${info.version}")
+       Text("Tensor count: ${info.tensorCount}")
+       Text("Metadata entries: ${info.metadataCount}")
+       Text("File size: %.2f MiB".format(model.length() / 1048576.0))
+       Text("Header only; does not establish architecture, license, performance or full model compatibility.", style = MaterialTheme.typography.bodySmall)
+      } }, confirmButton = { TextButton(onClick = { modelDetails = null }) { Text("Close") } })
+    }
     removeModel?.let { model ->
      AlertDialog(onDismissRequest = { removeModel = null }, title = { Text("Delete imported model?") },
-      text = { Text("Remove ${displayModelName(model.name)} from app storage? Your original file is unaffected.") },
+      text = { Text("Remove ${modelLabel(model.name)} from app storage? Your original file is unaffected.") },
       confirmButton = { TextButton(onClick = { removeModel = null; importing = true; scope.launch {
        try { models = withContext(Dispatchers.IO) { residentSession.unloadIf(model.absolutePath); library.remove(model); library.list() }
         if (selectedModelName == model.name) {
          selectedModelName = null
          prefs.edit().remove("local_model").apply()
         }
+        modelAliases = modelAliases - model.name
+        favoriteModels = favoriteModels - model.name
+        modelMetadata.edit().remove("alias:" + model.name).putStringSet("favorites", favoriteModels).apply()
         status = "Model deleted" }
        catch (e: CancellationException) { throw e }
        catch (e: Exception) { status = "Model deletion failed: ${e.message}" }
@@ -410,6 +452,46 @@ class MainActivity: ComponentActivity() {
     var downloadEntry by remember { mutableStateOf<CatalogModel?>(null) }
     var downloadFilename by remember { mutableStateOf("") }
     var downloadPercent by remember { mutableStateOf<Int?>(null) }
+    var exportingModel by remember { mutableStateOf(false) }
+    var pendingModelExport by remember { mutableStateOf<java.io.File?>(null) }
+    var confirmModelExport by remember { mutableStateOf<java.io.File?>(null) }
+    val modelExportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+     val model = pendingModelExport
+     pendingModelExport = null
+     if (uri != null && model != null && !busy && !importing) {
+      exportingModel = true
+      importing = true
+      downloadPercent = 0
+      status = "Exporting model…"
+      importJob = scope.launch {
+       try {
+        kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+         var last = -1
+         library.exportModel(model, uri) { copied, total ->
+          val percent = (copied.toDouble() / total * 100).toInt().coerceIn(0, 100)
+          if (percent != last) {
+           last = percent
+           runOnUiThread { if (exportingModel) downloadPercent = percent }
+          }
+         }
+        }
+        status = "Model exported to the selected document"
+       } catch (e: CancellationException) { status = "Export cancelled; destination may contain an incomplete copy."; throw e }
+       catch (_: Exception) { status = "Model export failed; the destination may contain an incomplete copy." }
+       finally { exportingModel = false; importing = false; downloadPercent = null }
+      }
+     }
+    }
+    confirmModelExport?.let { model ->
+     AlertDialog(onDismissRequest = { confirmModelExport = null }, title = { Text("Export GGUF copy?") },
+      text = { Text("Copy ${modelLabel(model.name)} (%.2f GiB) to a destination you choose. Export may require substantial storage or mobile data if you choose a cloud provider. The loaded model remains unchanged.".format(model.length() / 1073741824.0)) },
+      confirmButton = { TextButton(onClick = {
+       confirmModelExport = null
+       pendingModelExport = model
+       modelExportPicker.launch(displayModelName(model.name).take(80).removeSuffix(".gguf") + ".gguf")
+      }) { Text("Choose destination") } },
+      dismissButton = { TextButton(onClick = { confirmModelExport = null }) { Text("Cancel") } })
+    }
     var showCustomModel by remember { mutableStateOf(false) }
     var customRepository by remember { mutableStateOf("") }
     var customFilename by remember { mutableStateOf("") }
@@ -501,7 +583,7 @@ class MainActivity: ComponentActivity() {
           }
          }
          if (advice == null) Text("No model currently meets this estimated fit criterion.")
-         else Text("${displayModelName(advice.candidate.name)} · ${advice.reason}", style = MaterialTheme.typography.bodySmall)
+         else Text("${modelLabel(advice.candidate.name)} · ${advice.reason}", style = MaterialTheme.typography.bodySmall)
          Text("Advice only: no model, provider or memory profile is changed automatically.", style = MaterialTheme.typography.bodySmall)
         }
         item {
@@ -521,13 +603,13 @@ class MainActivity: ComponentActivity() {
           TextButton(enabled = !busy && !importing, onClick = { downloadFilename = entry.suggestedFilename; showModels = false; downloadEntry = entry }) { Text("Download into app") }
          }
         }
-        items(models) { model ->
+        items(models.sortedWith(compareByDescending<java.io.File> { it.name in favoriteModels }.thenBy { modelLabel(it.name).lowercase() })) { model ->
          val size = model.length()
          val budget = liveBudget
          val plan = LocalModelPlanner.choose(size.coerceAtLeast(1L), budget, Runtime.getRuntime().availableProcessors(), memoryProfile)
          val loaded = residentPath == model.absolutePath
          Column {
-          Text(displayModelName(model.name) + if (advice?.candidate?.name == model.name) " · Recommended" else "")
+          Text(modelLabel(model.name) + if (advice?.candidate?.name == model.name) " · Recommended" else "")
           Text("%.2f GiB · %s".format(size / 1073741824.0,
            if (loaded) "Loaded in memory" else if (plan != null) "Estimated to fit" else "Insufficient available RAM"))
           if (plan != null) Text("Conservative pre-load estimate: ${plan.contextTokens} tokens · ${plan.threads} CPU threads", style = MaterialTheme.typography.bodySmall)
@@ -548,6 +630,26 @@ class MainActivity: ComponentActivity() {
             }
            }
           }) { Text(if (selectedModelName == model.name) "Selected" else "Select for local chat") }
+          Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+           TextButton(enabled = !busy && !importing, onClick = {
+            favoriteModels = if (model.name in favoriteModels) favoriteModels - model.name else favoriteModels + model.name
+            modelMetadata.edit().putStringSet("favorites", favoriteModels).apply()
+           }) { Text(if (model.name in favoriteModels) "Unfavorite" else "Favorite") }
+           TextButton(enabled = !busy && !importing, onClick = { showModels = false; aliasDraft = modelAliases[model.name].orEmpty(); renameModel = model }) { Text("Rename") }
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+           TextButton(enabled = !busy && !importing, onClick = {
+            showModels = false
+            importing = true
+            scope.launch {
+             try { modelDetails = model to withContext(Dispatchers.IO) { library.inspect(model) } }
+             catch (e: CancellationException) { throw e }
+             catch (_: Exception) { status = "Could not inspect GGUF header" }
+             finally { importing = false }
+            }
+           }) { Text("Inspect") }
+           TextButton(enabled = !busy && !importing, onClick = { showModels = false; confirmModelExport = model }) { Text("Export GGUF") }
+          }
           TextButton(enabled = !busy && !importing, onClick = { showModels = false; removeModel = model }) { Text("Delete imported model") }
          }
         }
@@ -831,7 +933,7 @@ class MainActivity: ComponentActivity() {
           TextButton(enabled = !busy && !importing, onClick = { showModels = true }) { Text("Models: ${models.size}") }
          }
          if (importing && importJob?.isActive == true) TextButton(onClick = { importJob?.cancel() }) {
-          Text(if (downloadPercent != null) "Cancel download" else "Cancel import")
+          Text(if (exportingModel) "Cancel export" else if (downloadPercent != null) "Cancel download" else "Cancel import")
          }
          if (provider != "Local") TextButton(enabled = !busy && !importing, onClick = {
           settingsProvider = if (provider == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
@@ -842,7 +944,7 @@ class MainActivity: ComponentActivity() {
           provider != "Local" -> "Online mode · requires confirmation"
           !BuildConfig.NATIVE_ENABLED -> "Use the ARM64 APK for local chat."
           selectedModel == null -> "Import and select a compatible GGUF to chat offline."
-          else -> "Offline · ${displayModelName(selectedModel.name)}"
+          else -> "Offline · ${modelLabel(selectedModel.name)}"
          }, maxLines = 2, overflow = TextOverflow.Ellipsis)
          if (residentPath != null) {
           Row(verticalAlignment = Alignment.CenterVertically) {
@@ -949,7 +1051,7 @@ class MainActivity: ComponentActivity() {
        LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
       }
       if (importing && importJob?.isActive == true) {
-       TextButton(onClick = { importJob?.cancel() }, modifier = Modifier.align(Alignment.End)) { Text(if (downloadPercent != null) "Cancel download" else "Cancel import") }
+       TextButton(onClick = { importJob?.cancel() }, modifier = Modifier.align(Alignment.End)) { Text(if (exportingModel) "Cancel export" else if (downloadPercent != null) "Cancel download" else "Cancel import") }
       }
       if (messages.isNotEmpty() && !busy) {
        TextButton(onClick = { scope.launch { chatListState.animateScrollToItem(messages.size) } }, modifier = Modifier.align(Alignment.End)) { Text("Latest message") }
