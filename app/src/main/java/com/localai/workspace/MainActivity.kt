@@ -67,7 +67,9 @@ class MainActivity: ComponentActivity() {
   val memory = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
   setContent {
    MaterialTheme(colorScheme = if(isSystemInDarkTheme()) darkColorScheme(background = Color.Black, surface = Color.Black, surfaceVariant = Color(0xFF303030), primary = Color(0xFFF1F1F1), onPrimary = Color.Black, onSurface = Color(0xFFF1F1F1)) else lightColorScheme(background = Color.White, surface = Color.White, surfaceVariant = Color(0xFFF0F0F0), primary = Color(0xFF252525), onPrimary = Color.White, onSurface = Color(0xFF202020))) {
-    var provider by remember { mutableStateOf(prefs.getString("provider","Local") ?: "Local") }
+    var offlineOnly by remember { mutableStateOf(prefs.getBoolean("offline_only", false)) }
+    var remoteWritesAllowed by remember { mutableStateOf(prefs.getBoolean("github_manual_writes", true)) }
+    var provider by remember { mutableStateOf(if (offlineOnly) "Local" else prefs.getString("provider","Local") ?: "Local") }
     var draft by remember { mutableStateOf(prefs.getString("draft", "") ?: "") }
     var messages by remember { mutableStateOf(emptyList<Pair<String,String>>()) }
     var status by remember { mutableStateOf("Loading saved messages…") }
@@ -507,7 +509,7 @@ class MainActivity: ComponentActivity() {
       OutlinedTextField(customChecksum, { customChecksum = it.take(64) }, label = { Text("SHA-256 (optional)") }, singleLine = true)
       Text("Without a trusted SHA-256, only the GGUF header and download size can be checked.", style = MaterialTheme.typography.bodySmall)
      } },
-     confirmButton = { TextButton(enabled = !busy && !importing && runCatching {
+     confirmButton = { TextButton(enabled = !offlineOnly && !busy && !importing && runCatching {
       modelDownloadChecksum(customRepository.trim(), customFilename.trim(), customChecksum); true
      }.getOrDefault(false), onClick = {
       val repo = customRepository.trim(); val filename = customFilename.trim()
@@ -525,7 +527,7 @@ class MainActivity: ComponentActivity() {
        Text("Repository: ${entry.repository}", style = MaterialTheme.typography.bodySmall)
        Text(if (entry.sha256 != null && downloadFilename == entry.suggestedFilename) "SHA-256 verification enabled" else "No trusted hash for this filename; only size and header checks.", style = MaterialTheme.typography.bodySmall)
       } },
-      confirmButton = { TextButton(enabled = !busy && !importing && runCatching { modelDownloadChecksum(entry.repository, downloadFilename, entry.sha256.takeIf { downloadFilename == entry.suggestedFilename }); true }.getOrDefault(false), onClick = {
+      confirmButton = { TextButton(enabled = !offlineOnly && !busy && !importing && runCatching { modelDownloadChecksum(entry.repository, downloadFilename, entry.sha256.takeIf { downloadFilename == entry.suggestedFilename }); true }.getOrDefault(false), onClick = {
        val filename = downloadFilename
        downloadEntry = null
        showModels = false
@@ -589,18 +591,18 @@ class MainActivity: ComponentActivity() {
         item {
          Text("Browse starter models")
          OutlinedTextField(catalogQuery, { catalogQuery = it.take(120) }, label = { Text("Filter model catalog") }, singleLine = true)
-         TextButton(enabled = !busy && !importing, onClick = { showModels = false; showCustomModel = true }) { Text("Choose another public Hugging Face model") }
+         TextButton(enabled = !offlineOnly && !busy && !importing, onClick = { showModels = false; showCustomModel = true }) { Text("Choose another public Hugging Face model") }
         }
         items(ModelCatalog.entries.filter { entry -> catalogQuery.isBlank() || (entry.name + " " + entry.description + " " + entry.repository).contains(catalogQuery.trim(), ignoreCase = true) }) { entry ->
          Column {
           Text(entry.name)
           Text(entry.description, style = MaterialTheme.typography.bodySmall)
-          TextButton(onClick = {
+          TextButton(enabled = !offlineOnly, onClick = {
            try {
             startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(entry.pageUrl)))
            } catch (e: Exception) { status = "Could not open model page" }
           }) { Text("View model downloads") }
-          TextButton(enabled = !busy && !importing, onClick = { downloadFilename = entry.suggestedFilename; showModels = false; downloadEntry = entry }) { Text("Download into app") }
+          TextButton(enabled = !offlineOnly && !busy && !importing, onClick = { downloadFilename = entry.suggestedFilename; showModels = false; downloadEntry = entry }) { Text("Download into app") }
          }
         }
         items(models.sortedWith(compareByDescending<java.io.File> { it.name in favoriteModels }.thenBy { modelLabel(it.name).lowercase() })) { model ->
@@ -659,7 +661,7 @@ class MainActivity: ComponentActivity() {
     }
 
     var showPlugins by remember { mutableStateOf(false) }
-    if (showPlugins) PluginHubPanel(onClose = { showPlugins = false }, onPrepareChat = { instructions ->
+    if (showPlugins) PluginHubPanel(onClose = { showPlugins = false }, networkAllowed = !offlineOnly, onPrepareChat = { instructions ->
         draft = if (draft.isBlank()) instructions else draft + "\n\n" + instructions
         prefs.edit().putString("draft", draft).apply()
         showPlugins = false
@@ -735,6 +737,7 @@ class MainActivity: ComponentActivity() {
      githubCacheError = null
     }
     if (showGitHub && githubReady) GitHubPanel(onClose = { showGitHub = false },
+     networkAllowed = !offlineOnly, remoteWritesAllowed = remoteWritesAllowed,
      latestAssistantReply = messages.lastOrNull { it.second.startsWith("AI:") }?.first,
      staged = githubWorkspace.staged, onStaged = { saveGitHubWorkspace(githubWorkspace.copy(staged = it)) },
      contextFiles = githubWorkspace.context, onContextFiles = { saveGitHubWorkspace(githubWorkspace.copy(context = it)) },
@@ -782,6 +785,29 @@ class MainActivity: ComponentActivity() {
      title = { Text("Options · Local inference") },
      text = {
       Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+       Text("Network and agent permissions", style = MaterialTheme.typography.titleMedium)
+       Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Offline-only request mode", modifier = Modifier.weight(1f))
+        Switch(checked = offlineOnly, enabled = !busy && !importing && !attachmentBusy, onCheckedChange = { enabled ->
+         offlineOnly = enabled
+         prefs.edit().putBoolean("offline_only", enabled).apply()
+         if (enabled) {
+          provider = "Local"; selectedAttachment = null
+          prefs.edit().putString("provider", "Local").apply()
+         }
+         status = if (enabled) "Offline-only request mode enabled" else "Online requests available after explicit confirmation"
+        })
+       }
+       Text("Blocks app-initiated cloud chat, model downloads, GitHub and MCP requests. System document providers and third-party SDK diagnostics are not controlled by this setting.", style = MaterialTheme.typography.bodySmall)
+       Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Allow manual GitHub writes", modifier = Modifier.weight(1f))
+        Switch(checked = remoteWritesAllowed, enabled = !busy && !importing, onCheckedChange = { enabled ->
+         remoteWritesAllowed = enabled
+         prefs.edit().putBoolean("github_manual_writes", enabled).apply()
+        })
+       }
+       Text("When off, GitHub HTTP writes are blocked; local staging and authorized reads remain available. When on, each write still requires confirmation.", style = MaterialTheme.typography.bodySmall)
+       HorizontalDivider()
        Text("Available RAM: %.2f GiB".format(liveBudget.availableBytes / 1073741824.0))
        Text(if (residentPath == null) "Local model not loaded" else "Local model loaded")
        if (liveBudget.lowMemory) Text("Android reports low memory", color = MaterialTheme.colorScheme.error)
@@ -843,7 +869,7 @@ class MainActivity: ComponentActivity() {
     LaunchedEffect(messages.size, keyboardVisible) {
      if (messages.isNotEmpty()) chatListState.scrollToItem(messages.size) // header is item 0
     }
-      val send: () -> Unit = { val body = draft; val source = provider; val image = selectedAttachment; val localFile = selectedModel; busy = true; sendJob = scope.launch { try { withContext(Dispatchers.IO) { store.save(body,source) }; messages = messages + (body to source); draft = ""; prefs.edit().remove("draft").apply(); status = "Message saved locally"
+      val send: () -> Unit = { val body = draft; val source = provider; val image = selectedAttachment; val localFile = selectedModel; busy = true; sendJob = scope.launch { try { check(!offlineOnly || source == "Local") { "Offline-only mode blocks cloud requests" }; withContext(Dispatchers.IO) { store.save(body,source) }; messages = messages + (body to source); draft = ""; prefs.edit().remove("draft").apply(); status = "Message saved locally"
        if (source == "Local") {
         check(BuildConfig.NATIVE_ENABLED) { "Local engine not included in this APK" }
         checkNotNull(localFile) { "Select an imported GGUF first" }
@@ -919,7 +945,7 @@ class MainActivity: ComponentActivity() {
          if (liveBudget.lowMemory) Text("Android reports low memory.", color = MaterialTheme.colorScheme.error)
          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           listOf("Local", "Gemini", "OpenAI").forEach { name ->
-           FilterChip(enabled = !busy && !importing, selected = provider == name, onClick = {
+           FilterChip(enabled = !busy && !importing && (!offlineOnly || name == "Local"), selected = provider == name, onClick = {
             provider = name
             if (name == "Local" || (name == "OpenAI" && selectedAttachment?.mimeType == "application/pdf")) selectedAttachment = null
             prefs.edit().putString("provider", name).apply()
