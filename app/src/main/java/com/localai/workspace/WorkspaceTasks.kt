@@ -1,0 +1,172 @@
+package com.localai.workspace
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+/** Keep this host composed even when its dialog is hidden so local work can continue. */
+@Composable
+internal fun WorkspaceTasks(
+    visible: Boolean,
+    onClose: () -> Unit,
+    queue: TaskQueueStore,
+    workspace: GitHubWorkspaceStore
+) {
+    val scope = rememberCoroutineScope()
+    var tasks by remember { mutableStateOf(emptyList<TaskCheckpoint>()) }
+    var ready by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var runningId by remember { mutableStateOf<String?>(null) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    var requestedStop by remember { mutableStateOf<TaskPhase?>(null) }
+    var status by remember { mutableStateOf("Restoring saved tasks…") }
+
+    LaunchedEffect(queue) {
+        try {
+            tasks = withContext(Dispatchers.IO) { queue.recoverInterrupted() }
+            ready = true
+            status = "Saved tasks restored. Interrupted work requires an explicit resume."
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { status = "Task storage could not be read. Existing data was not replaced." }
+    }
+
+    fun mutate(action: () -> Unit) {
+        if (!ready || editing || runningId != null) return
+        editing = true
+        scope.launch {
+            try {
+                tasks = withContext(Dispatchers.IO) { action(); queue.load() }
+                status = "Task queue saved"
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { status = "Task could not be changed. Reload the app to check saved state." }
+            finally { editing = false }
+        }
+    }
+
+    fun start(task: TaskCheckpoint) {
+        if (!ready || editing || runningId != null || task.title != WorkspaceReview.TITLE) return
+        runningId = task.id
+        requestedStop = null
+        status = "Reading saved workspace…"
+        job = scope.launch {
+            try {
+                // Freeze the input in memory. If it changes before a later resume, stop rather than mixing reports.
+                val snapshot = withContext(Dispatchers.IO) { workspace.load() }
+                val fingerprint = withContext(Dispatchers.Default) { WorkspaceReview.fingerprint(snapshot) }
+                require(task.reviewFingerprint == null || task.reviewFingerprint == fingerprint) {
+                    "Workspace changed since this review started. Cancel and create a new review."
+                }
+                var current = withContext(Dispatchers.IO) {
+                    queue.transition(task, task.copy(phase = TaskPhase.RUNNING, reviewFingerprint = fingerprint))
+                }
+                tasks = withContext(Dispatchers.IO) { queue.load() }
+                for (index in current.completedSteps until WorkspaceReview.STEPS) {
+                    ensureActive()
+                    status = "Reviewing workspace · step ${index + 1} of ${WorkspaceReview.STEPS}"
+                    val note = withContext(Dispatchers.Default) { WorkspaceReview.step(snapshot, index) }
+                    current = withContext(Dispatchers.IO) {
+                        queue.transition(current, current.copy(completedSteps = index + 1, reviewNotes = current.reviewNotes + note))
+                    }
+                    tasks = withContext(Dispatchers.IO) { queue.load() }
+                }
+                withContext(Dispatchers.IO) { queue.transition(current, current.copy(phase = TaskPhase.COMPLETED)) }
+                tasks = withContext(Dispatchers.IO) { queue.load() }
+                status = "Local review complete. Results saved; no remote changes made."
+            } catch (e: CancellationException) {
+                val stop = requestedStop
+                // Only explicit UI stop requests mutate state here. Lifecycle cancellation is recovered next opening.
+                if (stop != null) withContext(NonCancellable) {
+                    try {
+                        tasks = withContext(Dispatchers.IO) {
+                            val latest = queue.load().single { it.id == task.id }
+                            if (latest.phase in setOf(TaskPhase.RUNNING, TaskPhase.QUEUED, TaskPhase.PAUSED, TaskPhase.INTERRUPTED)
+                                && latest.phase != stop) {
+                                // Interrupted -> pause is not a valid transition, leave it interrupted.
+                                if (!(latest.phase == TaskPhase.INTERRUPTED && stop == TaskPhase.PAUSED))
+                                    queue.transition(latest, latest.copy(phase = stop))
+                            }
+                            queue.load()
+                        }
+                        status = "Stop requested; see saved task state."
+                    } catch (_: Exception) { status = "Could not save stop state. Reopen the app to recover." }
+                }
+                throw e
+            } catch (_: Exception) {
+                try {
+                    tasks = withContext(Dispatchers.IO) {
+                        val latest = queue.load().single { it.id == task.id }
+                        if (latest.phase in setOf(TaskPhase.RUNNING, TaskPhase.QUEUED, TaskPhase.PAUSED, TaskPhase.INTERRUPTED))
+                            queue.transition(latest, latest.copy(phase = TaskPhase.FAILED))
+                        queue.load()
+                    }
+                    status = "Review failed or its input changed. Create a fresh retry after checking the saved workspace."
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { status = "Could not persist review failure. Reopen the app to recover." }
+            } finally {
+                runningId = null
+                requestedStop = null
+                job = null
+            }
+        }
+    }
+
+    if (visible) AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Workspace tasks") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item {
+                    Text("Review your saved GitHub files offline. Tasks run while the app is open, even if this panel is closed. No AI, network requests, builds or commits are executed.")
+                    Text(status, style = MaterialTheme.typography.bodySmall)
+                    Button(enabled = ready && !editing && runningId == null && tasks.size < 64, onClick = {
+                        mutate { queue.enqueue(TaskCheckpoint(UUID.randomUUID().toString(), WorkspaceReview.TITLE, TaskPhase.QUEUED, 0)) }
+                    }) { Text("Queue workspace review") }
+                    if (runningId != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(enabled = requestedStop == null, onClick = { requestedStop = TaskPhase.PAUSED; job?.cancel() }) { Text("Pause") }
+                            TextButton(enabled = requestedStop == null, onClick = { requestedStop = TaskPhase.CANCELLED; job?.cancel() }) { Text("Cancel task") }
+                        }
+                    }
+                    if (tasks.isEmpty()) Text("No tasks yet")
+                }
+                items(tasks.asReversed(), key = { it.id }) { task ->
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        HorizontalDivider()
+                        Text(task.title, style = MaterialTheme.typography.titleSmall)
+                        Text("${task.phase.name.lowercase().replaceFirstChar { it.uppercase() }} · ${task.completedSteps} of ${WorkspaceReview.STEPS} checks")
+                        task.reviewNotes.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        if (runningId == null && ready && !editing) {
+                            when (task.phase) {
+                                TaskPhase.QUEUED, TaskPhase.PAUSED, TaskPhase.INTERRUPTED -> {
+                                    if (task.title == WorkspaceReview.TITLE) TextButton(onClick = { start(task) }) {
+                                        Text(if (task.phase == TaskPhase.QUEUED) "Start review" else "Resume review")
+                                    }
+                                    TextButton(onClick = { mutate { queue.transition(task, task.copy(phase = TaskPhase.CANCELLED)) } }) { Text("Cancel task") }
+                                }
+                                TaskPhase.FAILED, TaskPhase.CANCELLED -> {
+                                    TextButton(enabled = tasks.size < 64, onClick = { mutate { queue.retryFailed(task.id, UUID.randomUUID().toString()) } }) { Text("Retry as new task") }
+                                    TextButton(onClick = { mutate { queue.removeFinished(task.id) } }) { Text("Remove history entry") }
+                                }
+                                TaskPhase.COMPLETED -> TextButton(onClick = { mutate { queue.removeFinished(task.id) } }) { Text("Remove history entry") }
+                                TaskPhase.RUNNING -> Text("Reopen the app to recover this interrupted task.")
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } }
+    )
+}
