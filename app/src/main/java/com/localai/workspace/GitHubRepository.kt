@@ -63,6 +63,10 @@ internal data class GitHubJobStep(val name: String, val status: String, val conc
 internal data class GitHubJobInfo(val id: Long, val name: String, val status: String, val conclusion: String?, val steps: List<GitHubJobStep>)
 internal data class GitHubRunInfo(val id: Long, val name: String, val status: String, val conclusion: String?)
 
+internal data class GitHubReleaseAsset(val name: String, val bytes: Long)
+internal data class GitHubReleaseInfo(val id: Long, val tag: String, val name: String, val prerelease: Boolean, val assets: List<GitHubReleaseAsset>)
+internal data class GitHubIssueInfo(val number: Int, val title: String, val body: String)
+
 internal interface GitHubTransport {
     fun request(method: String, path: String, body: JSONObject? = null): String
 }
@@ -228,6 +232,35 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
             val id = item.getLong("id")
             if (id <= 0L) null else GitHubRunInfo(id, item.optString("name", "Workflow").take(100),
                 item.getString("status"), if (item.isNull("conclusion")) null else item.optString("conclusion"))
+        }
+    }
+
+    fun releases(target: GitHubTarget): List<GitHubReleaseInfo> {
+        val array = JSONArray(transport.request("GET", "/repos/${target.repository}/releases?per_page=20"))
+        return (0 until minOf(array.length(), 20)).mapNotNull { i ->
+            val item = array.getJSONObject(i)
+            val id = item.optLong("id")
+            val tag = item.optString("tag_name")
+            if (id <= 0 || item.optBoolean("draft") || tag.length !in 1..200 || tag.any { it.isISOControl() }) return@mapNotNull null
+            val assets = item.optJSONArray("assets") ?: JSONArray()
+            GitHubReleaseInfo(id, tag, item.optString("name", tag).take(150), item.optBoolean("prerelease"),
+                (0 until minOf(assets.length(), 20)).mapNotNull { j ->
+                    val asset = assets.getJSONObject(j)
+                    val name = asset.optString("name").take(200)
+                    val size = asset.optLong("size", -1)
+                    if (name.isBlank() || size < 0) null else GitHubReleaseAsset(name, size)
+                })
+        }
+    }
+
+    fun openIssues(target: GitHubTarget): List<GitHubIssueInfo> {
+        val array = JSONArray(transport.request("GET", "/repos/${target.repository}/issues?state=open&per_page=30"))
+        return (0 until minOf(array.length(), 30)).mapNotNull { index ->
+            val issue = array.getJSONObject(index)
+            val number = issue.optInt("number")
+            if (number <= 0 || issue.has("pull_request")) return@mapNotNull null
+            GitHubIssueInfo(number, issue.optString("title").take(200),
+                if (issue.isNull("body")) "" else issue.optString("body").take(3000))
         }
     }
 
