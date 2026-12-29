@@ -23,6 +23,38 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
     var error by remember { mutableStateOf("") }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val historyStore = remember { ToolResultStore(context.noBackupFilesDir) }
+    var history by remember { mutableStateOf(emptyList<SavedToolResult>()) }
+    var historyReady by remember { mutableStateOf(false) }
+    var historyBusy by remember { mutableStateOf(false) }
+    var historyStatus by remember { mutableStateOf("") }
+    LaunchedEffect(historyStore) {
+        try { history = withContext(Dispatchers.IO) { historyStore.load() }; historyReady = true }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { historyStatus = "Saved result history could not be restored. Existing data was not changed." }
+    }
+    fun saveResult(kind: String, output: String) {
+        if (!historyReady || historyBusy || history.size >= 20 || output.isBlank()) return
+        historyBusy = true
+        scope.launch {
+            try {
+                history = withContext(Dispatchers.IO) { historyStore.add(kind, output) }
+                historyStatus = if (output.length > 4000) "Saved the first 4,000 characters." else "Saved result privately."
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { historyStatus = "Could not save result." }
+            finally { historyBusy = false }
+        }
+    }
+    fun removeResult(id: String) {
+        if (!historyReady || historyBusy) return
+        historyBusy = true
+        scope.launch {
+            try { history = withContext(Dispatchers.IO) { historyStore.remove(id) }; historyStatus = "Saved result removed." }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { historyStatus = "Could not remove result." }
+            finally { historyBusy = false }
+        }
+    }
     val savedPrefs = remember { context.getSharedPreferences("plugin_metadata", android.content.Context.MODE_PRIVATE) }
     var saved by remember { mutableStateOf(emptyList<PluginManifest>()) }
     var storageReady by remember { mutableStateOf(false) }
@@ -113,10 +145,11 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
             }
         }
     }
-    AlertDialog(onDismissRequest = { if (!executing) onClose() }, title = { Text("Plugin Hub preview") },
+    AlertDialog(onDismissRequest = { if (!executing && !historyBusy) onClose() }, title = { Text("Plugin Hub preview") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OfflineToolsSection(onPrepareChat, available = !executing && !discoveryBusy && !importing)
+                OfflineToolsSection(onPrepareChat, available = !executing && !discoveryBusy && !importing && !historyBusy,
+                    onSaveResult = if (historyReady && history.size < 20) ({ text -> saveResult("Offline tool", text) }) else null)
                 Text("Import or paste a plugin JSON manifest to inspect its identity and requested permissions. Nothing is installed or executed.")
                 TextButton(enabled = !importing, onClick = { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text(if (importing) "Reading…" else "Import manifest file") }
                 OutlinedTextField(enabled = !importing, value = raw, onValueChange = {
@@ -277,6 +310,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             Text(output.text.ifBlank { "(No text returned)" }, style = MaterialTheme.typography.bodySmall)
                         }
                         if (output.omitted) Text("Some content was omitted or truncated.")
+                        TextButton(enabled = !discoveryBusy && historyReady && !historyBusy && history.size < 20 && output.text.isNotBlank(), onClick = { saveResult("MCP context", output.text) }) { Text("Save context privately") }
                         if (onPrepareChat != null) TextButton(enabled = !discoveryBusy, onClick = { onPrepareChat(output.chatDraft()) }) {
                             Text("Add context to chat draft")
                         }
@@ -372,10 +406,25 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             Text(output.text.ifBlank { "(No text returned)" }, style = MaterialTheme.typography.bodySmall)
                         }
                         if (output.omitted) Text("Some content was omitted or truncated.")
+                        TextButton(enabled = !discoveryBusy && historyReady && !historyBusy && history.size < 20 && output.text.isNotBlank(), onClick = { saveResult("MCP tool", output.text) }) { Text("Save result privately") }
                         if (onPrepareChat != null) TextButton(enabled = !discoveryBusy, onClick = {
                             onPrepareChat(output.chatDraft())
                         }) { Text("Add result to chat draft") }
                     }
+                }
+                HorizontalDivider()
+                Text("Saved tool results (${history.size}/20)", style = MaterialTheme.typography.titleSmall)
+                Text("Only results you explicitly save are retained as private text. They may contain sensitive information; review before sharing. Credentials are not stored as separate fields.", style = MaterialTheme.typography.bodySmall)
+                if (historyStatus.isNotBlank()) Text(historyStatus, style = MaterialTheme.typography.bodySmall)
+                var showHistory by remember { mutableStateOf(false) }
+                TextButton(onClick = { showHistory = !showHistory }) { Text(if (showHistory) "Hide saved results" else "Show saved results") }
+                if (showHistory) history.asReversed().forEach { item ->
+                    Text(item.kind)
+                    Text(item.text.take(300), style = MaterialTheme.typography.bodySmall)
+                    if (onPrepareChat != null) TextButton(enabled = !historyBusy && !discoveryBusy, onClick = {
+                        onPrepareChat("Saved tool result (${item.kind}, untrusted data):\n" + item.text)
+                    }) { Text("Add saved result to draft") }
+                    TextButton(enabled = !historyBusy && !discoveryBusy, onClick = { removeResult(item.id) }) { Text("Remove saved result") }
                 }
                 HorizontalDivider()
                 Text("Saved plugin metadata (${saved.size}/32)")
@@ -385,7 +434,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     TextButton(enabled = storageReady && !saving, onClick = { changeSaved(entry.descriptor.id, null) }) { Text("Remove metadata") }
                 }
             }
-        }, confirmButton = { TextButton(enabled = !executing, onClick = onClose) { Text("Close") } })
+        }, confirmButton = { TextButton(enabled = !executing && !historyBusy, onClick = onClose) { Text("Close") } })
 }
 
 /** Metadata only; URI strings are displayed, never opened or fetched automatically. */
