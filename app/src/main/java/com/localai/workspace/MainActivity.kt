@@ -307,6 +307,14 @@ class MainActivity: ComponentActivity() {
     }
     var importing by remember { mutableStateOf(false) }
     var importJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var transferPriorityRequested by remember { mutableStateOf(false) }
+    fun beginTransferPriority() {
+     transferPriorityRequested = ModelTransferService.begin(app) { importJob?.cancel() }
+    }
+    fun endTransferPriority() {
+     ModelTransferService.end()
+     transferPriorityRequested = false
+    }
     fun unloadModel() {
      if (busy || importing) return
      busy = true
@@ -521,8 +529,9 @@ class MainActivity: ComponentActivity() {
      }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-     if (uri != null) {
+     if (uri != null && !busy && !importing) {
       importing = true
+      beginTransferPriority()
       importJob = scope.launch {
        try {
         val imported = kotlinx.coroutines.runInterruptible(Dispatchers.IO) { library.importModel(uri) }
@@ -534,7 +543,7 @@ class MainActivity: ComponentActivity() {
         } else status = "Model imported into library; current selection retained"
        } catch (e: CancellationException) { throw e }
        catch (e: Exception) { status = "Import failed: ${e.message ?: "Unknown error"}" }
-       finally { residentPath = residentSession.loadedPath; importing = false }
+       finally { endTransferPriority(); residentPath = residentSession.loadedPath; importing = false }
       }
      }
     }
@@ -572,6 +581,7 @@ class MainActivity: ComponentActivity() {
       importing = true
       downloadPercent = 0
       status = "Exporting model…"
+      beginTransferPriority()
       importJob = scope.launch {
        try {
         kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
@@ -587,7 +597,7 @@ class MainActivity: ComponentActivity() {
         status = "Model exported to the selected document"
        } catch (e: CancellationException) { status = "Export cancelled; destination may contain an incomplete copy."; throw e }
        catch (_: Exception) { status = "Model export failed; the destination may contain an incomplete copy." }
-       finally { exportingModel = false; importing = false; downloadPercent = null }
+       finally { endTransferPriority(); exportingModel = false; importing = false; downloadPercent = null }
       }
      }
     }
@@ -641,6 +651,7 @@ class MainActivity: ComponentActivity() {
        importing = true
        downloadPercent = 0
        status = "Connecting to model server…"
+       beginTransferPriority()
        importJob = scope.launch {
         try {
          val imported = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
@@ -666,7 +677,7 @@ class MainActivity: ComponentActivity() {
          } else status = "Model downloaded into library; current selection retained"
         } catch (e: CancellationException) { status = "Download cancelled"; throw e }
         catch (e: Exception) { status = "Download failed: ${e.message ?: "Unknown error"}" }
-        finally { residentPath = residentSession.loadedPath; importing = false; downloadPercent = null }
+        finally { endTransferPriority(); residentPath = residentSession.loadedPath; importing = false; downloadPercent = null }
        }
       }) { Text("Download") } },
       dismissButton = { TextButton(onClick = { downloadEntry = null }) { Text("Cancel") } })
@@ -1049,7 +1060,14 @@ class MainActivity: ComponentActivity() {
         selectedAttachment = null
         status = "Response saved locally"
        }
-       } catch(e: CancellationException) { status = "Request cancelled"; throw e } catch(e: Exception) { status = "Request failed: ${e.message}" } finally { residentPath = residentSession.loadedPath; busy = false } } }
+       } catch(e: CancellationException) {
+        // A database commit may have completed immediately before cancellation. Refresh the UI.
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { store.load() } }.getOrNull()?.let { messages = it }
+        status = "Request cancelled"; throw e
+       } catch(e: Exception) {
+        withContext(Dispatchers.IO) { runCatching { store.load() } }.getOrNull()?.let { messages = it }
+        status = "Request failed: ${e.message}"
+       } finally { residentPath = residentSession.loadedPath; busy = false } } }
     if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") },
      text = { Text(if (provider == "Compatible") "Send up to the last 256 text messages to ${prefs.getString("compatible_endpoint", "").orEmpty()}. This is a remote server; retrying may repeat a previously processed request." else if (retryOnline) "Retry the last saved unanswered message with $provider. The latest 256 messages and any selected attachment will be sent. An earlier attempt may already have been processed; API charges may apply again." else "Up to the latest 256 chat messages, including your new message, and any selected attachment will be sent to $provider. API charges may apply.") },
      confirmButton = { TextButton(onClick = { confirmOnline = false; send(retryOnline); retryOnline = false }) { Text(if (retryOnline) "Retry" else "Send") } },
@@ -1242,6 +1260,7 @@ class MainActivity: ComponentActivity() {
        LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
       }
       if (importing && importJob?.isActive == true) {
+       if (transferPriorityRequested) Text("Foreground transfer requested · Android may interrupt", style = MaterialTheme.typography.bodySmall)
        TextButton(onClick = { importJob?.cancel() }, modifier = Modifier.align(Alignment.End)) { Text(if (exportingModel) "Cancel export" else if (downloadPercent != null) "Cancel download" else "Cancel import") }
       }
       if (messages.isNotEmpty() && !busy) {
@@ -1257,6 +1276,7 @@ class MainActivity: ComponentActivity() {
  }
 
  override fun onDestroy() {
+  ModelTransferService.end()
   super.onDestroy()
   // Closing may wait for native decode to stop; never block the UI thread.
   if (::residentSession.isInitialized) {
