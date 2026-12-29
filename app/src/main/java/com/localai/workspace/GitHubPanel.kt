@@ -29,7 +29,9 @@ internal fun GitHubPanel(
     cacheError: String?, onClearWorkspace: suspend () -> Unit,
     savedReview: GitHubReviewBranch?, savedPullRequest: GitHubPullRequest?,
     onPublished: suspend (GitHubReviewBranch) -> Unit, onPullRequest: suspend (GitHubPullRequest) -> Unit,
-    onPrepareDiagnosis: (String) -> Unit
+    onPrepareDiagnosis: (String) -> Unit,
+    networkAllowed: Boolean = true,
+    remoteWritesAllowed: Boolean = true
 ) {
     val context = LocalContext.current.applicationContext
     val prefs = remember { context.getSharedPreferences("github_workspace", Context.MODE_PRIVATE) }
@@ -91,9 +93,10 @@ internal fun GitHubPanel(
     val hasChanges = file?.let { it.sha == null || it.text != editor } ?: false
     val dirty = if (savedChange != null) editor != savedChange.replacement else hasChanges
     val target = runCatching { GitHubTarget(repository.trim(), branch.trim()) }.getOrNull()
-    fun api(credential: String) = GitHubRepository(GitHubHttpsTransport(credential.trim().takeIf { it.isNotEmpty() }))
+    fun api(credential: String) = GitHubRepository(GitHubHttpsTransport(credential.trim().takeIf { it.isNotEmpty() }, networkAllowed, remoteWritesAllowed))
     fun reset() { catalogTarget = null; releaseList = null; issueList = null; file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; prDetails = null; prFiles = null; selectedPrFile = null }
     fun openWeb(url: String) {
+        if (!networkAllowed) { status = "Offline-only mode blocks opening network links"; return }
         try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
         catch (_: Exception) { status = url }
     }
@@ -455,7 +458,7 @@ internal fun GitHubPanel(
                 }
                 OutlinedTextField(newBranch, { newBranch = it }, label = { Text("New branch name") },
                     enabled = !busy && !dirty && staged.isEmpty(), singleLine = true, modifier = Modifier.fillMaxWidth())
-                TextButton(enabled = !busy && !dirty && staged.isEmpty() && token.isNotBlank() &&
+                TextButton(enabled = networkAllowed && remoteWritesAllowed && !busy && !dirty && staged.isEmpty() && token.isNotBlank() &&
                     target != null && newBranch.trim() != branch.trim() &&
                     runCatching { GitHubTarget(repository.trim(), newBranch.trim()) }.isSuccess,
                     onClick = { confirmBranch = true }) { Text("Create branch from selected branch") }
@@ -529,7 +532,7 @@ internal fun GitHubPanel(
                             Checkbox(checked = prDraft, onCheckedChange = { prDraft = it }, enabled = !busy)
                             Text("Open as draft")
                         }
-                        Button(enabled = !busy && token.isNotBlank() && prTitle.isNotBlank(), onClick = { confirmPr = true }) { Text("Create pull request") }
+                        Button(enabled = networkAllowed && remoteWritesAllowed && !busy && token.isNotBlank() && prTitle.isNotBlank(), onClick = { confirmPr = true }) { Text("Create pull request") }
                     } else {
                         Text("Pull request #${opened.number}", style = MaterialTheme.typography.labelLarge)
                         TextButton(onClick = {
@@ -599,10 +602,12 @@ internal fun GitHubPanel(
                         singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(reviewMessage, { reviewMessage = it }, label = { Text("Review commit message") }, enabled = !busy,
                         singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Button(enabled = !busy && !dirty && token.isNotBlank() && reviewMessage.isNotBlank() && reviewBranch.isNotBlank() && currentCheck?.files?.none { it.state != GitHubStageState.READY } != false,
+                    Button(enabled = networkAllowed && remoteWritesAllowed && !busy && !dirty && token.isNotBlank() && reviewMessage.isNotBlank() && reviewBranch.isNotBlank() && currentCheck?.files?.none { it.state != GitHubStageState.READY } != false,
                         onClick = { confirmReview = true }) { Text("Review & publish change set") }
                     Text("Staged files are saved on this device, including across app restarts. Publishing creates a new branch, not a change to the source branch.", style = MaterialTheme.typography.bodySmall)
                 }
+                if (!networkAllowed) Text("Offline-only: cached files and staging remain available, but network requests are blocked.", color = MaterialTheme.colorScheme.error)
+                else if (!remoteWritesAllowed) Text("Read-only GitHub mode: remote writes are blocked. Local editing and remote reads are allowed.", style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider()
                 Text("Repository activity", style = MaterialTheme.typography.titleMedium)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -678,7 +683,7 @@ internal fun GitHubPanel(
                             }
                         }
                         TextButton(onClick = { openWeb("https://github.com/${selected.repository}/pull/${details.number}") }) { Text("View pull request on GitHub") }
-                        TextButton(enabled = !busy && token.isNotBlank() && !dirty && staged.isEmpty() &&
+                        TextButton(enabled = networkAllowed && remoteWritesAllowed && !busy && token.isNotBlank() && !dirty && staged.isEmpty() &&
                             details.state == "open" && !details.draft && details.mergeable == true && details.base == selected.branch,
                             onClick = { confirmMerge = true }) { Text("Merge pull request") }
                         prFiles?.let { items ->
@@ -705,7 +710,7 @@ internal fun GitHubPanel(
                         Row {
                             TextButton(onClick = { openWeb("https://github.com/${selected.repository}/actions/runs/${run.id}") }) { Text("View run / logs") }
                             if (run.status == "completed" && run.conclusion in listOf("failure", "cancelled")) {
-                                TextButton(enabled = !busy && token.isNotBlank(), onClick = { confirmRetry = true }) {
+                                TextButton(enabled = networkAllowed && remoteWritesAllowed && !busy && token.isNotBlank(), onClick = { confirmRetry = true }) {
                                     Text(if (run.conclusion == "cancelled") "Retry workflow" else "Retry failed jobs")
                                 }
                             }
@@ -885,7 +890,7 @@ internal fun GitHubPanel(
                         }
                     }) { Text("Stage file in change set") }
                     Row {
-                        Button(enabled = hasChanges && savedChange == null && !busy && token.isNotBlank() && commitMessage.isNotBlank(),
+                        Button(enabled = networkAllowed && remoteWritesAllowed && hasChanges && savedChange == null && !busy && token.isNotBlank() && commitMessage.isNotBlank(),
                             onClick = { confirmPush = true }) { Text("Commit & push") }
                         TextButton(enabled = dirty && !busy, onClick = {
                             if (savedChange != null) editor = savedChange.replacement
