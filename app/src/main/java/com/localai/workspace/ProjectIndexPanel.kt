@@ -30,7 +30,12 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
     var hits by remember { mutableStateOf(emptyList<ProjectSearchHit>()) }
     var pendingExport by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(store) {
+    LaunchedEffect(store, visible, busy) {
+        if (!visible) {
+            if (!busy) { index = ProjectIndex(emptyList(), 0, 0); hits = emptyList(); ready = false }
+            return@LaunchedEffect
+        }
+        if (ready || busy) return@LaunchedEffect
         try {
             index = withContext(Dispatchers.IO) { store.load() }
             status = "Private index restored"
