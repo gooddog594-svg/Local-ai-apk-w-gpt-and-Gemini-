@@ -177,6 +177,24 @@ class MainActivity: ComponentActivity() {
       if (thermalStatus >= 3) Text("Device is hot. Consider unloading the local model and allowing the phone to cool.", color = MaterialTheme.colorScheme.error)
       Text("App memory (PSS): %.1f MiB".format(pss / 1024.0))
       Text("Local model: " + if (residentSession.loadedPath != null) "Loaded" else "Not loaded")
+      val mappingScope = rememberCoroutineScope()
+      var mappingStatus by remember { mutableStateOf("") }
+      var mappingBusy by remember { mutableStateOf(false) }
+      TextButton(enabled = residentSession.loadedPath != null && !mappingBusy, onClick = {
+       val path = residentSession.loadedPath ?: return@TextButton
+       mappingBusy = true
+       mappingScope.launch {
+        try {
+         val sample = kotlinx.coroutines.runInterruptible(Dispatchers.IO) { ModelMappingMonitor.sample(path) }
+         mappingStatus = if (sample != null && path == residentSession.loadedPath) {
+          "GGUF file mappings: ${sample.mappings} · %.1f MiB mapped · %.1f MiB resident · %.1f MiB PSS".format(sample.mappedKiB / 1024.0, sample.residentKiB / 1024.0, sample.proportionalKiB / 1024.0)
+         } else "File mapping sample unavailable or model changed."
+        } catch (e: CancellationException) { throw e }
+        finally { mappingBusy = false }
+       }
+      }) { Text(if (mappingBusy) "Sampling…" else "Measure model file mappings") }
+      if (mappingStatus.isNotBlank()) Text(mappingStatus, style = MaterialTheme.typography.bodySmall)
+      Text("Mapped weights are file-backed and Android can reclaim clean pages. This sample excludes model context, GPU buffers and other memory; it does not guarantee that larger models fit.", style = MaterialTheme.typography.bodySmall)
      } },
      confirmButton = { TextButton(onClick = { showStatus = false }) { Text("Close") } })
     var busy by remember { mutableStateOf(true) }
