@@ -495,6 +495,13 @@ class MainActivity: ComponentActivity() {
     val taskQueue = remember { TaskQueueStore.get(app.noBackupFilesDir) }
     var showTasks by remember { mutableStateOf(false) }
     WorkspaceTasks(showTasks, { showTasks = false }, taskQueue, githubStore)
+    var showStarter by remember { mutableStateOf(false) }
+    StarterProjectPanel(showStarter, { showStarter = false }) { instructions ->
+     draft = if (draft.isBlank()) instructions else draft + "\n\n" + instructions
+     prefs.edit().putString("draft", draft).apply()
+     showStarter = false
+     status = "Project planning draft prepared; review before sending."
+    }
     var showBackup by remember { mutableStateOf(false) }
     ChatBackupPanel(showBackup, { showBackup = false }, store) { restored -> messages = restored; status = "Chat backup restored" }
     var showProjectIndex by remember { mutableStateOf(false) }
@@ -697,6 +704,7 @@ class MainActivity: ComponentActivity() {
            TextButton(enabled = !busy && !importing, onClick = { showBackup = true }) { Text("Chat backup") }
            TextButton(enabled = !busy && !importing, onClick = { showSetup = true }) { Text("Get started") }
           }
+          TextButton(enabled = !busy && !importing, onClick = { showStarter = true }) { Text("Create a project") }
          Text("RAM: %.1f GiB available / %.1f GiB".format(liveBudget.availableBytes / 1073741824.0, memory.totalMem / 1073741824.0),
           style = MaterialTheme.typography.bodySmall)
          if (liveBudget.lowMemory) Text("Android reports low memory.", color = MaterialTheme.colorScheme.error)
