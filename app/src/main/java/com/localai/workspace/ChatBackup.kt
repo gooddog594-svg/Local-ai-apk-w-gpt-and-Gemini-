@@ -10,7 +10,7 @@ import java.nio.ByteBuffer
 internal object ChatBackup {
     const val MAX_BYTES = 4 * 1024 * 1024
     private const val MAX_MESSAGES = 4096
-    private val providers = setOf("Local", "Gemini", "OpenAI", "AI:Local", "AI:Gemini", "AI:OpenAI")
+    private val providers = setOf("Local", "Gemini", "OpenAI", "AI:Local", "AI:Gemini", "AI:OpenAI", "Compatible", "AI:Compatible")
 
     private fun validate(messages: List<Pair<String, String>>) {
         require(messages.size <= MAX_MESSAGES)
