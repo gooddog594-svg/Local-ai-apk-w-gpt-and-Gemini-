@@ -40,7 +40,7 @@ internal object OfflineTools {
                 '"' -> quoted = true
                 '{', '[' -> { require(++depth <= 32) { "JSON nesting limit exceeded" } }
                 '}', ']' -> { require(--depth >= 0) }
-                '\'' -> error("Use double-quoted JSON strings")
+                '\'', '/', '#' -> error("Use standard JSON strings without comments")
             }
         }
         require(!quoted && depth == 0)
