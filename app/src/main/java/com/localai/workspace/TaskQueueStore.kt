@@ -38,17 +38,7 @@ internal class TaskQueueStore(directory: File) {
         val tasks = read()
         val index = tasks.indexOfFirst { it.id == expected.id }
         require(index >= 0 && tasks[index] == expected) { "Task changed; reload before continuing" }
-        require(next.id == expected.id && next.title == expected.title)
-        require(next.completedSteps >= expected.completedSteps)
-        require(expected.reviewFingerprint == null || next.reviewFingerprint == expected.reviewFingerprint)
-        require(next.reviewNotes.take(expected.reviewNotes.size) == expected.reviewNotes)
-        val allowed = when (expected.phase) {
-            TaskPhase.QUEUED -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.FAILED, TaskPhase.CANCELLED)
-            TaskPhase.RUNNING -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.COMPLETED, TaskPhase.FAILED, TaskPhase.CANCELLED)
-            TaskPhase.PAUSED, TaskPhase.INTERRUPTED -> setOf(TaskPhase.RUNNING, TaskPhase.FAILED, TaskPhase.CANCELLED)
-            TaskPhase.COMPLETED, TaskPhase.FAILED, TaskPhase.CANCELLED -> emptySet()
-        }
-        require(next.phase in allowed) { "Invalid task phase transition" }
+        expected.validateSuccessor(next)
         if (next.phase == TaskPhase.RUNNING) {
             require(tasks.none { it.id != next.id && it.phase == TaskPhase.RUNNING }) {
                 "Another task is running"
@@ -100,6 +90,7 @@ internal class TaskQueueStore(directory: File) {
                 item.optJSONArray("reviewNotes")?.let { notes -> (0 until notes.length()).map { notes.getString(it) } } ?: emptyList())
         }
         require(tasks.map { it.id }.distinct().size == tasks.size)
+        require(tasks.count { it.phase == TaskPhase.RUNNING } <= 1)
         return tasks
     }
 
