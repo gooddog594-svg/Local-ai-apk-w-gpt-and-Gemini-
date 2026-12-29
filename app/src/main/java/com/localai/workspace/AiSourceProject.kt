@@ -16,7 +16,10 @@ internal object AiSourceProject {
         val seen = mutableSetOf<String>()
         files.forEach { file ->
             val path = file.path
-            require(path.length in 1..180 && path.split('/').all { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,79}")) })
+            require(path.length in 1..180 && path.split('/').all {
+                it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,79}")) && !it.endsWith('.') &&
+                    !it.substringBefore('.').uppercase(java.util.Locale.ROOT).matches(Regex("CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]"))
+            })
             require(path.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in extensions)
             require(seen.add(path.lowercase(java.util.Locale.ROOT))) { "Duplicate or case-colliding path" }
             require('\u0000' !in file.content)
@@ -25,6 +28,7 @@ internal object AiSourceProject {
             total += bytes
             require(total <= MAX_TOTAL)
         }
+        require(seen.none { path -> seen.any { other -> other != path && other.startsWith("$path/") } }) { "File/directory collision" }
         return files
     }
 
