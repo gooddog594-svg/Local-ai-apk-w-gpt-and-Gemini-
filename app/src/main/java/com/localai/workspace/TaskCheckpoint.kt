@@ -18,6 +18,23 @@ internal data class TaskCheckpoint(val id: String, val title: String, val phase:
         require(reviewFingerprint == null || completedSteps == reviewNotes.size)
     }
     fun recovered() = if (phase == TaskPhase.RUNNING) copy(phase = TaskPhase.INTERRUPTED) else this
+
+    fun validateSuccessor(next: TaskCheckpoint) {
+        require(next.id == id && next.title == title)
+        require(next.completedSteps >= completedSteps)
+        require(reviewFingerprint == null || next.reviewFingerprint == reviewFingerprint)
+        require(next.reviewNotes.take(reviewNotes.size) == reviewNotes)
+        val allowed = when (phase) {
+            TaskPhase.QUEUED -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.FAILED, TaskPhase.CANCELLED)
+            TaskPhase.RUNNING -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.COMPLETED, TaskPhase.FAILED, TaskPhase.CANCELLED)
+            TaskPhase.PAUSED, TaskPhase.INTERRUPTED -> setOf(TaskPhase.RUNNING, TaskPhase.FAILED, TaskPhase.CANCELLED)
+            TaskPhase.COMPLETED, TaskPhase.FAILED, TaskPhase.CANCELLED -> emptySet()
+        }
+        require(next.phase in allowed) { "Invalid task phase transition" }
+        if (next.reviewFingerprint != null && next.phase == TaskPhase.COMPLETED) {
+            require(next.completedSteps == WorkspaceReview.STEPS) { "Review is not finished" }
+        }
+    }
 }
 
 /** Single durable checkpoint; never automatically repeats an external operation. */
@@ -44,15 +61,7 @@ internal class TaskCheckpointStore(directory: File) {
     @Synchronized fun transition(expected: TaskCheckpoint, next: TaskCheckpoint): TaskCheckpoint {
         val stored = readStored()
         require(stored == expected || stored?.recovered() == expected) { "Task checkpoint changed; reload before continuing" }
-        require(next.id == expected.id && next.title == expected.title)
-        require(next.completedSteps >= expected.completedSteps)
-        val allowed = when (expected.phase) {
-            TaskPhase.QUEUED -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.FAILED, TaskPhase.CANCELLED)
-            TaskPhase.RUNNING -> setOf(TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.COMPLETED, TaskPhase.FAILED, TaskPhase.CANCELLED)
-            TaskPhase.PAUSED, TaskPhase.INTERRUPTED -> setOf(TaskPhase.RUNNING, TaskPhase.FAILED, TaskPhase.CANCELLED)
-            TaskPhase.COMPLETED, TaskPhase.FAILED, TaskPhase.CANCELLED -> emptySet()
-        }
-        require(next.phase in allowed) { "Invalid task phase transition" }
+        expected.validateSuccessor(next)
         save(next)
         return next
     }
