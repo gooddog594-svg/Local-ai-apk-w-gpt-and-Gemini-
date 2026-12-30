@@ -40,11 +40,15 @@ internal object ChatBackup {
             out.write(buffer, 0, n)
         }
         val json = JSONObject(Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(out.toByteArray())).toString())
-        require(json.getInt("version") == 1)
+        require(json.get("version") == 1)
         val array = json.getJSONArray("messages")
         require(array.length() <= MAX_MESSAGES)
         return (0 until array.length()).map { index ->
-            array.getJSONObject(index).let { it.getString("body") to it.getString("source") }
+            val entry = array.getJSONObject(index)
+            val body = entry.get("body")
+            val source = entry.get("source")
+            require(body is String && source is String) { "Invalid message at position ${index + 1}" }
+            body to source
         }.also(::validate)
     }
 

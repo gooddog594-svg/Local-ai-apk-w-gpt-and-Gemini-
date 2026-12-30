@@ -55,7 +55,7 @@ internal data class GitHubEntry(val name: String, val path: String, val director
 internal data class GitHubCommit(val sha: String, val file: GitHubFile)
 internal data class GitHubBranchInfo(val name: String, val protected: Boolean)
 internal data class GitHubCommitInfo(val sha: String, val title: String)
-internal data class GitHubPrDetails(val number: Int, val title: String, val body: String, val state: String, val draft: Boolean, val base: String, val head: String, val headSha: String, val mergeable: Boolean?, val changedFiles: Int)
+internal data class GitHubPrDetails(val number: Int, val title: String, val body: String, val state: String, val draft: Boolean, val base: String, val head: String, val headSha: String, val mergeable: Boolean?, val changedFiles: Int, val baseSha: String? = null)
 internal data class GitHubPrFile(val path: String, val status: String, val added: Int, val removed: Int, val patch: String?)
 internal data class GitHubPrInfo(val number: Int, val title: String, val draft: Boolean)
 internal data class GitHubPathSearch(val paths: List<String>, val incomplete: Boolean)
@@ -205,13 +205,27 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
             if (item.isNull("body")) "" else item.optString("body").take(5000),
             item.getString("state"), item.optBoolean("draft"),
             base.getString("ref"), head.getString("ref"), checkedSha(head.getString("sha")),
-            if (item.isNull("mergeable")) null else item.getBoolean("mergeable"), item.optInt("changed_files", 0))
+            if (item.isNull("mergeable")) null else item.getBoolean("mergeable"), item.optInt("changed_files", 0),
+            if (base.isNull("sha")) null else checkedSha(base.getString("sha")))
+    }
+
+    // GitHub's files endpoint takes a PR number, so check both refs around the read.
+    fun reviewSnapshot(target: GitHubTarget, number: Int): Pair<GitHubPrDetails, List<GitHubPrFile>> {
+        val before = pullRequestDetails(target, number)
+        val files = pullRequestFiles(target, number)
+        val after = pullRequestDetails(target, number)
+        check(before.baseSha != null && before.baseSha == after.baseSha &&
+            before.headSha == after.headSha && before.base == target.branch &&
+            after.base == target.branch && before.changedFiles == after.changedFiles) {
+            "Pull request changed during review. Refresh the pull request list."
+        }
+        return after to files
     }
 
     fun mergePullRequest(target: GitHubTarget, reviewed: GitHubPrDetails): String {
         val current = pullRequestDetails(target, reviewed.number)
         check(current.state == "open" && !current.draft && current.mergeable == true &&
-            current.headSha == reviewed.headSha && current.base == reviewed.base &&
+            current.headSha == reviewed.headSha && current.baseSha == reviewed.baseSha && current.base == reviewed.base &&
             current.base == target.branch) { "Pull request changed or is not ready. Refresh before merging." }
         val result = JSONObject(transport.request("PUT", "/repos/${target.repository}/pulls/${current.number}/merge",
             JSONObject().put("sha", current.headSha).put("merge_method", "merge")))

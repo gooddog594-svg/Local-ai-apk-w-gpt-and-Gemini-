@@ -1,9 +1,15 @@
 package com.localai.workspace
 
 internal object LocalResourcePolicy {
+    fun pauseReason(lowMemory: Boolean, thermal: Int): String? = when {
+        lowMemory -> "Android reports low RAM. Free memory and retry."
+        thermal >= 4 -> "Phone temperature is critical. Let it cool before retrying."
+        else -> null
+    }
+
     fun checkReady(lowMemory: Boolean, thermal: Int) {
-        check(!lowMemory) { "Android reports low RAM. Free memory and retry." }
-        check(thermal < 4) { "Phone temperature is critical. Let it cool before retrying." }
+        val reason = pauseReason(lowMemory, thermal)
+        check(reason == null) { reason.orEmpty() }
     }
 
     fun cpuBudget(cpus: Int, thermal: Int, saving: Boolean): Int {

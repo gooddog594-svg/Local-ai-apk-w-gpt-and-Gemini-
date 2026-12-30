@@ -327,13 +327,18 @@ class MainActivity: ComponentActivity() {
     var advancedWorkspace by remember { mutableStateOf(prefs.getBoolean("advanced_workspace", true)) }
     var showAppRelease by remember { mutableStateOf(false) }
     var cleanupReport by remember { mutableStateOf<String?>(null) }
+    fun currentHeat(): Int = if (android.os.Build.VERSION.SDK_INT >= 29)
+     app.getSystemService(android.os.PowerManager::class.java).currentThermalStatus else 0
+    var liveHeat by remember { mutableStateOf(currentHeat()) }
     var liveBudget by remember { mutableStateOf(MemoryMonitor.snapshot(applicationContext)) }
     LaunchedEffect(Unit) {
      while (true) {
+      liveHeat = currentHeat()
       liveBudget = withContext(Dispatchers.IO) { MemoryMonitor.snapshot(applicationContext) }
       kotlinx.coroutines.delay(3000)
      }
     }
+    val localPause = LocalResourcePolicy.pauseReason(liveBudget.lowMemory, liveHeat)
     var importing by remember { mutableStateOf(false) }
     var importJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var transferPriorityRequested by remember { mutableStateOf(false) }
@@ -382,7 +387,7 @@ class MainActivity: ComponentActivity() {
     }
     fun preloadModel() {
      val file = selectedModel ?: return
-     if (busy || importing || modelResident || !BuildConfig.NATIVE_ENABLED || liveBudget.lowMemory) return
+     if (busy || importing || modelResident || !BuildConfig.NATIVE_ENABLED || localPause != null) return
      busy = true
      status = "Loading model into memory…"
      sendJob = scope.launch {
@@ -845,7 +850,7 @@ class MainActivity: ComponentActivity() {
     var taskAiActive by remember { mutableStateOf(false) }
     WorkspaceTasks(showTasks, { showTasks = false }, taskQueue, githubStore,
      selectedModel = selectedModel,
-     canStartAi = provider == "Local" && BuildConfig.NATIVE_ENABLED && selectedModel != null && !busy && !importing && !attachmentBusy && !liveBudget.lowMemory,
+     canStartAi = provider == "Local" && BuildConfig.NATIVE_ENABLED && selectedModel != null && !busy && !importing && !attachmentBusy && localPause == null,
      onAiBusy = { active ->
       taskAiActive = active
       busy = active
@@ -1051,7 +1056,7 @@ class MainActivity: ComponentActivity() {
      confirmButton = { TextButton(enabled = !busy, onClick = { showMemoryOptions = false }) { Text("Close") } })
     var showRouteAdvice by remember { mutableStateOf(false) }
     if (showRouteAdvice) {
-     val localReady = BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory &&
+     val localReady = BuildConfig.NATIVE_ENABLED && selectedModel != null && localPause == null &&
       (modelResident || LocalModelPlanner.choose(selectedModel.length().coerceAtLeast(1L), liveBudget, Runtime.getRuntime().availableProcessors(), memoryProfile) != null)
      val configured = buildSet {
       if (!prefs.getString("model_GEMINI", "").isNullOrBlank()) add("Gemini")
@@ -1066,7 +1071,7 @@ class MainActivity: ComponentActivity() {
        Text("Capability advice only. Selecting a route never sends a message, changes your memory profile, or unloads a resident model. Online authentication and server capability are checked when you send.")
        candidates.forEach { candidate ->
         Text(candidate.provider + if (candidate == suggested) " · Suggested" else "", style = MaterialTheme.typography.titleSmall)
-        Text(candidate.reason, style = MaterialTheme.typography.bodySmall)
+        Text(if (candidate.provider == "Local" && localPause != null) localPause else candidate.reason, style = MaterialTheme.typography.bodySmall)
         TextButton(enabled = candidate.eligible && !busy && !importing && !attachmentBusy, onClick = {
          provider = candidate.provider
          prefs.edit().putString("provider", provider).apply()
@@ -1083,7 +1088,7 @@ class MainActivity: ComponentActivity() {
     LaunchedEffect(messages.size, keyboardVisible) {
      if (messages.isNotEmpty()) chatListState.scrollToItem(messages.size) // header is item 0
     }
-      fun send(retryLast: Boolean = false) {
+      fun send(retryLast: Boolean = false, singleTurn: Boolean = false) {
        if (busy || importing || attachmentBusy) return
        val body = if (retryLast) lastUnansweredMessage(messages) ?: return else draft
        val source = provider
@@ -1115,7 +1120,7 @@ class MainActivity: ComponentActivity() {
         checkNotNull(localFile) { "Select an imported GGUF first" }
         require(body.length <= 65536 && body.none { it == '\u0000' }) { "Message is too long or contains an unsupported character" }
         // The native transport only uses the latest 256 turns; avoid copying all saved chat history.
-        val history = messages.takeLast(256).map { (text, origin) ->
+        val history = localChatWindow(messages, retryLast, singleTurn).map { (text, origin) ->
          InferenceMessage(if (origin.startsWith("AI:")) InferenceMessage.Role.ASSISTANT else InferenceMessage.Role.USER, text)
         }
         status = if (modelResident) "Generating offline with loaded model…" else "Loading model and generating offline…"
@@ -1328,7 +1333,7 @@ class MainActivity: ComponentActivity() {
       if (provider == "Local" && selectedModel != null && BuildConfig.NATIVE_ENABLED && residentPath == null && !busy && !importing) {
        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("Model not loaded", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-        TextButton(enabled = !liveBudget.lowMemory, onClick = { preloadModel() }) { Text("Load model") }
+        TextButton(enabled = localPause == null, onClick = { preloadModel() }) { Text("Load model") }
        }
       }
       val attachmentSupported = RequestRouteAdvisor.acceptsAttachment(provider, selectedAttachment?.mimeType)
@@ -1336,13 +1341,19 @@ class MainActivity: ComponentActivity() {
        Text("This provider cannot use the selected attachment.", style = MaterialTheme.typography.bodySmall)
        TextButton(onClick = { showRouteAdvice = true }) { Text("Choose a compatible route") }
       }
+      if (provider == "Local" && localPause != null) Text(localPause, color = MaterialTheme.colorScheme.error)
       val canRetrySaved = attachmentSupported && lastUnansweredMessage(messages) != null && !attachmentBusy && !busy && !importing &&
-       (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory))
+       (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && localPause == null))
       if (canRetrySaved) TextButton(onClick = { if (provider == "Local") send(true) else { retryOnline = true; confirmOnline = true } }) {
        Text("Retry last unanswered message with $provider")
       }
+      if (canRetrySaved && provider == "Local" && messages.size > 1) {
+       TextButton(onClick = { send(retryLast = true, singleTurn = true) }) {
+        Text("Retry offline with just the last message")
+       }
+      }
       val canSend = attachmentSupported && draft.isNotBlank() && !attachmentBusy && !busy && !importing &&
-       (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && !liveBudget.lowMemory))
+       (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && localPause == null))
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
        var attachmentMenu by remember { mutableStateOf(false) }
        Box {

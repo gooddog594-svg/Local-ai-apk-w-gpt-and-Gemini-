@@ -647,9 +647,10 @@ internal fun GitHubPanel(
                                     val credential = token
                                     request {
                                         prDetails = null; prFiles = null; selectedPrFile = null
-                                        prDetails = withContext(Dispatchers.IO) { api(credential).pullRequestDetails(selected, item.number) }
-                                        prFiles = withContext(Dispatchers.IO) { api(credential).pullRequestFiles(selected, item.number) }
-                                        status = "Reviewed pull request #${item.number}"
+                                        val snapshot = withContext(Dispatchers.IO) { api(credential).reviewSnapshot(selected, item.number) }
+                                        prDetails = snapshot.first
+                                        prFiles = snapshot.second
+                                        status = "Loaded pull request #${item.number}"
                                     }
                                 }) { Text("#${item.number} · ${if (item.draft) "Draft · " else ""}${item.title}") }
                             }
@@ -696,6 +697,12 @@ internal fun GitHubPanel(
                             }
                         }
                         selectedPrFile?.let { item ->
+                            if (!item.patch.isNullOrBlank()) {
+                                Text("Adds this file’s patch excerpt to your chat draft. Check for private code before sending to an online provider.", style = MaterialTheme.typography.bodySmall)
+                                TextButton(enabled = !busy, onClick = {
+                                    onPrepareDiagnosis(pullRequestReviewDraft(selected, details, item))
+                                }) { Text("Draft AI review of this file") }
+                            }
                             Text(item.path + " · " + item.status, style = MaterialTheme.typography.labelLarge)
                             androidx.compose.foundation.text.selection.SelectionContainer {
                                 Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {

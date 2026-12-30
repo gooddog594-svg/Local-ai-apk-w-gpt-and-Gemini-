@@ -167,3 +167,10 @@ Development changes; CI and physical device verification are tracked separately.
 - Plugin Hub accepts standalone OpenAI function tool call and Gemini functionCall JSON alongside neutral proposals. The existing selected-tool checks, manual review and explicit approval still apply. Estimated cross-provider proposal support is 50%. Live provider tool-call dispatch and arbitrary runtimes remain outside this implementation.
 - Android power saving caps CPU availability for the next model load and disables GPU loading. Critical heat or low memory stops new local chat inference. The model browser reports estimated peak memory or minimum shortfall. Resource management is estimated at 45%. Larger model performance still needs physical-device measurements.
 - Tests cover artifact identity, provider proposal forms and rejection, resource thresholds, and staging persistence and conflicts. CI, physical Android behavior and live provider checks are separate evidence.
+
+### Pull request review and offline retry
+
+- Opening a PR checks the head and base before and after reading the file list. Merge also checks the reviewed base SHA. GitHub's merge endpoint guards the head SHA, but the base can still move after the last check.
+- Select a text patch to append up to 4,000 UTF-16 code units to the chat draft. Review any sensitive content and the selected provider before sending. No GitHub comment is posted.
+- Retry offline with just the last unanswered message to reduce context pressure without deleting earlier messages. This restarts generation from the saved input. Partial output is not resumed.
+- Route advice and local controls now reflect critical heat and low memory. Backup import rejects non-string message fields and malformed version types.
