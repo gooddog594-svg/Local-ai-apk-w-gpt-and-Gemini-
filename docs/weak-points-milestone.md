@@ -180,3 +180,7 @@ Development changes; CI and physical device verification are tracked separately.
 GitHub workspace backup exports staged originals and replacements, selected context files, review branch metadata and the saved pull request reference. The .laiw archive has a distinct authenticated header from .laib chat backups. It uses the same password-based encryption and limits plaintext to 4 MiB. API settings, account tokens and unsaved editor changes are excluded. Source files can contain secrets.
 
 Inspect the archive and confirm its paths before restoring. The app checks again for existing work inside the synchronized save operation. It refuses to replace any nonempty workspace. Restore uses private local storage and never publishes to GitHub. Review file contents and run preflight before publishing. Full device recovery, large archives and on-device document provider tests remain pending.
+
+### Single-turn CPU recovery
+
+The offline CPU retry button unloads the resident model and uses a temporary CPU-only large-model profile for the last saved unanswered message. The context cap of 1,024 tokens includes input and output. The temporary model closes on completion, failure or cancellation. The regular profile, GPU preference and earlier chat history remain intact. Retry starts a fresh response and cannot resume a partial generation. The loader checks heat, power saving and RAM again before context allocation and CPU fallback.

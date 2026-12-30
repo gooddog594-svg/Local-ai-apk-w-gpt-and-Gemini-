@@ -63,6 +63,17 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
         }
     }
 
+    /** Explicit one-turn recovery. Release the resident weights before opening a temporary backend. */
+    @Synchronized
+    fun retryOnce(file: File, history: List<InferenceMessage>, recovery: () -> ResidentBackend): String {
+        check(!closed) { "Local model session closed" }
+        require(history.size == 1 && history.single().role == InferenceMessage.Role.USER)
+        PromptBudget.forLocalChat(history)
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("Retry cancelled")
+        unloadLocked()
+        return ResidentModelSession(recovery).use { it.generate(file, history) }
+    }
+
     /** Warm up a selected model without generating a chat response. */
     @Synchronized
     fun preload(file: File): Long? {

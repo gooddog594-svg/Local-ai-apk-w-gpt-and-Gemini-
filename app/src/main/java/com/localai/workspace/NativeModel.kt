@@ -63,12 +63,15 @@ class NativeModel : AutoCloseable {
             }
     }
 
+    private fun thermalStatus(app: android.content.Context): Int =
+        if (android.os.Build.VERSION.SDK_INT >= 29) app.getSystemService(android.os.PowerManager::class.java).currentThermalStatus else 0
+
     @Synchronized fun loadAdaptive(file: File, androidContext: android.content.Context, profile: LocalMemoryProfile = LocalMemoryProfile.BALANCED, allowGpu: Boolean = false, offload: GpuOffloadProfile = GpuOffloadProfile.BALANCED): InferenceOptions {
         require(file.isFile && file.canRead()) { "Model file is unavailable" }
         close()
         val before = MemoryMonitor.snapshot(androidContext)
         val rawCpus = Runtime.getRuntime().availableProcessors()
-        val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) androidContext.getSystemService(android.os.PowerManager::class.java).currentThermalStatus else 0
+        val thermal = thermalStatus(androidContext)
         val saving = androidContext.getSystemService(android.os.PowerManager::class.java).isPowerSaveMode
         LocalResourcePolicy.checkReady(before.lowMemory, thermal)
         val cpus = LocalResourcePolicy.cpuBudget(rawCpus, thermal, saving)
@@ -92,10 +95,14 @@ class NativeModel : AutoCloseable {
                 // native crashes, interrupted requests or arbitrary exceptions.
                 if (Thread.currentThread().isInterrupted) throw InterruptedException("Model loading cancelled")
                 val fresh = MemoryMonitor.snapshot(androidContext)
-                check(LocalModelPlanner.choose(file.length(), fresh, cpus, profile) != null) {
+                val currentHeat = thermalStatus(androidContext)
+                LocalResourcePolicy.checkReady(fresh.lowMemory, currentHeat)
+                val fallbackCpus = LocalResourcePolicy.cpuBudget(rawCpus, currentHeat,
+                    androidContext.getSystemService(android.os.PowerManager::class.java).isPowerSaveMode)
+                check(LocalModelPlanner.choose(file.length(), fresh, fallbackCpus, profile) != null) {
                     "GPU loading failed and there is insufficient RAM for CPU fallback"
                 }
-                val options = loadAdaptiveAttempt(file, androidContext, profile, fresh, cpus, 0)
+                val options = loadAdaptiveAttempt(file, androidContext, profile, fresh, fallbackCpus, 0)
                 backendDescription = "CPU (GPU load rejected)"
                 return options
             }
@@ -122,10 +129,15 @@ class NativeModel : AutoCloseable {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException("Model loading cancelled")
                 // Other apps may consume RAM between attempts. Recheck before each allocation.
                 val current = MemoryMonitor.snapshot(androidContext)
-                if (current.lowMemory) break
+                val heat = thermalStatus(androidContext)
+                LocalResourcePolicy.checkReady(current.lowMemory, heat)
+                val saving = androidContext.getSystemService(android.os.PowerManager::class.java).isPowerSaveMode
+                check(gpuLayers == 0 || (heat < 3 && !saving)) { "GPU load paused by Android resource limits" }
+                val adjusted = options.copy(threads = minOf(options.threads,
+                    profile.threads(LocalResourcePolicy.cpuBudget(cpus, heat, saving))))
                 if (!current.fits(LocalModelPlanner.estimate(0, options.contextTokens, shape.usableBytesPerToken))) continue
                 try {
-                    allocateContext(options)
+                    allocateContext(adjusted)
                 } catch (e: IllegalStateException) {
                     // A normal native allocation rejection may permit a smaller context. Do not retry OOM or cancellation.
                     if (gpuLayers > 0) throw e
@@ -135,7 +147,7 @@ class NativeModel : AutoCloseable {
                     continue
                 }
                 if (Thread.currentThread().isInterrupted) throw InterruptedException("Model loading cancelled")
-                return options
+                return adjusted
             }
             throw IllegalStateException("Could not allocate a safe model context", failure)
         } catch (e: Throwable) {

@@ -156,4 +156,40 @@ class ResidentModelSessionTest {
             displayModelName("qwen2.5-0.5b-instruct-q4_k_m-0d9b4028-faab-4355-a410-ff70ecf6b8bc.gguf"))
         assertEquals("custom-model-v2", displayModelName("custom-model-v2.gguf"))
     }
+
+    @Test fun oneShotRetryReleasesBothModelsAndPreservesNormalFactory() {
+        val normal = FakeBackend()
+        val temporary = FakeBackend()
+        ResidentModelSession { normal }.use { session ->
+            session.preload(first)
+            assertEquals("ok", session.retryOnce(first, history) {
+                assertEquals(1, normal.closes)
+                temporary
+            })
+            assertEquals(1, temporary.closes)
+            assertNull(session.loadedPath)
+            session.generate(first, history)
+            assertEquals(2, normal.loads)
+        }
+    }
+
+    @Test fun recoveryDiscardsTemporaryContextOnFailureOrCancellation() {
+        for (mode in 0..2) {
+            val temp = FakeBackend().apply { failLoad = mode == 0; fail = mode == 1; cancel = mode == 2 }
+            ResidentModelSession { FakeBackend() }.use { session ->
+                val error = assertThrows(Exception::class.java) { session.retryOnce(first, history) { temp } }
+                assertTrue(if (mode == 2) error is InterruptedException else error is IllegalStateException)
+                assertEquals(1, temp.closes)
+                assertNull(session.loadedPath)
+            }
+        }
+    }
+
+    @Test fun invalidRetryKeepsResidentModel() {
+        ResidentModelSession { FakeBackend() }.use { session ->
+            session.preload(first)
+            assertThrows(IllegalArgumentException::class.java) { session.retryOnce(first, history + history) { FakeBackend() } }
+            assertEquals(first.absolutePath, session.loadedPath)
+        }
+    }
 }

@@ -1091,10 +1091,11 @@ class MainActivity: ComponentActivity() {
     LaunchedEffect(messages.size, keyboardVisible) {
      if (messages.isNotEmpty()) chatListState.scrollToItem(messages.size) // header is item 0
     }
-      fun send(retryLast: Boolean = false, singleTurn: Boolean = false) {
+      fun send(retryLast: Boolean = false, singleTurn: Boolean = false, cpuRetry: Boolean = false) {
        if (busy || importing || attachmentBusy) return
        val body = if (retryLast) lastUnansweredMessage(messages) ?: return else draft
        val source = provider
+       if (cpuRetry && (!retryLast || !singleTurn || source != "Local")) return
        val image = selectedAttachment
        val localFile = selectedModel
        busy = true
@@ -1126,18 +1127,20 @@ class MainActivity: ComponentActivity() {
         val history = localChatWindow(messages, retryLast, singleTurn).map { (text, origin) ->
          InferenceMessage(if (origin.startsWith("AI:")) InferenceMessage.Role.ASSISTANT else InferenceMessage.Role.USER, text)
         }
-        status = if (modelResident) "Generating offline with loaded model…" else "Loading model and generating offline…"
+        status = if (cpuRetry) "Retrying offline with a temporary CPU context…" else if (modelResident) "Generating offline with loaded model…" else "Loading model and generating offline…"
         val startedAt = android.os.SystemClock.elapsedRealtime()
         val response = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
          val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) app.getSystemService(android.os.PowerManager::class.java).currentThermalStatus else 0
          LocalResourcePolicy.checkReady(MemoryMonitor.snapshot(app).lowMemory, thermal)
-         residentSession.generate(localFile, history)
+         if (cpuRetry) residentSession.retryOnce(localFile, history) {
+          AndroidResidentBackend(app, LocalMemoryProfile.LARGE_MODEL, allowGpu = false)
+         } else residentSession.generate(localFile, history)
         }
         val elapsedMs = android.os.SystemClock.elapsedRealtime() - startedAt
         withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { store.stageResponse(anchor, response, "AI:Local"); check(store.recoverResponse()) }
         messages = messages + (response to "AI:Local")
         val loadMs = residentSession.lastLoadMillis
-        val loadLabel = if (loadMs == null) "model reused" else "load %.2f s".format(loadMs / 1000.0)
+        val loadLabel = if (cpuRetry) "CPU retry · model unloaded" else if (loadMs == null) "model reused" else "load %.2f s".format(loadMs / 1000.0)
         status = "Offline response saved · $loadLabel · %.2f s total".format(elapsedMs / 1000.0)
        } else {
         // Bound the online history allocation as well as the native history.
@@ -1354,6 +1357,11 @@ class MainActivity: ComponentActivity() {
       if (canRetrySaved && provider == "Local" && messages.size > 1) {
        TextButton(onClick = { send(retryLast = true, singleTurn = true) }) {
         Text("Retry offline with just the last message")
+       }
+      }
+      if (canRetrySaved && provider == "Local") {
+       TextButton(onClick = { send(retryLast = true, singleTurn = true, cpuRetry = true) }) {
+        Text("Unload model and retry last message on CPU (up to 1,024 tokens)")
        }
       }
       val canSend = attachmentSupported && draft.isNotBlank() && !attachmentBusy && !busy && !importing &&
