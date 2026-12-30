@@ -836,7 +836,8 @@ class MainActivity: ComponentActivity() {
     }
 
     var showPlugins by remember { mutableStateOf(false) }
-    if (showPlugins) PluginHubPanel(onClose = { showPlugins = false }, networkAllowed = !offlineOnly,
+    if (showPlugins) PluginHubPanel(resourcePause = PluginWorkPolicy.pause(localPause, busy || importing || attachmentBusy),
+     onClose = { showPlugins = false }, networkAllowed = !offlineOnly,
      latestAssistantReply = messages.lastOrNull { it.second.startsWith("AI:") }?.first, onPrepareChat = { instructions ->
         draft = if (draft.isBlank()) instructions else draft + "\n\n" + instructions
         prefs.edit().putString("draft", draft).apply()

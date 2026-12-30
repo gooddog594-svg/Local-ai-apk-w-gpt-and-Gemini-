@@ -7,7 +7,8 @@ import org.json.JSONTokener
 internal enum class OfflineTool(val label: String) {
     TEXT_STATS("Text statistics"), JSON_FORMAT("JSON format"), CALCULATOR("Calculator"),
     SHA256("SHA-256 text digest"), UNIQUE_LINES("Unique sorted lines"), URI_INSPECT("URI inspection (no request)"),
-    JSON_KEYS("JSON top-level keys")
+    JSON_KEYS("JSON top-level keys"),
+    ACTIONS_LOG("GitHub Actions annotation counts"), PATCH_STATS("Unified diff line counts")
 }
 
 /** Built-in deterministic tools only: no network, shell, filesystem or model access. */
@@ -16,6 +17,8 @@ internal object OfflineTools {
     fun run(tool: OfflineTool, input: String): String {
         require(input.length <= INPUT_LIMIT && '\u0000' !in input) { "Input exceeds limit or contains unsupported characters" }
         return when (tool) {
+            OfflineTool.ACTIONS_LOG -> actionsCounts(input)
+            OfflineTool.PATCH_STATS -> patchCounts(input)
             OfflineTool.TEXT_STATS -> {
                 val words = Regex("\\S+").findAll(input).count()
                 val lines = if (input.isEmpty()) 0 else input.count { it == '\n' } + 1
@@ -42,6 +45,40 @@ internal object OfflineTools {
                 Arithmetic(input).evaluate().toString()
             }
         }
+    }
+
+    private fun actionsCounts(input: String): String {
+        val marker = Regex("""^(?:\d{4}-\d\d-\d\dT\S+ +)?(?:##\[(error|warning|notice)]|::(error|warning|notice)(?: |::))""")
+        val counts = input.lineSequence().mapNotNull { line ->
+            val match = marker.find(line.trimStart()) ?: return@mapNotNull null
+            match.groups[1]?.value ?: match.groups[2]?.value
+        }.groupingBy { it }.eachCount()
+        return "Annotation lines in excerpt\nErrors: ${counts["error"] ?: 0}\nWarnings: ${counts["warning"] ?: 0}\nNotices: ${counts["notice"] ?: 0}"
+    }
+
+    private fun patchCounts(input: String): String {
+        val header = Regex("""^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@""")
+        var oldLeft = 0
+        var newLeft = 0
+        var hunks = 0
+        var added = 0
+        var removed = 0
+        for (line in input.lineSequence()) {
+            val match = header.find(line)
+            when {
+                match != null -> {
+                    hunks++
+                    oldLeft = match.groups[1]?.value?.toInt() ?: 1
+                    newLeft = match.groups[2]?.value?.toInt() ?: 1
+                }
+                line.startsWith("diff --git ") -> { oldLeft = 0; newLeft = 0 }
+                line.startsWith("+") && newLeft > 0 -> { added++; newLeft-- }
+                line.startsWith("-") && oldLeft > 0 -> { removed++; oldLeft-- }
+                line.startsWith(" ") && oldLeft > 0 && newLeft > 0 -> { oldLeft--; newLeft-- }
+            }
+        }
+        require(hunks > 0) { "Paste a Git patch including @@ hunk headers" }
+        return "Git patch excerpt\nHunks: $hunks\nAdded lines: $added\nRemoved lines: $removed"
     }
 
     private fun formatJson(input: String): String {

@@ -75,7 +75,12 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
             }
         }
         OutlinedTextField(value = input, onValueChange = { input = it.take(OfflineTools.INPUT_LIMIT); output = null; error = "" },
-            enabled = available && !busy, label = { Text(if (selected == OfflineTool.CALCULATOR) "Arithmetic expression" else "Text or JSON input") },
+            enabled = available && !busy, label = { Text(when (selected) {
+                OfflineTool.CALCULATOR -> "Arithmetic expression"
+                OfflineTool.ACTIONS_LOG -> "Actions log excerpt with annotations"
+                OfflineTool.PATCH_STATS -> "Git patch with @@ headers"
+                else -> "Text or JSON input"
+            }) },
             minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
         if (!recipeMode && selected == OfflineTool.CALCULATOR) Text("Supports +, −, × (*), ÷ (/), decimals and parentheses.", style = MaterialTheme.typography.bodySmall)
         Button(enabled = available && !busy && (if (recipeMode) recipe != null else input.isNotBlank() || selected == OfflineTool.TEXT_STATS), onClick = {

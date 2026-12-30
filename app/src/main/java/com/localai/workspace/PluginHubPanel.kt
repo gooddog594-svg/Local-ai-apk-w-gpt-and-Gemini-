@@ -17,7 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Unit)? = null, networkAllowed: Boolean = true, latestAssistantReply: String? = null) {
+internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Unit)? = null, networkAllowed: Boolean = true, latestAssistantReply: String? = null, resourcePause: String? = null) {
     fun remoteClient(endpoint: String, token: String): McpDiscovery {
         check(networkAllowed) { "Offline-only mode blocks MCP network requests" }
         return McpDiscovery(endpoint, token)
@@ -161,21 +161,23 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
         }
     }
     val workIdle = PluginWorkPolicy.idle(localToolBusy, discoveryBusy, importing, saving, historyBusy)
+    val canStart = workIdle && !executing && resourcePause == null
     AlertDialog(onDismissRequest = { if (workIdle && !executing) onClose() }, title = { Text("Plugin Hub preview") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OfflineToolsSection(onPrepareChat, available = workIdle && !executing,
+                if (resourcePause != null) Text("New plugin tasks paused. $resourcePause", color = MaterialTheme.colorScheme.error)
+                OfflineToolsSection(onPrepareChat, available = canStart,
                     onToolBusyChanged = { localToolBusy = it },
                     onSaveResult = if (historyReady && history.size < 20) ({ text -> saveResult("Offline tool", text) }) else null)
                 if (localToolBusy) Text("Offline tool running; remote plugin operations are paused until it finishes or is cancelled.", style = MaterialTheme.typography.bodySmall)
                 Text("Import or paste a plugin JSON manifest to inspect its identity and requested permissions. Nothing is installed or executed.")
-                TextButton(enabled = !importing && !localToolBusy && !discoveryBusy, onClick = { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text(if (importing) "Reading…" else "Import manifest file") }
+                TextButton(enabled = canStart, onClick = { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text(if (importing) "Reading…" else "Import manifest file") }
                 OutlinedTextField(enabled = !importing && !localToolBusy && !discoveryBusy, value = raw, onValueChange = {
                     raw = it.take(16385)
                     preview = null
                     error = ""
                 }, label = { Text("Manifest JSON") }, modifier = Modifier.fillMaxWidth(), maxLines = 6)
-                Button(enabled = !importing && !localToolBusy && !discoveryBusy && raw.isNotBlank(), onClick = {
+                Button(enabled = canStart && raw.isNotBlank(), onClick = {
                     preview = null
                     error = ""
                     try { preview = PluginManifest.parse(raw) }
@@ -226,7 +228,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     enabled = !discoveryBusy && !localToolBusy, label = { Text("Optional access token") }, singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                 Text("Token is kept in memory only and cleared when switching servers.")
-                Button(enabled = networkAllowed && workIdle && endpoint.startsWith("https://"), onClick = {
+                Button(enabled = networkAllowed && canStart && endpoint.startsWith("https://"), onClick = {
                     val target = endpoint
                     val token = bearerToken
                     discoveryBusy = true
@@ -301,7 +303,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             Checkbox(checked = contextApproved, enabled = !discoveryBusy && !localToolBusy, onCheckedChange = { contextApproved = it })
                             Text("I trust this server and approve this context request.")
                         }
-                        Button(enabled = networkAllowed && workIdle && contextApproved, onClick = {
+                        Button(enabled = networkAllowed && canStart && contextApproved, onClick = {
                             val target = endpoint
                             val token = bearerToken
                             contextApproved = false
@@ -399,7 +401,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                                     onCheckedChange = { trustedApproval = it })
                                 Text("I trust this server and approve exactly these arguments.")
                             }
-                            Button(enabled = networkAllowed && workIdle && trustedApproval, onClick = {
+                            Button(enabled = networkAllowed && canStart && trustedApproval, onClick = {
                                 val reviewed = org.json.JSONObject(reviewText)
                                 val names = selectedTools.map { tools.getJSONObject(it).getString("name") }.toSet()
                                 val proposal = McpAiProposal.fromReply(proposalText, names)
