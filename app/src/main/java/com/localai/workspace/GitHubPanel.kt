@@ -908,6 +908,12 @@ internal fun GitHubPanel(
                     OutlinedTextField(editor, { if (it.length <= GITHUB_FILE_LIMIT) editor = it else status = "Editor limit reached (256 KiB of UTF-8)" }, enabled = !busy, modifier = Modifier.fillMaxWidth(),
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         minLines = 4, maxLines = 12, label = { Text("File contents") })
+                    key(selected.target, selected.path, selected.sha) {
+                        GitHubFindReplace(editor, !busy) { updated ->
+                            editor = updated
+                            status = "Edited locally. Review changes before staging."
+                        }
+                    }
                     OutlinedTextField(commitMessage, { commitMessage = it }, enabled = !busy, modifier = Modifier.fillMaxWidth(),
                         label = { Text("Commit message") }, singleLine = true)
                     if (hasChanges) {
@@ -947,4 +953,59 @@ private fun SelectionContainerPreview(preview: GitHubDiffPreview) {
             if (preview.omitted) Text("Preview shortened · review full file in editor", style = MaterialTheme.typography.bodySmall)
         }
     }
+}
+
+@Composable
+private fun GitHubFindReplace(source: String, enabled: Boolean, applyEdit: (String) -> Unit) {
+    var show by remember(source) { mutableStateOf(false) }
+    var undo by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val last = undo
+    TextButton(enabled = enabled && source.isNotEmpty(), onClick = { show = true }) { Text("Find and replace") }
+    if (last != null && last.second == source) {
+        TextButton(enabled = enabled, onClick = { undo = null; applyEdit(last.first) }) { Text("Undo last replacement") }
+    }
+    if (!show) return
+    var query by remember { mutableStateOf("") }
+    var replacement by remember { mutableStateOf("") }
+    var all by remember { mutableStateOf(false) }
+    var preview by remember(query, replacement, all) { mutableStateOf<GitHubTextEdit?>(null) }
+    var error by remember(query, replacement, all) { mutableStateOf("") }
+    val change = preview
+    AlertDialog(onDismissRequest = { show = false }, title = { Text("Find and replace") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Case-sensitive literal text. An empty replacement deletes matching text.")
+                OutlinedTextField(query, { if (it.length <= 512) query = it }, label = { Text("Find (up to 512 characters)") }, maxLines = 3)
+                OutlinedTextField(replacement, { if (it.length <= 2048) replacement = it }, label = { Text("Replace with (up to 2,048 characters)") }, maxLines = 3)
+                Row {
+                    Checkbox(checked = all, onCheckedChange = { all = it })
+                    Text("Replace all matches", modifier = Modifier.padding(top = 12.dp))
+                }
+                TextButton(enabled = query.isNotEmpty(), onClick = {
+                    try {
+                        preview = previewGitHubEdit(source, query, replacement, all)
+                        error = ""
+                    } catch (e: IllegalArgumentException) {
+                        preview = null
+                        error = e.message.orEmpty()
+                    }
+                }) { Text("Preview changes") }
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+                if (change != null) {
+                    Text("Matches selected: ${change.matches} · First matching lines: ${change.lines.joinToString()}")
+                    if (change.updated == source) Text("No text would change.")
+                    else SelectionContainerPreview(remember(change) { githubDiffPreview(source, change.updated, 6) })
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = enabled && change != null && change.updated != source, onClick = {
+                if (change != null) {
+                    show = false
+                    undo = source to change.updated
+                    applyEdit(change.updated)
+                }
+            }) { Text("Apply to editor") }
+        },
+        dismissButton = { TextButton(onClick = { show = false }) { Text("Cancel") } })
 }
