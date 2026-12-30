@@ -18,9 +18,10 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Unit)? = null, networkAllowed: Boolean = true, latestAssistantReply: String? = null, resourcePause: String? = null) {
+    val livePause = rememberUpdatedState(resourcePause)
     fun remoteClient(endpoint: String, token: String): McpDiscovery {
         check(networkAllowed) { "Offline-only mode blocks MCP network requests" }
-        return McpDiscovery(endpoint, token)
+        return McpDiscovery(endpoint, token).withResourceMonitor { livePause.value }
     }
     var raw by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf<PluginManifest?>(null) }
@@ -239,6 +240,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             discoveryResult = runInterruptible(Dispatchers.IO) { remoteClient(target, token).discover() }
                             if (target in servers) serverPrefs.edit().putString("last_endpoint", target).apply()
                         } catch (e: CancellationException) { throw e }
+                        catch (e: PluginResourceStop) { discoveryError = "Plugin stopped. ${e.message}" }
                         catch (_: Exception) { discoveryError = "Discovery failed. Check HTTPS endpoint and JSON MCP compatibility." }
                         finally { discoveryBusy = false }
                     }
@@ -318,6 +320,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                                         remoteClient(target, token).fetchReviewedContext(review)
                                     }
                                 } catch (e: CancellationException) { throw e }
+                                catch (e: PluginResourceStop) { discoveryError = "Plugin stopped. ${e.message}" }
                                 catch (_: Exception) { discoveryError = "Context retrieval failed. Review metadata and try again if appropriate." }
                                 finally {
                                     discoveryBusy = false
@@ -421,6 +424,9 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                                                 remoteClient(target, token).executeReviewedReadOnly(proposal, reviewed)
                                             }
                                         } catch (e: CancellationException) { throw e }
+                                        catch (e: PluginResourceStop) {
+                                            discoveryError = "Plugin stopped. ${e.message} The server may have processed the call. Check before retrying."
+                                        }
                                         catch (_: Exception) {
                                             discoveryError = "Tool call not completed or result unavailable. The server may already have processed it. Review again before retrying."
                                         } finally {

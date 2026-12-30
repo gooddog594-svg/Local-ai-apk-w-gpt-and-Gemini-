@@ -184,3 +184,8 @@ Inspect the archive and confirm its paths before restoring. The app checks again
 ### Single-turn CPU recovery
 
 The offline CPU retry button unloads the resident model and uses a temporary CPU-only large-model profile for the last saved unanswered message. The context cap of 1,024 tokens includes input and output. The temporary model closes on completion, failure or cancellation. The regular profile, GPU preference and earlier chat history remain intact. Retry starts a fresh response and cannot resume a partial generation. The loader checks heat, power saving and RAM again before context allocation and CPU fallback.
+
+### GGUF inspection and plugin resource limits
+
+- Inspect reads bounded GGUF metadata to report architecture, training context and split count. Estimated context uses the active memory profile, current RAM and the reported training limit. Split files receive a warning. The scanner skips tokenizer payloads and marks truncated, unsupported or oversized metadata partial. It does not join shards or certify backend compatibility.
+- Remote MCP sessions share a 4 MiB response budget across discovery, revalidation and results. Android pressure stops new requests and subsequent stream reads. A blocked socket may still wait for its timeout. Check the remote service before repeating any approved tool call.

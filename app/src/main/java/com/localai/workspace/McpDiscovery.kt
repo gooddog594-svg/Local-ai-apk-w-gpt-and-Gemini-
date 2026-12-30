@@ -16,6 +16,11 @@ internal class McpDiscovery(
         require(it.protocol == "https" && it.host.isNotBlank())
         require(it.userInfo == null && it.ref == null && it.query == null)
     }
+    private var pause: () -> String? = { null }
+    private var budget = PluginSessionBudget(pause)
+
+    fun withResourceMonitor(monitor: () -> String?): McpDiscovery = apply { pause = monitor }
+
     private var session: String? = null
     private var version: String? = null
     private var discoveryDeadline = Long.MAX_VALUE
@@ -28,8 +33,11 @@ internal class McpDiscovery(
     }
 
     private fun post(body: JSONObject, notification: Boolean = false): String {
+        budget.checkReady()
         remainingTimeoutMillis(15000)
-        testExchange?.let { return it(body, notification) }
+        testExchange?.let { exchange ->
+            return exchange(body, notification).also { budget.account(it.toByteArray().size) }
+        }
         val connection = url.openConnection() as HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
@@ -44,7 +52,7 @@ internal class McpDiscovery(
             version?.let { connection.setRequestProperty("MCP-Protocol-Version", it) }
             val payload = body.toString().toByteArray(Charsets.UTF_8)
             connection.setFixedLengthStreamingMode(payload.size)
-            connection.outputStream.use { it.write(payload) }
+            connection.outputStream.use { budget.checkReady(); it.write(payload) }
             connection.readTimeout = remainingTimeoutMillis(15000)
             val code = connection.responseCode
             if (notification) {
@@ -59,7 +67,7 @@ internal class McpDiscovery(
                 require(session == null || session == it)
                 session = it
             }
-            return connection.inputStream.use { input ->
+            return budget.guard(connection.inputStream).use { input ->
                 if (media == "text/event-stream") return@use McpSse.readResponse(input, body.getInt("id"), minOf(discoveryDeadline, System.nanoTime() + 30_000_000_000L))
                 val output = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
@@ -182,6 +190,7 @@ internal class McpDiscovery(
     }
 
     private fun initializeSession(): JSONObject {
+        budget = PluginSessionBudget(pause)
         session = null
         version = null
         discoveryDeadline = System.nanoTime() + 45_000_000_000L

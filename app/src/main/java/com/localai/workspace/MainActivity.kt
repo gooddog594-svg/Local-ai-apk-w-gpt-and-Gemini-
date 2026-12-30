@@ -319,7 +319,7 @@ class MainActivity: ComponentActivity() {
     var removeModel by remember { mutableStateOf<java.io.File?>(null) }
     var renameModel by remember { mutableStateOf<java.io.File?>(null) }
     var aliasDraft by remember { mutableStateOf("") }
-    var modelDetails by remember { mutableStateOf<Pair<java.io.File, ModelHeader.Info>?>(null) }
+    var modelDetails by remember { mutableStateOf<Pair<java.io.File, GgufInspection>?>(null) }
     var memoryProfile by remember { mutableStateOf(LocalMemoryProfile.fromSaved(prefs.getString("local_memory_profile", null))) }
     var allowVulkan by remember { mutableStateOf(prefs.getBoolean("experimental_vulkan", false)) }
     var gpuOffload by remember { mutableStateOf(GpuOffloadProfile.fromSaved(prefs.getString("gpu_offload_profile", null))) }
@@ -419,14 +419,26 @@ class MainActivity: ComponentActivity() {
       }) { Text("Save name") } },
       dismissButton = { TextButton(onClick = { renameModel = null }) { Text("Cancel") } })
     }
-    modelDetails?.let { (model, info) ->
+    modelDetails?.let { (model, inspection) ->
+     val info = inspection.header
+     val estimate = LocalModelPlanner.choose(model.length().coerceAtLeast(1L), liveBudget,
+      Runtime.getRuntime().availableProcessors(), memoryProfile)
+     val contextEstimate = inspection.suggestedContext(estimate?.contextTokens)
      AlertDialog(onDismissRequest = { modelDetails = null }, title = { Text(modelLabel(model.name)) },
-      text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
        Text("GGUF version: ${info.version}")
        Text("Tensor count: ${info.tensorCount}")
        Text("Metadata entries: ${info.metadataCount}")
        Text("File size: %.2f MiB".format(model.length() / 1048576.0))
-       Text("Header only; does not establish architecture, license, performance or full model compatibility.", style = MaterialTheme.typography.bodySmall)
+       Text("Architecture: ${inspection.architecture ?: "unknown"}")
+       Text("Training context: ${inspection.trainedContext?.toString() ?: "unknown"}")
+       if ((inspection.parts ?: 1) > 1) {
+        Text("Split model (${inspection.parts} parts). A single shard is insufficient. Choose a complete single-file GGUF.", color = MaterialTheme.colorScheme.error)
+       } else if (residentPath == model.absolutePath) Text("Model currently loaded")
+       else if (contextEstimate != null) Text("Estimated context with ${memoryProfile.label}: up to $contextEstimate tokens")
+       else Text("No context fits the current RAM and training limits. Try freeing memory or choosing a smaller model.")
+       if (!inspection.complete) Text("Partial metadata. Some entries are unsupported, incomplete or exceed the scan limit.")
+       Text("Estimates use reported metadata and current RAM. Only loading can verify backend support.", style = MaterialTheme.typography.bodySmall)
       } }, confirmButton = { TextButton(onClick = { modelDetails = null }) { Text("Close") } })
     }
     removeModel?.let { model ->
@@ -819,7 +831,7 @@ class MainActivity: ComponentActivity() {
             showModels = false
             importing = true
             scope.launch {
-             try { modelDetails = model to withContext(Dispatchers.IO) { library.inspect(model) } }
+             try { modelDetails = model to withContext(Dispatchers.IO) { library.inspectMetadata(model) } }
              catch (e: CancellationException) { throw e }
              catch (_: Exception) { status = "Could not inspect GGUF header" }
              finally { importing = false }

@@ -24,6 +24,9 @@ class ModelLibrary(private val context: Context) {
     @Synchronized fun inspect(model: File): ModelHeader.Info =
         checkedModel(model).inputStream().use(ModelHeader::read)
 
+    @Synchronized internal fun inspectMetadata(model: File): GgufInspection =
+        checkedModel(model).inputStream().use { GgufInspection.read(it) }
+
     /** Explicit destination via Android picker; stream the GGUF without loading another copy into RAM. */
     @Synchronized fun exportModel(model: File, destination: Uri, progress: (Long, Long) -> Unit = { _, _ -> }) {
         require(destination.scheme == "content")
