@@ -880,6 +880,8 @@ class MainActivity: ComponentActivity() {
      showStarter = false
      status = "Project request prepared; review before sending."
     }
+    var showWorkspaceBackup by remember { mutableStateOf(false) }
+    GitHubBackupPanel(showWorkspaceBackup, { showWorkspaceBackup = false }, githubStore)
     var showBackup by remember { mutableStateOf(false) }
     ChatBackupPanel(showBackup, { showBackup = false }, store) { restored -> messages = restored; status = "Chat backup restored" }
     var showProjectIndex by remember { mutableStateOf(false) }
@@ -1207,6 +1209,7 @@ class MainActivity: ComponentActivity() {
             TextButton(enabled = !busy && !importing, onClick = { showProjectIndex = true }) { Text("Project files") }
            }
           }
+          TextButton(enabled = !busy && !importing, onClick = { showWorkspaceBackup = true }) { Text("GitHub workspace backup") }
           Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
            TextButton(enabled = !busy && !importing, onClick = { showBackup = true }) { Text("Chat backup") }
            TextButton(enabled = !busy && !importing, onClick = { showSetup = true }) { Text("Get started") }
