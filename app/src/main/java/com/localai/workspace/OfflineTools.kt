@@ -8,7 +8,8 @@ internal enum class OfflineTool(val label: String) {
     TEXT_STATS("Text statistics"), JSON_FORMAT("JSON format"), CALCULATOR("Calculator"),
     SHA256("SHA-256 text digest"), UNIQUE_LINES("Unique sorted lines"), URI_INSPECT("URI inspection (no request)"),
     JSON_KEYS("JSON top-level keys"),
-    ACTIONS_LOG("GitHub Actions annotation counts"), PATCH_STATS("Unified diff line counts")
+    ACTIONS_LOG("GitHub Actions annotation counts"), PATCH_STATS("Unified diff line counts"),
+    CSV_ROWS("CSV to JSON rows"), MARKDOWN_OUTLINE("Markdown heading outline")
 }
 
 /** Built-in deterministic tools only: no network, shell, filesystem or model access. */
@@ -17,6 +18,8 @@ internal object OfflineTools {
     fun run(tool: OfflineTool, input: String): String {
         require(input.length <= INPUT_LIMIT && '\u0000' !in input) { "Input exceeds limit or contains unsupported characters" }
         return when (tool) {
+            OfflineTool.CSV_ROWS -> OfflineDocuments.csvRows(input)
+            OfflineTool.MARKDOWN_OUTLINE -> OfflineDocuments.outline(input)
             OfflineTool.ACTIONS_LOG -> actionsCounts(input)
             OfflineTool.PATCH_STATS -> patchCounts(input)
             OfflineTool.TEXT_STATS -> {

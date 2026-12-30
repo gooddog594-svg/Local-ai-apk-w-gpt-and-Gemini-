@@ -18,4 +18,30 @@ class OfflineToolRecipeTest {
             valid.replace("\"UNIQUE_LINES\",\"TEXT_STATS\"", List(6) { "\"TEXT_STATS\"" }.joinToString(","))
         ).forEach { assertTrue(runCatching { OfflineToolRecipe.parse(it) }.isFailure) }
     }
+
+    @Test fun builderRoundTripsOrderedStepsAndQuotedNames() {
+        val built = OfflineToolRecipe("Report \"A\"", listOf(OfflineTool.CSV_ROWS, OfflineTool.JSON_FORMAT))
+        val parsed = OfflineToolRecipe.parse(built.toJson())
+        assertEquals(built, parsed)
+        assertTrue(parsed.run("a,b").contains("\"b\""))
+        assertThrows(IllegalArgumentException::class.java) { built.copy(steps = emptyList()).toJson() }
+        assertThrows(IllegalArgumentException::class.java) { built.copy(steps = List(6) { OfflineTool.TEXT_STATS }).toJson() }
+    }
+
+    @Test fun csvSupportsQuotedFieldsAndPreservesEmptyCells() {
+        val output = OfflineTools.run(OfflineTool.CSV_ROWS, "a,\"b,c\",\r\n\"line\nnext\",\"a\"\"b\",")
+        val rows = org.json.JSONArray(output)
+        assertEquals(2, rows.length())
+        assertEquals("b,c", rows.getJSONArray(0).getString(1))
+        assertEquals("line\nnext", rows.getJSONArray(1).getString(0))
+        assertEquals("a\"b", rows.getJSONArray(1).getString(1))
+        assertEquals("", rows.getJSONArray(1).getString(2))
+        assertThrows(IllegalArgumentException::class.java) { OfflineDocuments.csvRows("\"open") }
+        assertThrows(IllegalArgumentException::class.java) { OfflineDocuments.csvRows(",".repeat(64)) }
+    }
+
+    @Test fun headingOutlineSkipsCodeFences() {
+        assertEquals("# Guide\n## Test", OfflineTools.run(OfflineTool.MARKDOWN_OUTLINE,
+            "# Guide\n~~~kt\n# hidden\n~~~\n  ## Test\nbody"))
+    }
 }

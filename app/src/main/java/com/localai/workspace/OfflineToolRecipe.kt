@@ -4,6 +4,14 @@ import org.json.JSONObject
 
 /** A small declarative, non-executable SDK: only named app-owned deterministic operations. */
 internal data class OfflineToolRecipe(val name: String, val steps: List<OfflineTool>) {
+    fun toJson(): String {
+        require(name.isNotBlank() && name.length <= 80 && name.none { it.isISOControl() })
+        require(steps.size in 1..5)
+        val values = org.json.JSONArray()
+        steps.forEach { values.put(it.name) }
+        return JSONObject().put("schemaVersion", 1).put("name", name).put("steps", values).toString()
+    }
+
     fun run(input: String): String {
         require(steps.size in 1..5)
         var current = input

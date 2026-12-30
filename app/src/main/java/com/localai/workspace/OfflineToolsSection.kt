@@ -40,6 +40,12 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
             Text("Declarative recipe", modifier = Modifier.padding(top = 12.dp))
         }
         if (recipeMode) {
+            RecipeBuilder(recipe, available && !busy) { updated ->
+                recipeText = updated
+                output = null
+                error = ""
+                recipeNotice = "Recipe prepared. Save to keep it or run it on your input."
+            }
             OutlinedTextField(value = recipeText, enabled = available && !busy, onValueChange = {
                 recipeText = it.take(4096); output = null; error = ""; recipeNotice = ""
             }, label = { Text("Recipe JSON") }, minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
@@ -77,6 +83,8 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
         OutlinedTextField(value = input, onValueChange = { input = it.take(OfflineTools.INPUT_LIMIT); output = null; error = "" },
             enabled = available && !busy, label = { Text(when (selected) {
                 OfflineTool.CALCULATOR -> "Arithmetic expression"
+                OfflineTool.CSV_ROWS -> "Comma-separated rows"
+                OfflineTool.MARKDOWN_OUTLINE -> "Markdown with # headings"
                 OfflineTool.ACTIONS_LOG -> "Actions log excerpt with annotations"
                 OfflineTool.PATCH_STATS -> "Git patch with @@ headers"
                 else -> "Text or JSON input"
@@ -120,4 +128,44 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
         }
         HorizontalDivider()
     }
+}
+
+@Composable
+private fun RecipeBuilder(current: OfflineToolRecipe?, enabled: Boolean, onApply: (String) -> Unit) {
+    var editing by remember { mutableStateOf(false) }
+    if (!editing) {
+        TextButton(enabled = enabled, onClick = { editing = true }) { Text("Build recipe visually") }
+        return
+    }
+    var name by remember { mutableStateOf(current?.name.orEmpty()) }
+    var steps by remember { mutableStateOf(current?.steps.orEmpty()) }
+    var menu by remember { mutableStateOf(false) }
+    OutlinedTextField(name, { if (it.length <= 80 && it.none { ch -> ch.isISOControl() }) name = it },
+        enabled = enabled, label = { Text("Recipe name") }, singleLine = true)
+    Text("Each step uses the previous result. Up to five steps run locally.")
+    steps.forEachIndexed { index, tool ->
+        Text("${index + 1}. ${tool.label}")
+        Row {
+            TextButton(enabled = enabled && index > 0, onClick = {
+                steps = steps.toMutableList().apply { add(index - 1, removeAt(index)) }
+            }) { Text("Move up") }
+            TextButton(enabled = enabled, onClick = {
+                steps = steps.toMutableList().apply { removeAt(index) }
+            }) { Text("Remove") }
+        }
+    }
+    Box {
+        TextButton(enabled = enabled && steps.size < 5, onClick = { menu = true }) { Text("Add step") }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            OfflineTool.entries.forEach { tool ->
+                DropdownMenuItem(text = { Text(tool.label) }, enabled = enabled && steps.size < 5,
+                    onClick = { steps = steps + tool; menu = false })
+            }
+        }
+    }
+    TextButton(enabled = enabled && name.isNotBlank() && steps.isNotEmpty(), onClick = {
+        onApply(OfflineToolRecipe(name.trim(), steps).toJson())
+        editing = false
+    }) { Text("Use these steps in recipe JSON") }
+    TextButton(onClick = { editing = false }) { Text("Cancel builder") }
 }
