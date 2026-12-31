@@ -51,3 +51,25 @@ For a readable table preview, use CSV_ROWS followed by JSON_FORMAT. CSV_ROWS rea
 ### Built-in tool categories
 
 The offline picker groups operations by text and documents, data and calculation, development, integrity, and network/URLs. Network and URL inspection operates on pasted text without requests. JSON_STRUCTURE counts nested object, array and value types. PATH_INVENTORY counts duplicate relative paths, depth and file extensions from pasted path lists. Both return bounded summaries and can be used in recipes.
+
+### Install a declarative offline recipe plugin
+
+A version-1 manifest may contain an optional offlineRecipe object using recipe schema version 1. It must request no permissions and may contain only the known manifest fields. Example:
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "local.clean-text",
+  "displayName": "Clean text",
+  "version": "1.0.0",
+  "description": "Remove duplicate lines and count the result.",
+  "permissions": [],
+  "offlineRecipe": {
+    "schemaVersion": 1,
+    "name": "Clean and count",
+    "steps": ["UNIQUE_LINES", "TEXT_STATS"]
+  }
+}
+```
+
+In Plugin Hub import or paste the manifest, validate and save it. The package remains in private plugin storage. Open Built-in offline tools, turn on Declarative recipe, then select Load saved recipe plugin. Review steps before loading the draft, then provide input and run it explicitly. Replacing or removing a saved package changes the package library only. A recipe already copied into the editor is independent. No shell, executable downloads, permissions, network requests or arbitrary third-party code are supported by this package format.

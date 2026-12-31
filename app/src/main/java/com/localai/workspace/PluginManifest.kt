@@ -2,12 +2,28 @@ package com.localai.workspace
 
 import org.json.JSONObject
 
-/** Metadata only: importing a manifest never executes code or grants permissions. */
-internal data class PluginManifest(val descriptor: PluginDescriptor, val version: String, val description: String) {
+/** Importing metadata or a bounded declarative recipe never executes code or grants permissions. */
+internal data class PluginManifest(val descriptor: PluginDescriptor, val version: String, val description: String, val offlineRecipe: OfflineToolRecipe? = null) {
     companion object {
         fun parse(raw: String): PluginManifest {
             require(raw.toByteArray(Charsets.UTF_8).size <= 16384) { "Plugin manifest exceeds 16 KiB" }
-            val json = JSONObject(raw)
+            var depth = 0
+            var quoted = false
+            var escaped = false
+            for (ch in raw) {
+                when {
+                    escaped -> escaped = false
+                    quoted && ch == '\\' -> escaped = true
+                    ch == '"' -> quoted = !quoted
+                    !quoted && (ch == '[' || ch == '{') -> require(++depth <= 32) { "Manifest nesting limit exceeded" }
+                    !quoted && (ch == ']' || ch == '}') -> require(--depth >= 0)
+                    !quoted && (ch == '\'' || ch == '/' || ch == '#') -> throw IllegalArgumentException("Use JSON syntax")
+                }
+            }
+            require(!quoted && depth == 0 && '\u0000' !in raw)
+            val tokens = org.json.JSONTokener(raw)
+            val json = tokens.nextValue() as? JSONObject ?: throw IllegalArgumentException("Expected manifest object")
+            require(tokens.nextClean() == '\u0000')
             require(json.getInt("schemaVersion") == 1) { "Unsupported plugin manifest schema" }
             val id = json.getString("id")
             val name = json.getString("displayName")
@@ -21,7 +37,13 @@ internal data class PluginManifest(val descriptor: PluginDescriptor, val version
             require(array.length() <= PluginPermission.entries.size)
             val permissions = (0 until array.length()).map { PluginPermission.valueOf(array.getString(it)) }
             require(permissions.distinct().size == permissions.size) { "Duplicate plugin permissions" }
-            return PluginManifest(PluginDescriptor(id, name, permissions.toSet()), version, description)
+            val recipe = if (json.has("offlineRecipe")) {
+                require(permissions.isEmpty()) { "Offline recipes cannot request permissions" }
+                val allowed = setOf("schemaVersion", "id", "displayName", "version", "description", "permissions", "offlineRecipe")
+                require(json.keys().asSequence().all { it in allowed }) { "Unknown recipe manifest field" }
+                OfflineToolRecipe.parse(json.getJSONObject("offlineRecipe").toString())
+            } else null
+            return PluginManifest(PluginDescriptor(id, name, permissions.toSet()), version, description, recipe)
         }
     }
 }

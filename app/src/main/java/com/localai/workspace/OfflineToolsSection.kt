@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: Boolean, onSaveResult: ((String) -> Unit)? = null, onToolBusyChanged: (Boolean) -> Unit = {}) {
+internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: Boolean, onSaveResult: ((String) -> Unit)? = null, onToolBusyChanged: (Boolean) -> Unit = {}, installedRecipes: List<PluginManifest> = emptyList()) {
     var expanded by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(OfflineTool.TEXT_STATS) }
     var input by remember { mutableStateOf("") }
@@ -85,6 +85,22 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
             Text("Declarative recipe", modifier = Modifier.padding(top = 12.dp))
         }
         if (recipeMode) {
+            var packagesOpen by remember { mutableStateOf(false) }
+            val packages = installedRecipes.filter { it.offlineRecipe != null }
+            if (packages.isNotEmpty()) {
+                Box {
+                    TextButton(enabled = available && !busy, onClick = { packagesOpen = true }) { Text("Load saved recipe plugin") }
+                    DropdownMenu(expanded = packagesOpen, onDismissRequest = { packagesOpen = false }) {
+                        packages.forEach { pkg ->
+                            DropdownMenuItem(text = { Text("${pkg.descriptor.displayName} · ${pkg.version}") },
+                                onClick = {
+                                    imported = pkg.offlineRecipe
+                                    packagesOpen = false
+                                })
+                        }
+                    }
+                }
+            }
             Row {
                 TextButton(enabled = available && !busy, onClick = {
                     readRecipe.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))

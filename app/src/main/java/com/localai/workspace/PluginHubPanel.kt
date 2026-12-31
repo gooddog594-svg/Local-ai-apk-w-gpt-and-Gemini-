@@ -167,11 +167,11 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (resourcePause != null) Text("New plugin tasks paused. $resourcePause", color = MaterialTheme.colorScheme.error)
-                OfflineToolsSection(onPrepareChat, available = canStart,
+                OfflineToolsSection(onPrepareChat, available = canStart, installedRecipes = saved,
                     onToolBusyChanged = { localToolBusy = it },
                     onSaveResult = if (historyReady && history.size < 20) ({ text -> saveResult("Offline tool", text) }) else null)
                 if (localToolBusy) Text("Offline tool running; remote plugin operations are paused until it finishes or is cancelled.", style = MaterialTheme.typography.bodySmall)
-                Text("Import or paste a plugin JSON manifest to inspect its identity and requested permissions. Nothing is installed or executed.")
+                Text("Import or paste a plugin JSON manifest. Supported offline recipe packages can be saved and loaded into the offline tool editor. Other manifests are metadata only.")
                 TextButton(enabled = canStart, onClick = { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text(if (importing) "Reading…" else "Import manifest file") }
                 OutlinedTextField(enabled = !importing && !localToolBusy && !discoveryBusy, value = raw, onValueChange = {
                     raw = it.take(16385)
@@ -190,10 +190,17 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     Text(it.descriptor.id)
                     Text(it.description)
                     Text("Requested permissions: " + it.descriptor.permissions.joinToString().ifEmpty { "None" })
-                    Text("No permissions granted. Execution unavailable.")
+                    val recipe = it.offlineRecipe
+                    if (recipe != null) {
+                        Text("Offline recipe · " + recipe.steps.joinToString(" → ") { step -> step.label })
+                        Text("Uses built-in operations only. Saving does not run it.")
+                    } else Text("No permissions granted. Execution unavailable.")
                     val id = it.descriptor.id
                     Button(enabled = storageReady && !saving && !importing && !localToolBusy && !discoveryBusy, onClick = { changeSaved(id, raw) }) {
-                        Text(if (saved.any { entry -> entry.descriptor.id == id }) "Replace saved metadata" else "Save metadata")
+                        val exists = saved.any { entry -> entry.descriptor.id == id }
+                        Text(if (recipe != null) {
+                            if (exists) "Replace saved recipe plugin" else "Save recipe plugin"
+                        } else if (exists) "Replace saved metadata" else "Save metadata")
                     }
                 }
                 HorizontalDivider()
@@ -466,11 +473,12 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     TextButton(enabled = !historyBusy && !discoveryBusy && !localToolBusy, onClick = { removeResult(item.id) }) { Text("Remove saved result") }
                 }
                 HorizontalDivider()
-                Text("Saved plugin metadata (${saved.size}/32)")
+                Text("Saved plugins and metadata (${saved.size}/32)")
                 saved.forEach { entry ->
                     Text(entry.descriptor.displayName + " · " + entry.version)
                     Text("Requested: " + entry.descriptor.permissions.joinToString().ifEmpty { "None" })
-                    TextButton(enabled = storageReady && !saving && !localToolBusy && !discoveryBusy, onClick = { changeSaved(entry.descriptor.id, null) }) { Text("Remove metadata") }
+                    entry.offlineRecipe?.let { Text("Offline operations: " + it.steps.joinToString(" → ") { step -> step.label }) }
+                    TextButton(enabled = storageReady && !saving && !localToolBusy && !discoveryBusy, onClick = { changeSaved(entry.descriptor.id, null) }) { Text(if (entry.offlineRecipe != null) "Remove plugin" else "Remove metadata") }
                 }
             }
         }, confirmButton = { TextButton(enabled = workIdle && !executing, onClick = onClose) { Text("Close") } })
