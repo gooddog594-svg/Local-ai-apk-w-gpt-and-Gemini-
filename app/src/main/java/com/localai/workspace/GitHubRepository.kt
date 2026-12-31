@@ -178,6 +178,49 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
         return destination
     }
 
+    private fun branchRevision(target: GitHubTarget): String {
+        val path = "/repos/${target.repository}/git/ref/heads/" +
+            target.branch.split('/').joinToString("/") { encodeGitHubComponent(it) }
+        val ref = JSONObject(transport.request("GET", path))
+        require(ref.getString("ref") == "refs/heads/${target.branch}") { "Unexpected branch reference" }
+        val targetObject = ref.getJSONObject("object")
+        require(targetObject.getString("type") == "commit")
+        return checkedSha(targetObject.getString("sha"))
+    }
+
+    /** Resolve both refs before comparing; the comparison endpoint uses only immutable revisions. */
+    fun compareBranches(base: GitHubTarget, headBranch: String): GitHubBranchComparison {
+        val head = GitHubTarget(base.repository, headBranch)
+        require(base.branch != head.branch) { "Choose another branch" }
+        val baseSha = branchRevision(base)
+        val headSha = branchRevision(head)
+        val result = JSONObject(transport.request("GET", "/repos/${base.repository}/compare/$baseSha...$headSha?per_page=30"))
+        check(checkedSha(result.getJSONObject("base_commit").getString("sha")).equals(baseSha, ignoreCase = true)) {
+            "Unexpected comparison base"
+        }
+        val mergeBase = checkedSha(result.getJSONObject("merge_base_commit").getString("sha"))
+        val status = result.getString("status")
+        require(status in setOf("ahead", "behind", "diverged", "identical"))
+        val ahead = result.getInt("ahead_by")
+        val behind = result.getInt("behind_by")
+        val total = result.getInt("total_commits")
+        require(ahead >= 0 && behind >= 0 && total >= 0)
+        val commits = result.getJSONArray("commits")
+        require(commits.length() <= total && commits.length() <= 30)
+        val revisions = (0 until commits.length()).map { i ->
+            val item = commits.getJSONObject(i)
+            GitHubCommitInfo(checkedSha(item.getString("sha")),
+                item.getJSONObject("commit").getString("message").lineSequence().firstOrNull().orEmpty().take(200))
+        }
+        require(revisions.map { it.sha.lowercase(java.util.Locale.ROOT) }.distinct().size == revisions.size)
+        if (ahead > 0 && revisions.isNotEmpty() && revisions.size == total) {
+            check(revisions.last().sha.equals(headSha, ignoreCase = true)) { "Unexpected comparison head" }
+        }
+        val files = result.optJSONArray("files")
+        return GitHubBranchComparison(base, head, baseSha, headSha, mergeBase, status, ahead, behind,
+            total, revisions, files?.length(), files?.let(::patchFiles).orEmpty())
+    }
+
     fun recentCommits(target: GitHubTarget): List<GitHubCommitInfo> {
         val array = JSONArray(transport.request("GET", "/repos/${target.repository}/commits?per_page=20&sha=" + encodeGitHubComponent(target.branch)))
         return (0 until array.length()).map { index ->

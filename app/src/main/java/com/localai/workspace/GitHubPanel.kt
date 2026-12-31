@@ -72,6 +72,9 @@ internal fun GitHubPanel(
     var newBranch by remember { mutableStateOf("") }
     var confirmBranch by remember { mutableStateOf(false) }
     var branchChoices by remember { mutableStateOf<List<GitHubBranchInfo>?>(null) }
+    var compareBranch by remember { mutableStateOf("") }
+    var branchComparison by remember { mutableStateOf<GitHubBranchComparison?>(null) }
+    var comparisonFile by remember { mutableStateOf<GitHubPrFile?>(null) }
     var activityTarget by remember { mutableStateOf<GitHubTarget?>(null) }
     var commitReview by remember { mutableStateOf<CommitReview?>(null) }
     var commits by remember { mutableStateOf<List<GitHubCommitInfo>?>(null) }
@@ -99,7 +102,7 @@ internal fun GitHubPanel(
     val dirty = if (savedChange != null) editor != savedChange.replacement else hasChanges
     val target = runCatching { GitHubTarget(repository.trim(), branch.trim()) }.getOrNull()
     fun api(credential: String) = GitHubRepository(GitHubHttpsTransport(credential.trim().takeIf { it.isNotEmpty() }, networkAllowed, remoteWritesAllowed))
-    fun reset() { annotationReview = null; discussion = null; commitReview = null; catalogTarget = null; releaseList = null; issueList = null; file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; prChecks = null; selectedPrFile = null }
+    fun reset() { branchComparison = null; comparisonFile = null; annotationReview = null; discussion = null; commitReview = null; catalogTarget = null; releaseList = null; issueList = null; file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; prChecks = null; selectedPrFile = null }
     fun openWeb(url: String) {
         if (!networkAllowed) { status = "Offline-only mode blocks opening network links"; return }
         try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -615,6 +618,48 @@ internal fun GitHubPanel(
                 else if (!remoteWritesAllowed) Text("Read-only GitHub mode: remote writes are blocked. Local editing and remote reads are allowed.", style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider()
                 Text("Repository activity", style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(compareBranch, { compareBranch = it.take(200); branchComparison = null; comparisonFile = null },
+                    label = { Text("Branch to compare with selected branch") }, enabled = !busy,
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                TextButton(enabled = networkAllowed && !busy && target != null && compareBranch.trim() != branch.trim() &&
+                    runCatching { GitHubTarget(repository.trim(), compareBranch.trim()) }.isSuccess, onClick = {
+                    val selected = target ?: return@TextButton
+                    val other = compareBranch.trim()
+                    val credential = token
+                    request {
+                        branchComparison = null; comparisonFile = null
+                        branchComparison = runInterruptible(Dispatchers.IO) { api(credential).compareBranches(selected, other) }
+                        status = "Loaded immutable branch comparison"
+                    }
+                }) { Text("Compare branches") }
+                branchComparison?.let { result ->
+                    Text("${result.base.branch} → ${result.head.branch} · ${result.status}", style = MaterialTheme.typography.titleSmall)
+                    Text("Base ${result.baseSha.take(8)} · head ${result.headSha.take(8)} · merge base ${result.mergeBaseSha.take(8)}")
+                    Text("Ahead: ${result.ahead} · behind: ${result.behind}")
+                    Text("Three-dot snapshot; branch tips may have changed. No merge or write has occurred.", style = MaterialTheme.typography.bodySmall)
+                    Text("Commits: showing ${result.commits.size} of ${result.totalCommits}")
+                    Column(Modifier.heightIn(max = 120.dp).verticalScroll(rememberScrollState())) {
+                        result.commits.forEach { commit -> Text("${commit.sha.take(8)} · ${commit.title}", style = MaterialTheme.typography.bodySmall) }
+                    }
+                    Text("Changed files: showing ${result.files.size} of ${result.reportedFiles?.toString() ?: "unknown"} returned by GitHub. API limits apply.")
+                    Column(Modifier.heightIn(max = 140.dp).verticalScroll(rememberScrollState())) {
+                        result.files.forEach { item ->
+                            TextButton(onClick = { comparisonFile = item }) { Text("${item.path} · +${item.added} −${item.removed}") }
+                        }
+                    }
+                    comparisonFile?.let { item ->
+                        Text(item.path, style = MaterialTheme.typography.labelLarge)
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+                                Text(item.patch ?: "No text patch returned.", style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                            }
+                        }
+                        if (!item.patch.isNullOrBlank() && result.files.count { it.path == item.path } == 1) {
+                            TextButton(enabled = !busy, onClick = { onPrepareDiagnosis(result.draft(item)) }) { Text("Draft AI review of comparison patch") }
+                        }
+                    }
+                    TextButton(onClick = { openWeb("https://github.com/${result.base.repository}/compare/${result.baseSha}...${result.headSha}") }) { Text("View exact comparison on GitHub") }
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(enabled = !busy && target != null, onClick = {
                         val selected = target ?: return@TextButton; val credential = token
