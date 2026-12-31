@@ -110,11 +110,12 @@ internal class GitHubHttpsTransport(private val token: String?, private val netw
                     401 -> "GitHub rejected the credential"
                     403 -> "GitHub denied access or rate-limited the request"
                     404 -> "Repository, branch or file not found, or access denied"
-                    409, 422 -> "GitHub rejected the commit (conflict, existing file, or branch protection). Pull again before retrying."
+                    409, 422 -> if (path.endsWith("/dispatches")) "GitHub rejected the workflow dispatch. Check for workflow_dispatch, required inputs and branch availability." else "GitHub rejected the commit (conflict, existing file, or branch protection). Pull again before retrying."
                     429 -> "GitHub rate limit reached"
                     else -> "GitHub request failed (HTTP $code)"
                 }
             }
+            if (code == 204) return ""
             return connection.inputStream.use { input ->
                 val result = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
@@ -306,6 +307,38 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
             }
             GitHubPrFile(path, item.getString("status"), item.optInt("additions"), item.optInt("deletions"), patch)
         }
+    }
+
+    fun workflowCatalog(target: GitHubTarget): GitHubWorkflowCatalog {
+        val root = JSONObject(transport.request("GET", "/repos/${target.repository}/actions/workflows?per_page=30"))
+        val array = root.getJSONArray("workflows")
+        val entries = (0 until minOf(array.length(), 30)).map { parseGitHubWorkflow(array.getJSONObject(it)) }
+        require(entries.map { it.id }.distinct().size == entries.size) { "Duplicate workflow IDs" }
+        return GitHubWorkflowCatalog(entries, root.getInt("total_count") > entries.size || array.length() > entries.size)
+    }
+
+    private fun currentWorkflow(target: GitHubTarget, id: Long): GitHubWorkflowDefinition {
+        require(id > 0)
+        val item = parseGitHubWorkflow(JSONObject(transport.request("GET", "/repos/${target.repository}/actions/workflows/$id")))
+        require(item.id == id) { "Unexpected workflow ID" }
+        return item
+    }
+
+    /** Review is entirely read-only. A changed branch or workflow requires a new review. */
+    fun prepareWorkflowDispatch(target: GitHubTarget, selected: GitHubWorkflowDefinition): GitHubWorkflowDispatch {
+        require(selected.state == "active") { "Workflow is not active" }
+        require(currentWorkflow(target, selected.id) == selected) { "Workflow changed; refresh the catalog" }
+        return GitHubWorkflowDispatch(target, selected, branchRevision(target))
+    }
+
+    fun dispatchWorkflow(review: GitHubWorkflowDispatch) {
+        val target = review.target
+        require(review.workflow.state == "active") { "Workflow is not active" }
+        require(currentWorkflow(target, review.workflow.id) == review.workflow) { "Workflow changed; review again" }
+        require(branchRevision(target) == review.headSha) { "Branch moved; review again before starting a workflow" }
+        // GitHub requires a ref, not an atomic compare-and-dispatch. The branch may still move.
+        transport.request("POST", "/repos/${target.repository}/actions/workflows/${review.workflow.id}/dispatches",
+            JSONObject().put("ref", target.branch))
     }
 
     fun workflowRuns(target: GitHubTarget): List<GitHubRunInfo> {

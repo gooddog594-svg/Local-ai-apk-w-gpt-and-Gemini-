@@ -95,6 +95,8 @@ internal fun GitHubPanel(
     var issueList by remember { mutableStateOf<List<GitHubIssueInfo>?>(null) }
     var confirmMerge by remember { mutableStateOf(false) }
     var confirmRetry by remember { mutableStateOf(false) }
+    var workflowCatalog by remember { mutableStateOf<GitHubWorkflowCatalog?>(null) }
+    var dispatchReview by remember { mutableStateOf<GitHubWorkflowDispatch?>(null) }
     var confirmPr by remember { mutableStateOf(false) }
     val currentCheck = preflight?.takeIf { checkedChanges == staged }
     val savedChange = file?.let { selected -> staged.firstOrNull { it.original.target == selected.target && it.original.path == selected.path } }
@@ -102,7 +104,7 @@ internal fun GitHubPanel(
     val dirty = if (savedChange != null) editor != savedChange.replacement else hasChanges
     val target = runCatching { GitHubTarget(repository.trim(), branch.trim()) }.getOrNull()
     fun api(credential: String) = GitHubRepository(GitHubHttpsTransport(credential.trim().takeIf { it.isNotEmpty() }, networkAllowed, remoteWritesAllowed))
-    fun reset() { branchComparison = null; comparisonFile = null; annotationReview = null; discussion = null; commitReview = null; catalogTarget = null; releaseList = null; issueList = null; file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; prChecks = null; selectedPrFile = null }
+    fun reset() { workflowCatalog = null; dispatchReview = null; branchComparison = null; comparisonFile = null; annotationReview = null; discussion = null; commitReview = null; catalogTarget = null; releaseList = null; issueList = null; file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; prChecks = null; selectedPrFile = null }
     fun openWeb(url: String) {
         if (!networkAllowed) { status = "Offline-only mode blocks opening network links"; return }
         try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -267,6 +269,24 @@ internal fun GitHubPanel(
         )
     }
 
+    dispatchReview?.let { review ->
+        AlertDialog(
+            onDismissRequest = { dispatchReview = null },
+            title = { Text("Start GitHub workflow?") },
+            text = { Text("${review.target.repository} · ${review.target.branch}\n${review.workflow.name}\n${review.workflow.path}\nReviewed HEAD: ${review.headSha}\n\nThis runs repository code and may use Actions minutes. No custom inputs are supplied. Only workflows supporting manual dispatch with default inputs can run. The branch is checked again, but may move before GitHub starts the run.") },
+            confirmButton = { TextButton(enabled = !busy && networkAllowed && remoteWritesAllowed && token.isNotBlank() && target == review.target, onClick = {
+                val credential = token
+                dispatchReview = null
+                request {
+                    withContext(Dispatchers.IO) { api(credential).dispatchWorkflow(review) }
+                    activityTarget = review.target; runs = null; selectedRun = null; jobs = null; artifacts = null
+                    commits = null; openPrs = null; prDetails = null; prFiles = null; prChecks = null; selectedPrFile = null
+                    status = "GitHub accepted dispatch. Use Actions to find the new run; acceptance does not mean success."
+                }
+            }) { Text("Start workflow") } },
+            dismissButton = { TextButton(onClick = { dispatchReview = null }) { Text("Cancel") } }
+        )
+    }
     val retryTarget = activityTarget
     val retryRun = selectedRun
     if (confirmRetry && retryTarget != null && retryRun != null) AlertDialog(
@@ -682,6 +702,30 @@ internal fun GitHubPanel(
                             status = "Recent workflow runs for ${selected.branch}"
                         }
                     }) { Text("Actions") }
+                }
+                TextButton(enabled = networkAllowed && !busy && target != null, onClick = {
+                    val selected = target ?: return@TextButton; val credential = token
+                    request {
+                        workflowCatalog = null
+                        workflowCatalog = withContext(Dispatchers.IO) { api(credential).workflowCatalog(selected) }
+                        status = "Workflow catalog loaded. Active workflows may not support manual dispatch."
+                    }
+                }) { Text("Find workflows to run") }
+                workflowCatalog?.let { catalog ->
+                    Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+                        if (catalog.entries.isEmpty()) Text("No workflows found")
+                        catalog.entries.forEach { item ->
+                            Text("${item.name} · ${item.state}", style = MaterialTheme.typography.labelLarge)
+                            Text(item.path, style = MaterialTheme.typography.bodySmall)
+                            TextButton(enabled = item.state == "active" && networkAllowed && remoteWritesAllowed && !busy && target != null && token.isNotBlank(), onClick = {
+                                val selected = target ?: return@TextButton; val credential = token
+                                request {
+                                    dispatchReview = withContext(Dispatchers.IO) { api(credential).prepareWorkflowDispatch(selected, item) }
+                                }
+                            }) { Text("Review manual run") }
+                        }
+                        if (catalog.more) Text("Only the first 30 workflows are shown.")
+                    }
                 }
                 activityTarget?.let { selected ->
                     Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
