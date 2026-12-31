@@ -575,24 +575,59 @@ class MainActivity: ComponentActivity() {
       }
      }
     }
+    var showImportOptions by remember { mutableStateOf(false) }
+    var importHash by remember { mutableStateOf("") }
+    var pendingHash by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var copyProgress by remember { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-     if (uri != null && !busy && !importing) {
+     val requested = pendingHash
+     pendingHash = null
+     if (uri != null && requested != null && !busy && !importing) {
+      val expected = requested.ifEmpty { null }
+      copyProgress = "Preparing model import…"
       importing = true
       beginTransferPriority()
       importJob = scope.launch {
        try {
-        val imported = kotlinx.coroutines.runInterruptible(Dispatchers.IO) { library.importModel(uri) }
+        val task = coroutineContext[kotlinx.coroutines.Job]
+        val imported = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+         var last = 0L
+         library.importModel(uri, expected) { bytes, size ->
+          if (last == 0L || bytes - last >= 8L * 1024 * 1024 || bytes == size) {
+           last = bytes
+           val detail = FileIntegrity.progressLabel(bytes, size)
+           runOnUiThread { if (task?.isActive == true && copyProgress != null) copyProgress = "Copying GGUF · $detail" }
+          }
+         }
+        }
         models = withContext(Dispatchers.IO) { library.list() }
         if (models.none { it.name == selectedModelName }) {
          selectedModelName = imported.name
          prefs.edit().putString("local_model", imported.name).apply()
          status = "Model imported and selected"
         } else status = "Model imported into library; current selection retained"
-       } catch (e: CancellationException) { throw e }
+        if (expected != null) status += " · SHA-256 verified"
+       } catch (e: CancellationException) { status = "Model import cancelled"; throw e }
        catch (e: Exception) { status = "Import failed: ${e.message ?: "Unknown error"}" }
-       finally { endTransferPriority(); residentPath = residentSession.loadedPath; importing = false }
+       finally { copyProgress = null; endTransferPriority(); residentPath = residentSession.loadedPath; importing = false }
       }
      }
+    }
+    if (showImportOptions) {
+     val normalized = FileIntegrity.expected(importHash)
+     AlertDialog(onDismissRequest = { showImportOptions = false }, title = { Text("Import GGUF") },
+      text = { Column {
+       Text("Paste a trusted SHA-256 to verify the model as it copies. Leave blank for header and available size checks only.")
+       OutlinedTextField(importHash, { importHash = it }, label = { Text("Optional SHA-256") },
+        isError = importHash.isNotBlank() && normalized == null, maxLines = 4)
+       if (importHash.isNotBlank() && normalized == null) Text("Enter 64 hexadecimal digits.")
+      } },
+      confirmButton = { TextButton(enabled = !busy && !importing && (importHash.isBlank() || normalized != null), onClick = {
+       pendingHash = normalized.orEmpty()
+       showImportOptions = false
+       picker.launch(arrayOf("application/octet-stream", "*/*"))
+      }) { Text(if (normalized == null) "Choose file without checksum" else "Choose file and verify") } },
+      dismissButton = { TextButton(onClick = { showImportOptions = false }) { Text("Cancel") } })
     }
     LaunchedEffect(Unit) {
      try {
@@ -1273,7 +1308,7 @@ class MainActivity: ComponentActivity() {
           prefs.edit().putString("provider", provider).apply()
          }, label = { Text("Compatible server") })
          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-          Button(enabled = !importing && !busy, onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) }) {
+          Button(enabled = !importing && !busy, onClick = { importHash = ""; showImportOptions = true }) {
            Text(if (importing) "Importing…" else "Import GGUF")
           }
           TextButton(enabled = !busy && !importing, onClick = { showModels = true }) { Text("Models: ${models.size}") }
@@ -1420,6 +1455,7 @@ class MainActivity: ComponentActivity() {
         Button(enabled = canSend, onClick = { if (provider == "Local") send() else { retryOnline = false; confirmOnline = true } }) { Text("Send") }
        }
       }
+      copyProgress?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
       downloadPercent?.let { percent ->
        LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
       }

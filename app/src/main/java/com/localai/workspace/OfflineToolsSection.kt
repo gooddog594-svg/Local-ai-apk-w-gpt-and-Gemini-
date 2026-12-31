@@ -76,6 +76,7 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
     }
     TextButton(enabled = available && !busy, onClick = { expanded = !expanded }) { Text(if (expanded) "Hide built-in tools" else "Built-in offline tools") }
     if (expanded) {
+        OfflineFileCheck(available && !busy, onToolBusyChanged)
         Text("These tools run locally without a model or internet connection. Results stay in this panel until you explicitly add them to chat.")
         Row {
             Checkbox(checked = recipeMode, enabled = available && !busy, onCheckedChange = {

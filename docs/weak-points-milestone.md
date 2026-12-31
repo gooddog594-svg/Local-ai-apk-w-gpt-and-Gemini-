@@ -200,3 +200,9 @@ Plugin Hub imports and exports UTF-8 recipe JSON through the Android document pi
 
 - Recommend a route retains a resident or eligible selected local model. If neither is available, it offers a compatible installed alternative using the current preference. Choosing it updates the selection without sending a message. Local model inspection informs estimates for the current library session, including training context and split-file warnings. Uninspected files still use size estimates.
 - Open issues → Review comments loads up to 30 comments. Select one to three excerpts (up to 2,000 UTF-16 units each) to append a fix-plan request to the chat draft with the issue title and description excerpt. No comments are posted. Review private data before sending.
+
+### Release asset and model integrity checks
+
+GitHub Releases displays selectable SHA-256 values when supplied by GitHub. Paste a trusted reference in Import GGUF to compare bytes during the existing streaming copy. A mismatch prevents promoting the temporary file. Import shows copied MiB and, when the document provider supplies size, a percentage. An empty checksum retains header and size checks only.
+
+Plugin Hub → Built-in offline tools → Check a file against SHA-256 reads a user-selected file in chunks with cancellation. It does not install files or send data to chat. A cloud document provider may fetch bytes remotely. A matching file hash alone does not authenticate its publisher.

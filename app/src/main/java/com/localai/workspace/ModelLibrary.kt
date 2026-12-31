@@ -68,7 +68,7 @@ class ModelLibrary(private val context: Context) {
     }
 
     // Call from an IO dispatcher. Never load the entire model into RAM.
-    @Synchronized fun importModel(uri: Uri): File {
+    @Synchronized fun importModel(uri: Uri, expectedSha256: String? = null, progress: (Long, Long?) -> Unit = { _, _ -> }): File {
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create model directory" }
         val metadata = runCatching {
             context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME,
@@ -82,7 +82,11 @@ class ModelLibrary(private val context: Context) {
             }
         }.getOrNull()
         val source = context.contentResolver.openInputStream(uri) ?: error("Cannot open selected model")
-        return source.use { importStream(it, metadata?.first.orEmpty(), metadata?.second) }
+        return source.use { input ->
+            importStream(input, metadata?.first.orEmpty(), metadata?.second, expectedSha256) { written ->
+                progress(written, metadata?.second)
+            }
+        }
     }
 
     @Synchronized fun importStream(source: java.io.InputStream, original: String, expectedBytes: Long? = null, expectedSha256: String? = null, progress: (Long) -> Unit = {}): File {
@@ -124,8 +128,8 @@ class ModelLibrary(private val context: Context) {
             }
             if (Thread.currentThread().isInterrupted) throw InterruptedException("Model import cancelled")
             if (digest != null) {
-                val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                check(actual == expectedSha256) { "Model checksum mismatch; download was not saved" }
+                val actual = FileIntegrity.finish(digest)
+                check(actual == expectedSha256) { "Model checksum mismatch. File was not saved." }
             }
             check(partial.renameTo(destination)) { "Cannot finalize model import" }
             return destination

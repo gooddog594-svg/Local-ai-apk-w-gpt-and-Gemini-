@@ -65,7 +65,7 @@ internal data class GitHubRunInfo(val id: Long, val name: String, val status: St
 
 internal data class RunArtifact(val id: Long, val name: String, val bytes: Long, val expired: Boolean)
 internal data class RunArtifacts(val items: List<RunArtifact>, val more: Boolean)
-internal data class GitHubReleaseAsset(val name: String, val bytes: Long)
+internal data class GitHubReleaseAsset(val name: String, val bytes: Long, val sha256: String? = null)
 internal data class GitHubReleaseInfo(val id: Long, val tag: String, val name: String, val prerelease: Boolean, val assets: List<GitHubReleaseAsset>)
 internal data class GitHubIssueInfo(val number: Int, val title: String, val body: String)
 
@@ -281,7 +281,7 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
                     val asset = assets.getJSONObject(j)
                     val name = asset.optString("name").take(200)
                     val size = asset.optLong("size", -1)
-                    if (name.isBlank() || size < 0) null else GitHubReleaseAsset(name, size)
+                    if (name.isBlank() || size < 0) null else GitHubReleaseAsset(name, size, FileIntegrity.releaseDigest(asset.optString("digest")))
                 })
         }
     }

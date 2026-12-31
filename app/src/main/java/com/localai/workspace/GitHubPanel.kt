@@ -831,6 +831,12 @@ internal fun GitHubPanel(
                                 Text("${release.tag} · ${release.name}${if (release.prerelease) " · Preview" else ""}", style = MaterialTheme.typography.labelLarge)
                                 release.assets.forEach { asset ->
                                     Text("${asset.name} · %.2f MiB".format(asset.bytes / 1048576.0), style = MaterialTheme.typography.bodySmall)
+                                    asset.sha256?.let { hash ->
+                                        Text("SHA-256 · select to copy for file verification", style = MaterialTheme.typography.labelSmall)
+                                        androidx.compose.foundation.text.selection.SelectionContainer {
+                                            Text(hash, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                                        }
+                                    }
                                 }
                                 TextButton(onClick = { openWeb("https://github.com/${selected.repository}/releases/tag/${encodeGitHubComponent(release.tag)}") }) { Text("Open official release page") }
                             }
