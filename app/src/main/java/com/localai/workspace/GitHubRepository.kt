@@ -236,6 +236,17 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
     fun pullRequestFiles(target: GitHubTarget, number: Int): List<GitHubPrFile> {
         require(number > 0)
         val array = JSONArray(transport.request("GET", "/repos/${target.repository}/pulls/$number/files?per_page=30"))
+        return patchFiles(array)
+    }
+
+    fun commitFiles(target: GitHubTarget, revision: String): List<GitHubPrFile> {
+        val sha = checkedSha(revision)
+        val result = JSONObject(transport.request("GET", "/repos/${target.repository}/commits/$sha?per_page=30"))
+        check(result.getString("sha").equals(sha, ignoreCase = true)) { "GitHub returned another revision" }
+        return patchFiles(result.getJSONArray("files"))
+    }
+
+    private fun patchFiles(array: JSONArray): List<GitHubPrFile> {
         return (0 until minOf(array.length(), 30)).mapNotNull { index ->
             val item = array.getJSONObject(index)
             val path = item.getString("filename")

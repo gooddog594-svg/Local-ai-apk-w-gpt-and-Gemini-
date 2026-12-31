@@ -73,6 +73,7 @@ internal fun GitHubPanel(
     var confirmBranch by remember { mutableStateOf(false) }
     var branchChoices by remember { mutableStateOf<List<GitHubBranchInfo>?>(null) }
     var activityTarget by remember { mutableStateOf<GitHubTarget?>(null) }
+    var commitReview by remember { mutableStateOf<CommitReview?>(null) }
     var commits by remember { mutableStateOf<List<GitHubCommitInfo>?>(null) }
     var openPrs by remember { mutableStateOf<List<GitHubPrInfo>?>(null) }
     var runs by remember { mutableStateOf<List<GitHubRunInfo>?>(null) }
@@ -95,7 +96,7 @@ internal fun GitHubPanel(
     val dirty = if (savedChange != null) editor != savedChange.replacement else hasChanges
     val target = runCatching { GitHubTarget(repository.trim(), branch.trim()) }.getOrNull()
     fun api(credential: String) = GitHubRepository(GitHubHttpsTransport(credential.trim().takeIf { it.isNotEmpty() }, networkAllowed, remoteWritesAllowed))
-    fun reset() { catalogTarget = null; releaseList = null; issueList = null; file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; selectedPrFile = null }
+    fun reset() { commitReview = null; catalogTarget = null; releaseList = null; issueList = null; file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; selectedPrFile = null }
     fun openWeb(url: String) {
         if (!networkAllowed) { status = "Offline-only mode blocks opening network links"; return }
         try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -638,7 +639,18 @@ internal fun GitHubPanel(
                     Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
                         commits?.let { items ->
                             if (items.isEmpty()) Text("No commits")
-                            items.forEach { item -> TextButton(onClick = { openWeb("https://github.com/${selected.repository}/commit/${item.sha}") }) { Text("${item.sha.take(8)} · ${item.title}") } }
+                            items.forEach { item ->
+                                TextButton(enabled = !busy && networkAllowed, onClick = {
+                                    val credential = token
+                                    request {
+                                        val files = withContext(Dispatchers.IO) { api(credential).commitFiles(selected, item.sha) }
+                                        commitReview = CommitReview(selected, item, files)
+                                    }
+                                }) { Text("${item.sha.take(8)} · ${item.title}") }
+                                TextButton(onClick = { openWeb("https://github.com/${selected.repository}/commit/${item.sha}") }) {
+                                    Text("View ${item.sha.take(8)} on GitHub")
+                                }
+                            }
                         }
                         openPrs?.let { items ->
                             if (items.isEmpty()) Text("No open pull requests")
@@ -668,6 +680,12 @@ internal fun GitHubPanel(
                                 }) { Text("${item.name} · ${item.conclusion ?: item.status}") }
                             }
                         }
+                    }
+                }
+                commitReview?.let { review ->
+                    CommitReviewDialog(review, { commitReview = null }) { file ->
+                        commitReview = null
+                        onPrepareDiagnosis(commitReviewDraft(review.target, review.commit, file))
                     }
                 }
                 prDetails?.let { details ->
@@ -1008,4 +1026,35 @@ private fun GitHubFindReplace(source: String, enabled: Boolean, applyEdit: (Stri
             }) { Text("Apply to editor") }
         },
         dismissButton = { TextButton(onClick = { show = false }) { Text("Cancel") } })
+}
+
+private data class CommitReview(val target: GitHubTarget, val commit: GitHubCommitInfo, val files: List<GitHubPrFile>)
+
+@Composable
+private fun CommitReviewDialog(review: CommitReview, close: () -> Unit, prepare: (GitHubPrFile) -> Unit) {
+    var selected by remember(review) { mutableStateOf<GitHubPrFile?>(null) }
+    AlertDialog(onDismissRequest = close, title = { Text("Commit ${review.commit.sha.take(10)}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(review.target.repository)
+                Text(review.commit.title)
+                Text("First page · ${review.files.size} files shown (up to 30)")
+                review.files.forEach { file ->
+                    TextButton(onClick = { selected = file }) { Text("${file.path} · +${file.added} −${file.removed}") }
+                }
+                selected?.let { file ->
+                    Text("${file.status} · ${file.path}")
+                    key(file.path) {
+                        Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                            Text(file.patch ?: "No text patch returned. View the commit on GitHub.",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                        }
+                    }
+                    if (!file.patch.isNullOrBlank()) {
+                        Text("Check for private code before sending the patch excerpt to an online provider.")
+                        TextButton(onClick = { prepare(file) }) { Text("Draft AI review of this file") }
+                    }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = close) { Text("Close") } })
 }

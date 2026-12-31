@@ -1,5 +1,7 @@
 package com.localai.workspace
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,6 +32,48 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
     } ?: example) }
     var recipeNotice by remember { mutableStateOf("") }
     val recipe = remember(recipeText) { runCatching { OfflineToolRecipe.parse(recipeText) }.getOrNull() }
+    var imported by remember { mutableStateOf<OfflineToolRecipe?>(null) }
+    var exportText by remember { mutableStateOf<String?>(null) }
+    fun transfer(action: suspend () -> Unit) {
+        busy = true
+        onToolBusyChanged(true)
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            try { action() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { recipeNotice = "Transfer failed. Check file access and use a valid UTF-8 recipe up to 4 KiB." }
+            finally { busy = false; onToolBusyChanged(false) }
+        }
+    }
+    val readRecipe = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && available && !busy) transfer {
+            imported = withContext(Dispatchers.IO) {
+                requireNotNull(context.contentResolver.openInputStream(uri)).use { OfflineToolRecipe.read(it) }
+            }
+        }
+    }
+    val writeRecipe = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val raw = exportText
+        exportText = null
+        if (uri != null && raw != null && available && !busy) transfer {
+            withContext(Dispatchers.IO) {
+                requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(raw.toByteArray()) }
+            }
+            recipeNotice = "Exported the recipe name and steps only."
+        }
+    }
+    imported?.let { incoming ->
+        AlertDialog(onDismissRequest = { imported = null }, title = { Text("Replace recipe draft?") },
+            text = { Text(incoming.name + "\n" + incoming.steps.joinToString(" → ") { it.label } +
+                "\nThis replaces unsaved recipe edits. Saving and running are separate actions.") },
+            confirmButton = { TextButton(enabled = available && !busy, onClick = {
+                recipeText = incoming.toJson()
+                imported = null
+                output = null
+                error = ""
+                recipeNotice = "Imported for review. Saved recipe unchanged."
+            }) { Text("Use draft") } },
+            dismissButton = { TextButton(onClick = { imported = null }) { Text("Cancel") } })
+    }
     TextButton(enabled = available && !busy, onClick = { expanded = !expanded }) { Text(if (expanded) "Hide built-in tools" else "Built-in offline tools") }
     if (expanded) {
         Text("These tools run locally without a model or internet connection. Results stay in this panel until you explicitly add them to chat.")
@@ -40,12 +84,21 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
             Text("Declarative recipe", modifier = Modifier.padding(top = 12.dp))
         }
         if (recipeMode) {
-            RecipeBuilder(recipe, available && !busy) { updated ->
+            Row {
+                TextButton(enabled = available && !busy, onClick = {
+                    readRecipe.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                }) { Text("Import JSON") }
+                TextButton(enabled = available && !busy && recipe != null, onClick = {
+                    exportText = recipe?.toJson()
+                    writeRecipe.launch("offline-recipe.json")
+                }) { Text("Export JSON") }
+            }
+            key(recipeText) { RecipeBuilder(recipe, available && !busy) { updated ->
                 recipeText = updated
                 output = null
                 error = ""
                 recipeNotice = "Recipe prepared. Save to keep it or run it on your input."
-            }
+            } }
             OutlinedTextField(value = recipeText, enabled = available && !busy, onValueChange = {
                 recipeText = it.take(4096); output = null; error = ""; recipeNotice = ""
             }, label = { Text("Recipe JSON") }, minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
@@ -83,6 +136,7 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
         OutlinedTextField(value = input, onValueChange = { input = it.take(OfflineTools.INPUT_LIMIT); output = null; error = "" },
             enabled = available && !busy, label = { Text(when (selected) {
                 OfflineTool.CALCULATOR -> "Arithmetic expression"
+                OfflineTool.ANDROID_CRASH -> "Paste an Android JVM stack trace"
                 OfflineTool.CSV_ROWS -> "Comma-separated rows"
                 OfflineTool.MARKDOWN_OUTLINE -> "Markdown with # headings"
                 OfflineTool.ACTIONS_LOG -> "Actions log excerpt with annotations"

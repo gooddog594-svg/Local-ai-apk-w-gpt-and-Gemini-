@@ -189,3 +189,9 @@ The offline CPU retry button unloads the resident model and uses a temporary CPU
 
 - Inspect reads bounded GGUF metadata to report architecture, training context and split count. Estimated context uses the active memory profile, current RAM and the reported training limit. Split files receive a warning. The scanner skips tokenizer payloads and marks truncated, unsupported or oversized metadata partial. It does not join shards or certify backend compatibility.
 - Remote MCP sessions share a 4 MiB response budget across discovery, revalidation and results. Android pressure stops new requests and subsequent stream reads. A blocked socket may still wait for its timeout. Check the remote service before repeating any approved tool call.
+
+### Commit review and recipe exchange
+
+Commit history supports in-app inspection of up to 30 paths for an exact commit SHA. A selected text patch can be added to a chat draft. Check the excerpt for private information before sending. Browser links remain available for complete diffs.
+
+Plugin Hub imports and exports UTF-8 recipe JSON through the Android document picker. Import previews the name and ordered operations before replacing the draft. Saving and running require separate actions. Export contains the recipe definition only. The Android crash summary tool extracts up to six JVM exception types and three frames per type from pasted text. Identifiers and filenames can still be sensitive.
