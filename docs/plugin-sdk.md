@@ -90,3 +90,18 @@ A version 1 manifest can include a fixed server address instead of an offline re
 ```
 
 Use a trusted HTTPS server address with no credentials, query or fragment. Import and save it in Plugin Hub, then select **Use address in MCP discovery**. This fills the address and clears the previous token and results; it does not connect. Discover explicitly, review the catalog and approve any supported read-only operation separately. This format stores configuration only and cannot contain credentials, scripts, extra permissions or executable code.
+
+## Fixed HTTPS REST JSON adapter
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "example.rest",
+  "displayName": "Example JSON resource",
+  "version": "1.0.0",
+  "permissions": ["NETWORK"],
+  "restEndpoint": "https://example.invalid/data"
+}
+```
+
+Import and save the manifest, then select **Review REST request** in the saved plugin entry. Approve one GET only if the fixed destination is trusted and known to be read-only. Responses must be JSON objects or arrays, with bounded previews. No credentials, custom headers, query strings, dynamic URLs, redirects or other methods are supported. Saving, rollback and viewing a result never trigger a connection. This is a limited REST adapter, not automatic OpenAPI execution.

@@ -151,6 +151,18 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
     var contextReview by remember(discoveryResult, contextItem, contextArgs) { mutableStateOf<McpContextReview?>(null) }
     var contextApproved by remember(contextReview) { mutableStateOf(false) }
     var contextResult by remember(discoveryResult, contextItem, contextArgs) { mutableStateOf<McpContextResult?>(null) }
+    var restReview by remember { mutableStateOf<StoredPluginVersion?>(null) }
+    var restApproved by remember(restReview) { mutableStateOf(false) }
+    var restOutput by remember { mutableStateOf<RestJsonResult?>(null) }
+    var restError by remember { mutableStateOf("") }
+    LaunchedEffect(versions) {
+        val reviewed = restReview
+        if (reviewed != null && reviewed !in versions) {
+            restReview = null
+            restOutput = null
+            restError = ""
+        }
+    }
     var importing by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -190,7 +202,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     onToolBusyChanged = { localToolBusy = it },
                     onSaveResult = if (historyReady && history.size < 20) ({ text -> saveResult("Offline tool", text) }) else null)
                 if (localToolBusy) Text("Offline tool running; remote plugin operations are paused until it finishes or is cancelled.", style = MaterialTheme.typography.bodySmall)
-                Text("Import or paste a plugin JSON manifest. Supported offline recipes can be loaded into the tool editor. MCP configuration packages can fill the server address for review. Other manifests are metadata only.")
+                Text("Import or paste a plugin JSON manifest. Supported offline recipes can be loaded into the tool editor. MCP configuration packages can fill the server address for review. REST packages support an explicitly approved JSON GET. Other manifests are metadata only.")
                 TextButton(enabled = canStart, onClick = { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text(if (importing) "Reading…" else "Import manifest file") }
                 OutlinedTextField(enabled = !importing && !localToolBusy && !discoveryBusy, value = raw, onValueChange = {
                     raw = it.take(16385)
@@ -217,6 +229,9 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     } else if (it.mcpEndpoint != null) {
                         Text("MCP configuration · " + it.mcpEndpoint)
                         Text("Saving this address does not connect to it or grant network permission.")
+                    } else if (it.restEndpoint != null) {
+                        Text("REST JSON GET · " + it.restEndpoint)
+                        Text("Saving does not connect. The fixed destination requires separate approval.")
                     } else Text("No permissions granted. Execution unavailable.")
                     val id = it.descriptor.id
                     Button(enabled = storageReady && !saving && !importing && !localToolBusy && !discoveryBusy, onClick = { changeSaved(id, raw) }) {
@@ -225,6 +240,8 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             if (exists) "Replace saved recipe plugin" else "Save recipe plugin"
                         } else if (it.mcpEndpoint != null) {
                             if (exists) "Replace MCP configuration" else "Save MCP configuration"
+                        } else if (it.restEndpoint != null) {
+                            if (exists) "Replace REST configuration" else "Save REST configuration"
                         } else if (exists) "Replace saved metadata" else "Save metadata")
                     }
                 }
@@ -280,7 +297,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                 if (discoveryBusy) TextButton(onClick = {
                     mcpJob?.cancel()
                     discoveryError = "Cancellation requested. A dispatched server request may already have completed."
-                }) { Text("Cancel MCP request") }
+                }) { Text("Cancel remote request") }
                 if (discoveryError.isNotEmpty()) Text(discoveryError, color = MaterialTheme.colorScheme.error)
                 discoveryResult?.let { result ->
                     val tools = result.getJSONArray("tools")
@@ -515,6 +532,54 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                         TextButton(enabled = canStart, onClick = { selectEndpoint(address) }) { Text("Use address in MCP discovery") }
                         Text("No connection until you choose Discover server above.", style = MaterialTheme.typography.bodySmall)
                     }
+                    entry.restEndpoint?.let { address ->
+                        Text("REST JSON GET: $address", style = MaterialTheme.typography.bodySmall)
+                        if (!networkAllowed) Text("Offline-only mode blocks this request.", style = MaterialTheme.typography.bodySmall)
+                        TextButton(enabled = networkAllowed && canStart, onClick = {
+                            restReview = record
+                            restApproved = false
+                            restOutput = null
+                            restError = ""
+                        }) { Text("Review REST request") }
+                        if (restReview == record) {
+                            Text("GET $address")
+                            Text("This contacts the displayed server. No chat, attachments, app credentials or request body are sent. A server may still have side effects; only use trusted read-only resources.",
+                                style = MaterialTheme.typography.bodySmall)
+                            Row {
+                                Checkbox(checked = restApproved, enabled = canStart, onCheckedChange = { restApproved = it })
+                                Text("I trust this destination and approve one request.")
+                            }
+                            Button(enabled = networkAllowed && canStart && restApproved, onClick = {
+                                restApproved = false
+                                restOutput = null
+                                restError = ""
+                                discoveryBusy = true
+                                executing = true
+                                mcpJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                    try {
+                                        restOutput = runInterruptible(Dispatchers.IO) {
+                                            check(readSaved().any { it == record }) { "Saved manifest changed; review again" }
+                                            RestJsonPlugin.fetch(address, networkAllowed) { livePause.value }
+                                        }
+                                    } catch (e: CancellationException) { throw e }
+                                    catch (e: PluginResourceStop) { restError = "REST stopped. ${e.message}" }
+                                    catch (_: Exception) { restError = "REST request failed or returned unsupported JSON. Check the destination before retrying." }
+                                    finally { discoveryBusy = false; executing = false }
+                                }
+                            }) { Text("Retrieve approved JSON once") }
+                            if (discoveryBusy) TextButton(onClick = { mcpJob?.cancel(); restError = "Cancellation requested; the server may already have processed the request." }) { Text("Cancel request") }
+                            if (restError.isNotBlank()) Text(restError, color = MaterialTheme.colorScheme.error)
+                            restOutput?.let { output ->
+                                Text("REST result (untrusted preview)")
+                                androidx.compose.foundation.text.selection.SelectionContainer {
+                                    Text(output.preview, style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (output.shortened) Text("Response preview shortened.")
+                                TextButton(enabled = canStart && historyReady && history.size < 20, onClick = { saveResult("REST JSON", output.preview) }) { Text("Save result privately") }
+                                if (onPrepareChat != null) TextButton(enabled = canStart, onClick = { onPrepareChat(output.chatDraft()) }) { Text("Add REST result to chat draft") }
+                            }
+                        }
+                    }
                     record.previous?.let { prior ->
                         Text("Previous saved version: " + prior.version, style = MaterialTheme.typography.bodySmall)
                         TextButton(enabled = storageReady && canStart, onClick = { rollbackReview = record }) { Text("Review previous version") }
@@ -523,6 +588,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             Text(prior.description.take(500))
                             Text("Requested permissions: " + prior.descriptor.permissions.joinToString().ifEmpty { "None" })
                             prior.mcpEndpoint?.let { Text("Saved endpoint: $it") }
+                            prior.restEndpoint?.let { Text("Saved REST endpoint: $it") }
                             prior.offlineRecipe?.let { Text("Offline operations: " + it.steps.joinToString(" → ") { step -> step.label }) }
                             Text("This swaps the two saved manifests. No plugin will run; manually selected server addresses and working recipes are unchanged.",
                                 style = MaterialTheme.typography.bodySmall)
@@ -534,7 +600,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             }
                         }
                     }
-                    TextButton(enabled = storageReady && !saving && !localToolBusy && !discoveryBusy, onClick = { changeSaved(entry.descriptor.id, null) }) { Text(if (entry.offlineRecipe != null || entry.mcpEndpoint != null) "Remove plugin" else "Remove metadata") }
+                    TextButton(enabled = storageReady && !saving && !localToolBusy && !discoveryBusy, onClick = { changeSaved(entry.descriptor.id, null) }) { Text(if (entry.offlineRecipe != null || entry.mcpEndpoint != null || entry.restEndpoint != null) "Remove plugin" else "Remove metadata") }
                 }
             }
         }, confirmButton = { TextButton(enabled = workIdle && !executing, onClick = onClose) { Text("Close") } })

@@ -3,7 +3,7 @@ package com.localai.workspace
 import org.json.JSONObject
 
 /** Importing metadata or a bounded declarative recipe never executes code or grants permissions. */
-internal data class PluginManifest(val descriptor: PluginDescriptor, val version: String, val description: String, val offlineRecipe: OfflineToolRecipe? = null, val mcpEndpoint: String? = null) {
+internal data class PluginManifest(val descriptor: PluginDescriptor, val version: String, val description: String, val offlineRecipe: OfflineToolRecipe? = null, val mcpEndpoint: String? = null, val restEndpoint: String? = null) {
     companion object {
         fun parse(raw: String): PluginManifest {
             require(raw.toByteArray(Charsets.UTF_8).size <= 16384) { "Plugin manifest exceeds 16 KiB" }
@@ -56,7 +56,15 @@ internal data class PluginManifest(val descriptor: PluginDescriptor, val version
                 }
                 value
             } else null
-            return PluginManifest(PluginDescriptor(id, name, permissions.toSet()), version, description, recipe, endpoint)
+            val rest = if (json.has("restEndpoint")) {
+                require(recipe == null && endpoint == null && permissions == listOf(PluginPermission.NETWORK)) {
+                    "REST configuration requires only NETWORK"
+                }
+                val allowed = setOf("schemaVersion", "id", "displayName", "version", "description", "permissions", "restEndpoint")
+                require(json.keys().asSequence().all { it in allowed }) { "Unknown REST manifest field" }
+                RestJsonPlugin.validateEndpoint(json.get("restEndpoint") as? String ?: error("Expected endpoint string"))
+            } else null
+            return PluginManifest(PluginDescriptor(id, name, permissions.toSet()), version, description, recipe, endpoint, rest)
         }
     }
 }
