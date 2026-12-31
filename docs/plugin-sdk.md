@@ -47,3 +47,7 @@ The Plugin Hub exposes deterministic text statistics, bounded JSON formatting an
 Open Built-in offline tools, enable Declarative recipe and choose Build recipe visually. Add up to five operations. Move a step up or remove it before applying the new recipe to the JSON editor. Applying updates the draft only. Save recipe persists it locally and the run button executes it on your input.
 
 For a readable table preview, use CSV_ROWS followed by JSON_FORMAT. CSV_ROWS reads comma-separated text, supports double-quoted cells including embedded newlines, keeps all values as strings and returns JSON arrays of rows. Limits are 256 rows and 64 columns. MARKDOWN_OUTLINE extracts hash-prefixed headings outside backtick and tilde fences. ACTIONS_LOG counts annotation lines in pasted logs and PATCH_STATS counts changed lines in Git patch hunks. These tools run offline within the existing input and output limits.
+
+### Built-in tool categories
+
+The offline picker groups operations by text and documents, data and calculation, development, integrity, and network/URLs. Network and URL inspection operates on pasted text without requests. JSON_STRUCTURE counts nested object, array and value types. PATH_INVENTORY counts duplicate relative paths, depth and file extensions from pasted path lists. Both return bounded summaries and can be used in recipes.

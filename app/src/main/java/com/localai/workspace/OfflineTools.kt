@@ -4,13 +4,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 
-internal enum class OfflineTool(val label: String) {
-    TEXT_STATS("Text statistics"), JSON_FORMAT("JSON format"), CALCULATOR("Calculator"),
-    SHA256("SHA-256 text digest"), UNIQUE_LINES("Unique sorted lines"), URI_INSPECT("URI inspection (no request)"),
-    JSON_KEYS("JSON top-level keys"),
-    ACTIONS_LOG("GitHub Actions annotation counts"), PATCH_STATS("Unified diff line counts"),
-    CSV_ROWS("CSV to JSON rows"), MARKDOWN_OUTLINE("Markdown heading outline"),
-    ANDROID_CRASH("Android crash summary")
+internal enum class OfflineToolCategory(val label: String) {
+    TEXT("Text and documents"), DATA("Data and calculation"), DEVELOPMENT("Development"),
+    INTEGRITY("Integrity"), NETWORK("Network and URLs")
+}
+
+internal enum class OfflineTool(val label: String, val category: OfflineToolCategory) {
+    TEXT_STATS("Text statistics", OfflineToolCategory.TEXT), JSON_FORMAT("JSON format", OfflineToolCategory.DATA), CALCULATOR("Calculator", OfflineToolCategory.DATA),
+    SHA256("SHA-256 text digest", OfflineToolCategory.INTEGRITY), UNIQUE_LINES("Unique sorted lines", OfflineToolCategory.TEXT), URI_INSPECT("URI inspection (no request)", OfflineToolCategory.NETWORK),
+    JSON_KEYS("JSON top-level keys", OfflineToolCategory.DATA),
+    ACTIONS_LOG("GitHub Actions annotation counts", OfflineToolCategory.DEVELOPMENT), PATCH_STATS("Unified diff line counts", OfflineToolCategory.DEVELOPMENT),
+    CSV_ROWS("CSV to JSON rows", OfflineToolCategory.DATA), MARKDOWN_OUTLINE("Markdown heading outline", OfflineToolCategory.TEXT),
+    ANDROID_CRASH("Android crash summary", OfflineToolCategory.DEVELOPMENT),
+    JSON_STRUCTURE("JSON structure summary", OfflineToolCategory.DATA),
+    PATH_INVENTORY("Pasted project path inventory", OfflineToolCategory.DEVELOPMENT)
 }
 
 /** Built-in deterministic tools only: no network, shell, filesystem or model access. */
@@ -19,6 +26,8 @@ internal object OfflineTools {
     fun run(tool: OfflineTool, input: String): String {
         require(input.length <= INPUT_LIMIT && '\u0000' !in input) { "Input exceeds limit or contains unsupported characters" }
         return when (tool) {
+            OfflineTool.JSON_STRUCTURE -> OfflineStructure.jsonSummary(formatJson(input))
+            OfflineTool.PATH_INVENTORY -> OfflineStructure.pathSummary(input)
             OfflineTool.ANDROID_CRASH -> AndroidCrashSummary.fromLog(input)
             OfflineTool.CSV_ROWS -> OfflineDocuments.csvRows(input)
             OfflineTool.MARKDOWN_OUTLINE -> OfflineDocuments.outline(input)

@@ -126,7 +126,22 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
                 }) { Text("Load example") }
             }
             if (recipeNotice.isNotBlank()) Text(recipeNotice, style = MaterialTheme.typography.bodySmall)
-        } else OfflineTool.entries.forEach { tool ->
+        } else {
+            var categoryMenu by remember { mutableStateOf(false) }
+            Box {
+                TextButton(enabled = available && !busy, onClick = { categoryMenu = true }) {
+                    Text("Category · ${selected.category.label}")
+                }
+                DropdownMenu(expanded = categoryMenu, onDismissRequest = { categoryMenu = false }) {
+                    OfflineToolCategory.entries.forEach { category ->
+                        DropdownMenuItem(text = { Text(category.label) }, onClick = {
+                            selected = OfflineTool.entries.first { it.category == category }
+                            output = null; error = ""; categoryMenu = false
+                        }, enabled = available && !busy)
+                    }
+                }
+            }
+            OfflineTool.entries.filter { it.category == selected.category }.forEach { tool ->
             Row {
                 RadioButton(selected = selected == tool, enabled = available && !busy, onClick = {
                     selected = tool; output = null; error = ""
@@ -134,10 +149,13 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
                 Text(tool.label, modifier = Modifier.padding(top = 12.dp))
             }
         }
+        }
         OutlinedTextField(value = input, onValueChange = { input = it.take(OfflineTools.INPUT_LIMIT); output = null; error = "" },
             enabled = available && !busy, label = { Text(when (selected) {
                 OfflineTool.CALCULATOR -> "Arithmetic expression"
                 OfflineTool.ANDROID_CRASH -> "Paste an Android JVM stack trace"
+                OfflineTool.JSON_STRUCTURE -> "JSON object or array"
+                OfflineTool.PATH_INVENTORY -> "Relative file paths, one per line"
                 OfflineTool.CSV_ROWS -> "Comma-separated rows"
                 OfflineTool.MARKDOWN_OUTLINE -> "Markdown with # headings"
                 OfflineTool.ACTIONS_LOG -> "Actions log excerpt with annotations"
