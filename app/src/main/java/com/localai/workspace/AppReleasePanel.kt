@@ -26,21 +26,45 @@ internal fun AppReleasePanel(networkAllowed: Boolean, onClose: () -> Unit) {
     var status by remember { mutableStateOf(if (networkAllowed) "Check the official repository for a compatible release." else "Offline-only mode blocks release checks.") }
     var expectedHash by remember { mutableStateOf("") }
     var verification by remember { mutableStateOf("") }
-    val apkPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+    var hashSource by remember { mutableStateOf("") }
+    var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val installed = BuildConfig.VERSION_NAME
+    val apkName = PreviewVersion.parse(installed)?.let(::releaseApkName)
+    val checksumPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
+        if (uri != null && apkName != null && !busy) {
             busy = true
-            val digest = expectedHash
-            scope.launch {
-                try { verification = runInterruptible(Dispatchers.IO) { ApkVerification.check(context, uri, digest) } }
-                catch (e: CancellationException) { throw e }
-                catch (e: Exception) { verification = "Verification failed: " + (e.message ?: "cannot inspect APK") }
-                finally { busy = false }
+            expectedHash = ""
+            hashSource = ""
+            verification = ""
+            job = scope.launch {
+                try {
+                    expectedHash = runInterruptible(Dispatchers.IO) {
+                        requireNotNull(context.contentResolver.openInputStream(uri)).use { releaseChecksum(it, apkName) }
+                    }
+                    hashSource = "Checksum file selected for $apkName"
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { verification = "Checksum file rejected: " + (e.message ?: "invalid file") }
+                finally { busy = false; job = null }
             }
         }
     }
-    val installed = BuildConfig.VERSION_NAME
+    val apkPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && !busy) {
+            busy = true
+            val digest = expectedHash
+            verification = ""
+            job = scope.launch {
+                try { verification = runInterruptible(Dispatchers.IO) { ApkVerification.check(context, uri, digest) } }
+                catch (e: CancellationException) { verification = "Verification cancelled"; throw e }
+                catch (e: Exception) { verification = "Verification failed: " + (e.message ?: "cannot inspect APK") }
+                finally { busy = false; job = null }
+            }
+        }
+    }
     AlertDialog(
         onDismissRequest = { if (!busy) onClose() },
         title = { Text("App release check") },
@@ -50,7 +74,8 @@ internal fun AppReleasePanel(networkAllowed: Boolean, onClose: () -> Unit) {
                 Text(status, style = MaterialTheme.typography.bodySmall)
                 Button(enabled = networkAllowed && !busy, onClick = {
                     busy = true
-                    scope.launch {
+                    latest = null
+                    job = scope.launch {
                         try {
                             val releases = runInterruptible(Dispatchers.IO) {
                                 GitHubRepository(GitHubHttpsTransport(null, networkAllowed, writesAllowed = false))
@@ -67,13 +92,21 @@ internal fun AppReleasePanel(networkAllowed: Boolean, onClose: () -> Unit) {
                             }
                         } catch (e: CancellationException) { throw e }
                         catch (_: Exception) { status = "Release check failed. No download or installation occurred." }
-                        finally { busy = false }
+                        finally { busy = false; job = null }
                     }
                 }) { Text(if (busy) "Checking…" else "Check for releases") }
                 latest?.let { release ->
                     Text(release.tag)
                     release.assets.filter { it.name.endsWith(".apk") }.forEach { asset ->
                         Text("${asset.name} · %.2f MiB".format(asset.bytes / 1048576.0))
+                    }
+                    val reference = release.assets.singleOrNull { it.name == apkName }?.sha256
+                    if (reference != null) {
+                        TextButton(enabled = !busy, onClick = {
+                            expectedHash = reference
+                            hashSource = "GitHub asset digest · ${release.tag}"
+                            verification = ""
+                        }) { Text("Use release SHA-256") }
                     }
                     TextButton(enabled = networkAllowed && !busy, onClick = {
                         try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$APP_REPOSITORY/releases/tag/${encodeGitHubComponent(release.tag)}"))) }
@@ -84,10 +117,15 @@ internal fun AppReleasePanel(networkAllowed: Boolean, onClose: () -> Unit) {
                 HorizontalDivider()
                 Text("Check a downloaded APK locally")
                 Text("Paste the SHA-256 digest from the official release checksum file. A matching digest alone does not authenticate a download; the app also checks the installed signing certificate. No installation or network request occurs here.", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(value = expectedHash, enabled = !busy, onValueChange = { expectedHash = it.take(128); verification = "" }, label = { Text("Expected SHA-256") }, maxLines = 2)
+                TextButton(enabled = !busy && apkName != null, onClick = {
+                    checksumPicker.launch(arrayOf("text/plain", "application/octet-stream", "*/*"))
+                }) { Text("Read SHA256SUMS.txt") }
+                if (hashSource.isNotBlank()) Text(hashSource, style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(value = expectedHash, enabled = !busy, onValueChange = { expectedHash = it.take(128); verification = ""; hashSource = "Manually entered digest" }, label = { Text("Expected SHA-256") }, maxLines = 2)
                 Button(enabled = !busy && runCatching { ApkVerification.normalizeHash(expectedHash) }.isSuccess, onClick = {
                     apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream", "*/*"))
                 }) { Text("Select APK and verify") }
+                if (busy && job != null) TextButton(onClick = { job?.cancel() }) { Text("Cancel operation") }
                 if (verification.isNotBlank()) Text(verification, style = MaterialTheme.typography.bodySmall)
             }
         },

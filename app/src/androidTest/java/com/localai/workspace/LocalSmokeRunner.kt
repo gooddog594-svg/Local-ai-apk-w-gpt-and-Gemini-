@@ -71,13 +71,41 @@ class LocalSmokeRunner : Instrumentation() {
             }
         } finally { dir.deleteRecursively() }
     }
+    private fun testWorkspaceBackup() {
+        val dir = File(targetContext.cacheDir, "workspace-restore-" + java.util.UUID.randomUUID())
+        check(dir.mkdirs())
+        val password = "smoke-only-passphrase".toCharArray()
+        try {
+            val target = GitHubTarget("example/repo", "main")
+            val file = GitHubFile(target, "demo.txt", "a".repeat(40), "before")
+            val original = GitHubWorkspaceSnapshot(
+                staged = listOf(GitHubStagedFile(file, "after")),
+                context = listOf(file)
+            )
+            val blob = GitHubWorkspaceBackup.encode(original, password)
+            val restored = GitHubWorkspaceBackup.decode(blob.inputStream(), password)
+            val store = GitHubWorkspaceStore(dir)
+            check(store.load() == GitHubWorkspaceSnapshot())
+            store.restoreBackup(restored)
+            check(GitHubWorkspaceStore(dir).load() == original)
+            check(runCatching { store.restoreBackup(restored) }.isFailure)
+            check(store.load() == original)
+            blob[blob.lastIndex] = (blob.last().toInt() xor 1).toByte()
+            check(runCatching { GitHubWorkspaceBackup.decode(blob.inputStream(), password) }.isFailure)
+            check(store.load() == original)
+        } finally {
+            password.fill('\u0000')
+            dir.deleteRecursively()
+        }
+    }
     override fun onStart() {
         val result = Bundle()
         try {
             testResponseRecovery()
             testProjectRollback()
+            testWorkspaceBackup()
             if (recoveryOnly) {
-                result.putString("stream", "SQLite migration, response recovery and project edit rollback smoke tests passed.\n")
+                result.putString("stream", "SQLite migration, response recovery, project edit rollback and encrypted workspace restore smoke tests passed.\n")
                 finish(Activity.RESULT_OK, result)
                 return
             }

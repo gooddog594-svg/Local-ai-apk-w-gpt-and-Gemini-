@@ -206,3 +206,9 @@ Plugin Hub imports and exports UTF-8 recipe JSON through the Android document pi
 GitHub Releases displays selectable SHA-256 values when supplied by GitHub. Paste a trusted reference in Import GGUF to compare bytes during the existing streaming copy. A mismatch prevents promoting the temporary file. Import shows copied MiB and, when the document provider supplies size, a percentage. An empty checksum retains header and size checks only.
 
 Plugin Hub → Built-in offline tools → Check a file against SHA-256 reads a user-selected file in chunks with cancellation. It does not install files or send data to chat. A cloud document provider may fetch bytes remotely. A matching file hash alone does not authenticate its publisher.
+
+### Update checks and device recovery coverage
+
+App release check accepts the official same-channel asset digest or a selected SHA256SUMS.txt file with exactly one matching APK filename. CPU and Vulkan names are handled independently. Verification remains local and checks the APK hash, package, installed signer and version code; no installation occurs. Cancelling a check releases temporary storage when the active read returns.
+
+The device smoke runner's recovery-only mode also exercises encrypted workspace backup, restoration into an empty private store, overwrite refusal and corrupted archive rejection. Android CI compiles this runner; a real device execution is still required.

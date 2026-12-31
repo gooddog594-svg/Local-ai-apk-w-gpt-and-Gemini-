@@ -37,6 +37,8 @@ internal object ApkVerification {
                         if (Thread.currentThread().isInterrupted) throw InterruptedException("Verification cancelled")
                         val n = input.read(buffer)
                         if (n < 0) break
+                        check(n > 0) { "APK read stalled" }
+                        check(cache.usableSpace > n + 32L * 1024 * 1024) { "Insufficient temporary verification storage" }
                         size += n
                         require(size <= MAX_BYTES) { "APK exceeds the 512 MiB verification limit" }
                         digest.update(buffer, 0, n)
@@ -44,8 +46,9 @@ internal object ApkVerification {
                     }
                 }
             } ?: error("Cannot open APK")
+            if (Thread.currentThread().isInterrupted) throw InterruptedException("Verification cancelled")
             require(size > 0)
-            val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            val actual = FileIntegrity.finish(digest)
             check(actual == expected) { "SHA-256 does not match" }
             val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
             val pm = context.packageManager
