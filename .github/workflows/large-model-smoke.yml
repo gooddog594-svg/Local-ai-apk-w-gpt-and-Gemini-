@@ -1,0 +1,42 @@
+name: Larger model CPU smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/large-model-smoke.yml'
+      - 'app/src/main/cpp/**'
+      - 'scripts/native-smoke/**'
+      - 'scripts/fetch-llama.sh'
+permissions:
+  contents: read
+concurrency:
+  group: large-model-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  larger-model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build production JNI bridge for Linux CPU
+        run: |
+          bash scripts/fetch-llama.sh
+          cmake -S app/src/main/cpp -B build/large-smoke -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/large-smoke --target localai --parallel 4
+          javac -d build/large-smoke/classes scripts/native-smoke/NativeModel.java
+      - name: Fetch and verify model fixtures for compatibility testing
+        run: |
+          mkdir -p build/large-smoke/models
+          cd build/large-smoke/models
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 300 --max-filesize 500000000 -o qwen25.gguf https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 900 --max-filesize 2500000000 -o qwen25-3b.gguf https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/cc1e68eea5f05f88f41a6de1fc73110178f23715/qwen2.5-3b-instruct-q4_k_m.gguf
+          echo '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  qwen25.gguf' | sha256sum -c -
+          echo '626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d  qwen25-3b.gguf' | sha256sum -c -
+      - name: Run two-turn, cancellation, trimming and long-context tests
+        run: |
+          java -cp build/large-smoke/classes com.localai.workspace.NativeModel "$PWD/build/large-smoke/liblocalai.so" "$PWD/build/large-smoke/models/qwen25.gguf" "$PWD/build/large-smoke/models/qwen25-3b.gguf"

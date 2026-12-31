@@ -216,3 +216,7 @@ The device smoke runner's recovery-only mode also exercises encrypted workspace 
 ### Local context trimming and split-model preflight
 
 Completed local inference now reports the number of prepared messages removed by native token-budget fitting. Saved history remains unchanged. This count covers the native stage only, after the transport's existing 256-message and character limits. The host JNI fixture verifies trimming with a prompt that exceeds a 512-token context and retains the final request. The loader rejects identified multi-shard GGUFs before opening native weights. Unknown or incomplete metadata remains subject to native validation. Shard joining, oversized-model performance and on-device acceptance remain outstanding.
+
+### Larger-model regression workflow
+
+A separate larger-model CPU workflow runs the production JNI host fixture against Qwen2.5 0.5B and Qwen2.5 3B Q4_K_M. The 3B model is pinned to [the upstream revision](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/blob/cc1e68eea5f05f88f41a6de1fc73110178f23715/qwen2.5-3b-instruct-q4_k_m.gguf) and verified with the published SHA-256 digest before loading. The model is used for compatibility evaluation under its upstream terms and is not bundled, cached for distribution or uploaded as a build artifact. This workflow runs when native code/test inputs change or on demand. It does not establish Android RAM or temperature performance.
