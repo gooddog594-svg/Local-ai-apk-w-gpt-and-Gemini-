@@ -41,6 +41,9 @@ class GgufInspectionTest {
         val result = scan()
         assertEquals(3, result.parts)
         assertNull(result.suggestedContext(1024))
+        assertThrows(IllegalArgumentException::class.java) { result.checkSingleFile() }
+        result.copy(parts = 1).checkSingleFile()
+        result.copy(parts = null).checkSingleFile()
     }
 
     @Test fun limitsHugeAndTruncatedArrays() {

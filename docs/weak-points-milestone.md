@@ -212,3 +212,7 @@ Plugin Hub → Built-in offline tools → Check a file against SHA-256 reads a u
 App release check accepts the official same-channel asset digest or a selected SHA256SUMS.txt file with exactly one matching APK filename. CPU and Vulkan names are handled independently. Verification remains local and checks the APK hash, package, installed signer and version code; no installation occurs. Cancelling a check releases temporary storage when the active read returns.
 
 The device smoke runner's recovery-only mode also exercises encrypted workspace backup, restoration into an empty private store, overwrite refusal and corrupted archive rejection. Android CI compiles this runner; a real device execution is still required.
+
+### Local context trimming and split-model preflight
+
+Completed local inference now reports the number of prepared messages removed by native token-budget fitting. Saved history remains unchanged. This count covers the native stage only, after the transport's existing 256-message and character limits. The host JNI fixture verifies trimming with a prompt that exceeds a 512-token context and retains the final request. The loader rejects identified multi-shard GGUFs before opening native weights. Unknown or incomplete metadata remains subject to native validation. Shard joining, oversized-model performance and on-device acceptance remain outstanding.

@@ -144,6 +144,7 @@ class MainActivity: ComponentActivity() {
        Text("First token (native): ${stats.firstTokenSeconds?.let { "%.3f s".format(it) } ?: "Unavailable"}")
        Text("Context: ${stats.usedTokens} / ${stats.contextCapacity} tokens · %.0f%%".format(stats.contextFraction * 100))
        LinearProgressIndicator(progress = { stats.contextFraction }, modifier = Modifier.fillMaxWidth())
+       if (stats.nativeOmittedMessages > 0) Text("Context limit: ${stats.nativeOmittedMessages} earlier prepared messages were omitted from this response. Saved chat is unchanged.", color = MaterialTheme.colorScheme.secondary)
        Text("Native timing excludes model loading and screen rendering.", style = MaterialTheme.typography.bodySmall)
       } ?: Text("No completed local inference statistics available.")
       HorizontalDivider()
@@ -1213,7 +1214,9 @@ class MainActivity: ComponentActivity() {
         messages = messages + (response to "AI:Local")
         val loadMs = residentSession.lastLoadMillis
         val loadLabel = if (cpuRetry) "CPU retry · model unloaded" else if (loadMs == null) "model reused" else "load %.2f s".format(loadMs / 1000.0)
-        status = "Offline response saved · $loadLabel · %.2f s total".format(elapsedMs / 1000.0)
+        val dropped = residentSession.lastStats?.nativeOmittedMessages ?: 0
+        status = "Offline response saved · $loadLabel · %.2f s total".format(elapsedMs / 1000.0) +
+         if (dropped > 0) " · $dropped earlier prepared messages omitted" else ""
        } else {
         // Bound the online history allocation as well as the native history.
         val history = messages.takeLast(256).map { (text, origin) ->

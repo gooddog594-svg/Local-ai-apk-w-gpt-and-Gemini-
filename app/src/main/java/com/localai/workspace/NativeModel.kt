@@ -2,7 +2,7 @@ package com.localai.workspace
 
 import java.io.File
 
-internal data class InferenceStats(val promptTokens: Long, val outputTokens: Long, val contextCapacity: Long, val prefillUs: Long, val generationUs: Long, val firstTokenUs: Long) {
+internal data class InferenceStats(val promptTokens: Long, val outputTokens: Long, val contextCapacity: Long, val prefillUs: Long, val generationUs: Long, val firstTokenUs: Long, val nativeOmittedMessages: Long = 0) {
     private fun rate(tokens: Long, elapsedUs: Long): Double? =
         if (tokens >= 0 && elapsedUs > 0) tokens * 1e6 / elapsedUs else null
 
@@ -54,12 +54,12 @@ class NativeModel : AutoCloseable {
             }
         }.toIntArray()
         val bodies = prepared.map { it.content.toByteArray(Charsets.UTF_8) }.toTypedArray()
-        val metrics = LongArray(6)
+        val metrics = LongArray(7)
         val generate = { generateNative(handle, context, roles, bodies, options.maxOutputTokens, options.contextTokens, metrics) }
         val output = gpuJournal?.run(generate) ?: generate()
         return output.toString(Charsets.UTF_8).also {
                 check(it.isNotBlank()) { "Model returned an empty response" }
-                lastStats = InferenceStats(metrics[0], metrics[1], metrics[2], metrics[3], metrics[4], metrics[5])
+                lastStats = InferenceStats(metrics[0], metrics[1], metrics[2], metrics[3], metrics[4], metrics[5], metrics[6])
             }
     }
 
@@ -165,7 +165,7 @@ class NativeModel : AutoCloseable {
 
     private fun openModel(file: File, gpuLayers: Int = 0) {
         require(file.isFile && file.canRead()) { "Model file is unavailable" }
-        file.inputStream().use { ModelHeader.read(it) }
+        file.inputStream().use { GgufInspection.read(it).checkSingleFile() }
         try {
             System.loadLibrary("localai")
         } catch (e: UnsatisfiedLinkError) {

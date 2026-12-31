@@ -12,6 +12,10 @@ internal data class GgufInspection(
     val parts: Int?,
     val complete: Boolean
 ) {
+    fun checkSingleFile() {
+        require((parts ?: 1) <= 1) { "This GGUF is one of $parts shards. Import a complete single-file GGUF for this loader." }
+    }
+
     fun suggestedContext(planned: Int?): Int? {
         if (planned == null || (parts ?: 1) > 1) return null
         return (minOf(planned, trainedContext ?: planned) / 256 * 256).takeIf { it >= 256 }

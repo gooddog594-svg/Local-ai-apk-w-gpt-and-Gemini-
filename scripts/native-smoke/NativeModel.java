@@ -56,6 +56,13 @@ public final class NativeModel {
                 "Reply briefly with the word hello.", first, "Now say goodbye.");
             System.out.println("PASS " + Path.of(path).getFileName()
                 + ": both turns returned nonblank text (" + first.length() + ", " + next.length() + " chars)");
+            long[] trimmed = new long[7];
+            byte[] compact = generateNative(model, ctx, new int[]{1, 2, 1},
+                new byte[][]{bytes("word ".repeat(1000)), bytes("Earlier reply"), bytes("Reply briefly with hello.")},
+                32, 512, trimmed);
+            if (compact == null || compact.length == 0 || trimmed[6] != 2 || trimmed[0] + trimmed[1] > trimmed[2])
+                throw new AssertionError("Context trimming failed: " + java.util.Arrays.toString(trimmed));
+            System.out.println("PASS native context trimming omitted " + trimmed[6] + " earlier messages");
             freeContext(ctx);
             ctx = 0;
             ctx = createContext(model, 10240, 2);

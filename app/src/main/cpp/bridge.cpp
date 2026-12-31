@@ -296,7 +296,7 @@ Java_com_localai_workspace_NativeModel_generateNative(
         const auto count = env->GetArrayLength(bodyArray);
         if (count < 1 || count > 256 || env->GetArrayLength(roleArray) != count)
             throw std::runtime_error("Invalid conversation history");
-        if (!metrics || env->GetArrayLength(metrics) != 6) throw std::runtime_error("Invalid metrics buffer");
+        if (!metrics || (env->GetArrayLength(metrics) != 6 && env->GetArrayLength(metrics) != 7)) throw std::runtime_error("Invalid metrics buffer");
         using Clock = std::chrono::steady_clock;
         const auto started = Clock::now();
         auto micros = [](auto a, auto b) -> jlong { return std::chrono::duration_cast<std::chrono::microseconds>(b-a).count(); };
@@ -351,6 +351,7 @@ Java_com_localai_workspace_NativeModel_generateNative(
         const auto capacity = std::min<int>(contextLimit, llama_n_ctx(ctx));
         const auto promptLimit = capacity - maxOutput;
         std::vector<llama_token> tokens;
+        const auto initialMessages = messages.size();
         // Drop oldest turns until the *actual tokenized template* plus output fits.
         // A leading system message (when present) is retained.
         while (true) {
@@ -427,8 +428,8 @@ Java_com_localai_workspace_NativeModel_generateNative(
                 throw std::runtime_error("Token generation failed");
         }
         interrupt.check();
-        const jlong values[] = {static_cast<jlong>(tokens.size()), generated, capacity, micros(prefillStart, prefillEnd), micros(prefillEnd, Clock::now()), firstToken};
-        env->SetLongArrayRegion(metrics, 0, 6, values);
+        const jlong values[] = {static_cast<jlong>(tokens.size()), generated, capacity, micros(prefillStart, prefillEnd), micros(prefillEnd, Clock::now()), firstToken, static_cast<jlong>(initialMessages - messages.size())};
+        env->SetLongArrayRegion(metrics, 0, env->GetArrayLength(metrics), values);
         if (env->ExceptionCheck()) return nullptr;
         auto result = env->NewByteArray(output.size());
         if (result && !output.empty())
