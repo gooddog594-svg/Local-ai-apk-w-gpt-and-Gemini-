@@ -61,36 +61,49 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
         }
     }
     val savedPrefs = remember { context.getSharedPreferences("plugin_metadata", android.content.Context.MODE_PRIVATE) }
-    var saved by remember { mutableStateOf(emptyList<PluginManifest>()) }
+    var versions by remember { mutableStateOf(emptyList<StoredPluginVersion>()) }
+    val saved = versions.map { it.active }
+    var rollbackReview by remember { mutableStateOf<StoredPluginVersion?>(null) }
     var storageReady by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
-    fun readSaved(): List<PluginManifest> = savedPrefs.all.values.map {
-        PluginManifest.parse(it as String)
-    }.sortedBy { it.descriptor.displayName }
+    var versionStatus by remember { mutableStateOf("") }
+    fun readSaved(): List<StoredPluginVersion> = PluginVersionCatalog.read(savedPrefs.all)
     LaunchedEffect(Unit) {
         try {
-            saved = withContext(Dispatchers.IO) { readSaved() }
+            versions = withContext(Dispatchers.IO) { readSaved() }
             storageReady = true
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { error = "Saved plugin metadata could not be restored." }
     }
-    fun changeSaved(id: String, manifest: String?) {
+    fun changeVersions(success: String, change: (List<StoredPluginVersion>) -> Map<String, String?>) {
+        if (!storageReady || saving) return
         saving = true
+        rollbackReview = null
+        versionStatus = ""
         scope.launch {
             try {
-                saved = withContext(Dispatchers.IO) {
-                    val edit = savedPrefs.edit()
-                    if (manifest == null) edit.remove(id) else {
-                        require(savedPrefs.contains(id) || savedPrefs.all.size < 32)
-                        require(PluginManifest.parse(manifest).descriptor.id == id)
-                        edit.putString(id, manifest)
+                versions = withContext(Dispatchers.IO) {
+                    synchronized(PluginVersionCatalog) {
+                        val changes = change(readSaved())
+                        if (changes.isNotEmpty()) {
+                            val edit = savedPrefs.edit()
+                            changes.forEach { (key, value) ->
+                                if (value == null) edit.remove(key) else edit.putString(key, value)
+                            }
+                            check(edit.commit())
+                        }
+                        readSaved()
                     }
-                    check(edit.commit())
-                    readSaved()
                 }
+                versionStatus = success
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { error = "Could not save plugin metadata (maximum 32 entries)." }
+            catch (_: Exception) { versionStatus = "Could not change saved plugin metadata; review again (maximum 32 entries)." }
             finally { saving = false }
+        }
+    }
+    fun changeSaved(id: String, manifest: String?) {
+        changeVersions(if (manifest == null) "Plugin and its recovery copy removed." else "Plugin metadata saved.") {
+            PluginVersionCatalog.replace(it, id, manifest)
         }
     }
     val serverPrefs = remember { context.getSharedPreferences("mcp_servers", android.content.Context.MODE_PRIVATE) }
@@ -191,6 +204,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     catch (_: Exception) { error = "Invalid or unsupported plugin manifest." }
                 }) { Text("Validate manifest") }
                 if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+                if (versionStatus.isNotBlank()) Text(versionStatus, style = MaterialTheme.typography.bodySmall)
                 preview?.let {
                     Text(it.descriptor.displayName + " · " + it.version)
                     Text(it.descriptor.id)
@@ -489,7 +503,10 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                 }
                 HorizontalDivider()
                 Text("Saved plugins and metadata (${saved.size}/32)")
-                saved.forEach { entry ->
+                Text("Replacing a manifest keeps one previous copy. Restoring a version never grants permissions or connects to a server.", style = MaterialTheme.typography.bodySmall)
+                if (versionStatus.isNotBlank()) Text(versionStatus, style = MaterialTheme.typography.bodySmall)
+                versions.forEach { record ->
+                    val entry = record.active
                     Text(entry.descriptor.displayName + " · " + entry.version)
                     Text("Requested: " + entry.descriptor.permissions.joinToString().ifEmpty { "None" })
                     entry.offlineRecipe?.let { Text("Offline operations: " + it.steps.joinToString(" → ") { step -> step.label }) }
@@ -497,6 +514,25 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                         Text(address, style = MaterialTheme.typography.bodySmall)
                         TextButton(enabled = canStart, onClick = { selectEndpoint(address) }) { Text("Use address in MCP discovery") }
                         Text("No connection until you choose Discover server above.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    record.previous?.let { prior ->
+                        Text("Previous saved version: " + prior.version, style = MaterialTheme.typography.bodySmall)
+                        TextButton(enabled = storageReady && canStart, onClick = { rollbackReview = record }) { Text("Review previous version") }
+                        if (rollbackReview == record) {
+                            Text("Restore ${prior.descriptor.displayName} · ${prior.version}?")
+                            Text(prior.description.take(500))
+                            Text("Requested permissions: " + prior.descriptor.permissions.joinToString().ifEmpty { "None" })
+                            prior.mcpEndpoint?.let { Text("Saved endpoint: $it") }
+                            prior.offlineRecipe?.let { Text("Offline operations: " + it.steps.joinToString(" → ") { step -> step.label }) }
+                            Text("This swaps the two saved manifests. No plugin will run; manually selected server addresses and working recipes are unchanged.",
+                                style = MaterialTheme.typography.bodySmall)
+                            Row {
+                                TextButton(enabled = canStart, onClick = {
+                                    changeVersions("Previous manifest restored. Re-select it before use.") { PluginVersionCatalog.swap(it, record) }
+                                }) { Text("Restore version") }
+                                TextButton(onClick = { rollbackReview = null }) { Text("Cancel") }
+                            }
+                        }
                     }
                     TextButton(enabled = storageReady && !saving && !localToolBusy && !discoveryBusy, onClick = { changeSaved(entry.descriptor.id, null) }) { Text(if (entry.offlineRecipe != null || entry.mcpEndpoint != null) "Remove plugin" else "Remove metadata") }
                 }
