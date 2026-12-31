@@ -234,3 +234,9 @@ Plugin Hub can now select a resource template, enter a JSON object of text varia
 ### Per-request online context control
 
 Every online send and retry explicitly offers recent history (the existing 256-message maximum) or the latest unanswered user message alone. The dialog displays the destination and selected attachment. The same bounded history helper applies to official and compatible providers. Selecting latest-only excludes previous local and remote messages from that request, without deleting chat history. Attachment data remains independently included if selected. No background sending or automatic provider switch is introduced.
+
+### Exact pull request checks and portable MCP configuration
+
+Pull request review can load the latest check runs for the exact displayed head commit, with a bounded 30-item preview. Check responses with a different head SHA or duplicate ID are rejected. Results do not establish required-check or merge eligibility and do not trigger writes or reruns.
+
+Plugin Hub accepts an optional MCP server configuration manifest with only NETWORK requested. The endpoint is validated as a bounded HTTPS address without embedded credentials, query or fragment. Saving does not connect or grant permissions; selecting a saved address clears the prior token and catalog. The existing discovery and per-request approval flows remain separate. Arbitrary executable packages remain unsupported.

@@ -73,3 +73,20 @@ A version-1 manifest may contain an optional offlineRecipe object using recipe s
 ```
 
 In Plugin Hub import or paste the manifest, validate and save it. The package remains in private plugin storage. Open Built-in offline tools, turn on Declarative recipe, then select Load saved recipe plugin. Review steps before loading the draft, then provide input and run it explicitly. Replacing or removing a saved package changes the package library only. A recipe already copied into the editor is independent. No shell, executable downloads, permissions, network requests or arbitrary third-party code are supported by this package format.
+
+## Portable MCP server configuration
+
+A version 1 manifest can include a fixed server address instead of an offline recipe:
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "example.mcp",
+  "displayName": "Example MCP",
+  "version": "1.0.0",
+  "permissions": ["NETWORK"],
+  "mcpEndpoint": "https://example.invalid/mcp"
+}
+```
+
+Use a trusted HTTPS server address with no credentials, query or fragment. Import and save it in Plugin Hub, then select **Use address in MCP discovery**. This fills the address and clears the previous token and results; it does not connect. Discover explicitly, review the catalog and approve any supported read-only operation separately. This format stores configuration only and cannot contain credentials, scripts, extra permissions or executable code.

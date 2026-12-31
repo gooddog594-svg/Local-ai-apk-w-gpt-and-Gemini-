@@ -239,6 +239,13 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
         return patchFiles(array)
     }
 
+    /** Check evidence for a specific reviewed head, not the currently selected branch. */
+    fun commitChecks(target: GitHubTarget, revision: String): GitHubCommitChecks {
+        val sha = checkedSha(revision)
+        val result = JSONObject(transport.request("GET", "/repos/${target.repository}/commits/$sha/check-runs?filter=latest&per_page=30"))
+        return GitHubCommitChecks.parse(sha, result)
+    }
+
     fun commitFiles(target: GitHubTarget, revision: String): List<GitHubPrFile> {
         val sha = checkedSha(revision)
         val result = JSONObject(transport.request("GET", "/repos/${target.repository}/commits/$sha?per_page=30"))

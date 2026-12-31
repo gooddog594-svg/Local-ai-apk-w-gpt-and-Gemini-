@@ -3,7 +3,7 @@ package com.localai.workspace
 import org.json.JSONObject
 
 /** Importing metadata or a bounded declarative recipe never executes code or grants permissions. */
-internal data class PluginManifest(val descriptor: PluginDescriptor, val version: String, val description: String, val offlineRecipe: OfflineToolRecipe? = null) {
+internal data class PluginManifest(val descriptor: PluginDescriptor, val version: String, val description: String, val offlineRecipe: OfflineToolRecipe? = null, val mcpEndpoint: String? = null) {
     companion object {
         fun parse(raw: String): PluginManifest {
             require(raw.toByteArray(Charsets.UTF_8).size <= 16384) { "Plugin manifest exceeds 16 KiB" }
@@ -43,7 +43,20 @@ internal data class PluginManifest(val descriptor: PluginDescriptor, val version
                 require(json.keys().asSequence().all { it in allowed }) { "Unknown recipe manifest field" }
                 OfflineToolRecipe.parse(json.getJSONObject("offlineRecipe").toString())
             } else null
-            return PluginManifest(PluginDescriptor(id, name, permissions.toSet()), version, description, recipe)
+            val endpoint = if (json.has("mcpEndpoint")) {
+                require(recipe == null && permissions == listOf(PluginPermission.NETWORK)) { "MCP configuration requires only NETWORK" }
+                val allowed = setOf("schemaVersion", "id", "displayName", "version", "description", "permissions", "mcpEndpoint")
+                require(json.keys().asSequence().all { it in allowed }) { "Unknown MCP manifest field" }
+                val value = json.get("mcpEndpoint") as? String ?: error("Expected endpoint string")
+                require(value.length in 1..2048 && value.none { it.isWhitespace() || it.isISOControl() })
+                val uri = java.net.URI(value)
+                require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.rawUserInfo == null &&
+                    uri.rawQuery == null && uri.rawFragment == null && (uri.port == -1 || uri.port in 1..65535)) {
+                    "Expected HTTPS endpoint without credentials, query or fragment"
+                }
+                value
+            } else null
+            return PluginManifest(PluginDescriptor(id, name, permissions.toSet()), version, description, recipe, endpoint)
         }
     }
 }

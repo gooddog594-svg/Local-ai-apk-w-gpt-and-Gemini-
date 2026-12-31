@@ -110,6 +110,12 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
     var mcpJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var discoveryResult by remember { mutableStateOf<org.json.JSONObject?>(null) }
     var discoveryError by remember { mutableStateOf("") }
+    fun selectEndpoint(value: String) {
+        endpoint = value
+        bearerToken = ""
+        discoveryResult = null
+        discoveryError = ""
+    }
     var selectedTools by remember(discoveryResult) { mutableStateOf(emptySet<Int>()) }
     var toolGoal by remember(discoveryResult) { mutableStateOf("") }
     var recommendations by remember(discoveryResult) { mutableStateOf<List<RecommendedMcpTool>?>(null) }
@@ -171,7 +177,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     onToolBusyChanged = { localToolBusy = it },
                     onSaveResult = if (historyReady && history.size < 20) ({ text -> saveResult("Offline tool", text) }) else null)
                 if (localToolBusy) Text("Offline tool running; remote plugin operations are paused until it finishes or is cancelled.", style = MaterialTheme.typography.bodySmall)
-                Text("Import or paste a plugin JSON manifest. Supported offline recipe packages can be saved and loaded into the offline tool editor. Other manifests are metadata only.")
+                Text("Import or paste a plugin JSON manifest. Supported offline recipes can be loaded into the tool editor. MCP configuration packages can fill the server address for review. Other manifests are metadata only.")
                 TextButton(enabled = canStart, onClick = { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text(if (importing) "Reading…" else "Import manifest file") }
                 OutlinedTextField(enabled = !importing && !localToolBusy && !discoveryBusy, value = raw, onValueChange = {
                     raw = it.take(16385)
@@ -194,12 +200,17 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     if (recipe != null) {
                         Text("Offline recipe · " + recipe.steps.joinToString(" → ") { step -> step.label })
                         Text("Uses built-in operations only. Saving does not run it.")
+                    } else if (it.mcpEndpoint != null) {
+                        Text("MCP configuration · " + it.mcpEndpoint)
+                        Text("Saving this address does not connect to it or grant network permission.")
                     } else Text("No permissions granted. Execution unavailable.")
                     val id = it.descriptor.id
                     Button(enabled = storageReady && !saving && !importing && !localToolBusy && !discoveryBusy, onClick = { changeSaved(id, raw) }) {
                         val exists = saved.any { entry -> entry.descriptor.id == id }
                         Text(if (recipe != null) {
                             if (exists) "Replace saved recipe plugin" else "Save recipe plugin"
+                        } else if (it.mcpEndpoint != null) {
+                            if (exists) "Replace MCP configuration" else "Save MCP configuration"
                         } else if (exists) "Replace saved metadata" else "Save metadata")
                     }
                 }
@@ -482,7 +493,12 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     Text(entry.descriptor.displayName + " · " + entry.version)
                     Text("Requested: " + entry.descriptor.permissions.joinToString().ifEmpty { "None" })
                     entry.offlineRecipe?.let { Text("Offline operations: " + it.steps.joinToString(" → ") { step -> step.label }) }
-                    TextButton(enabled = storageReady && !saving && !localToolBusy && !discoveryBusy, onClick = { changeSaved(entry.descriptor.id, null) }) { Text(if (entry.offlineRecipe != null) "Remove plugin" else "Remove metadata") }
+                    entry.mcpEndpoint?.let { address ->
+                        Text(address, style = MaterialTheme.typography.bodySmall)
+                        TextButton(enabled = canStart, onClick = { selectEndpoint(address) }) { Text("Use address in MCP discovery") }
+                        Text("No connection until you choose Discover server above.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(enabled = storageReady && !saving && !localToolBusy && !discoveryBusy, onClick = { changeSaved(entry.descriptor.id, null) }) { Text(if (entry.offlineRecipe != null || entry.mcpEndpoint != null) "Remove plugin" else "Remove metadata") }
                 }
             }
         }, confirmButton = { TextButton(enabled = workIdle && !executing, onClick = onClose) { Text("Close") } })

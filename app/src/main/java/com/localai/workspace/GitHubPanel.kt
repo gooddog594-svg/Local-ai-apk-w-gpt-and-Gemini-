@@ -79,6 +79,7 @@ internal fun GitHubPanel(
     var runs by remember { mutableStateOf<List<GitHubRunInfo>?>(null) }
     var prDetails by remember { mutableStateOf<GitHubPrDetails?>(null) }
     var prFiles by remember { mutableStateOf<List<GitHubPrFile>?>(null) }
+    var prChecks by remember { mutableStateOf<GitHubCommitChecks?>(null) }
     var selectedPrFile by remember { mutableStateOf<GitHubPrFile?>(null) }
     var selectedRun by remember { mutableStateOf<GitHubRunInfo?>(null) }
     var artifacts by remember { mutableStateOf<RunArtifacts?>(null) }
@@ -98,7 +99,7 @@ internal fun GitHubPanel(
     val dirty = if (savedChange != null) editor != savedChange.replacement else hasChanges
     val target = runCatching { GitHubTarget(repository.trim(), branch.trim()) }.getOrNull()
     fun api(credential: String) = GitHubRepository(GitHubHttpsTransport(credential.trim().takeIf { it.isNotEmpty() }, networkAllowed, remoteWritesAllowed))
-    fun reset() { annotationReview = null; discussion = null; commitReview = null; catalogTarget = null; releaseList = null; issueList = null; file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; selectedPrFile = null }
+    fun reset() { annotationReview = null; discussion = null; commitReview = null; catalogTarget = null; releaseList = null; issueList = null; file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; prChecks = null; selectedPrFile = null }
     fun openWeb(url: String) {
         if (!networkAllowed) { status = "Offline-only mode blocks opening network links"; return }
         try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -276,7 +277,7 @@ internal fun GitHubPanel(
                 withContext(Dispatchers.IO) {
                     api(credential).retryWorkflow(retryTarget, retryRun.id, retryRun.conclusion == "cancelled")
                 }
-                selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; selectedPrFile = null; runs = null
+                selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; prChecks = null; selectedPrFile = null; runs = null
                 status = "GitHub accepted retry. Refresh Actions for status."
             }
         }) { Text("Retry") } },
@@ -399,7 +400,7 @@ internal fun GitHubPanel(
                 val credential = token
                 if (reviewed != null && selected != null) request {
                     val sha = withContext(Dispatchers.IO) { api(credential).mergePullRequest(selected, reviewed) }
-                    prDetails = null; prFiles = null; selectedPrFile = null; openPrs = null
+                    prDetails = null; prFiles = null; prChecks = null; selectedPrFile = null; openPrs = null
                     status = "Merged pull request #${reviewed.number} · ${sha.take(8)}"
                 }
             }) { Text("Merge") } },
@@ -617,21 +618,21 @@ internal fun GitHubPanel(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(enabled = !busy && target != null, onClick = {
                         val selected = target ?: return@TextButton; val credential = token
-                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; selectedPrFile = null
+                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; prChecks = null; selectedPrFile = null
                             commits = withContext(Dispatchers.IO) { api(credential).recentCommits(selected) }
                             status = "Recent commits for ${selected.branch}"
                         }
                     }) { Text("Commits") }
                     TextButton(enabled = !busy && target != null, onClick = {
                         val selected = target ?: return@TextButton; val credential = token
-                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; selectedPrFile = null
+                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; prChecks = null; selectedPrFile = null
                             openPrs = withContext(Dispatchers.IO) { api(credential).openPullRequests(selected) }
                             status = "Open pull requests into ${selected.branch}"
                         }
                     }) { Text("Pull requests") }
                     TextButton(enabled = !busy && target != null, onClick = {
                         val selected = target ?: return@TextButton; val credential = token
-                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; selectedPrFile = null
+                        request { activityTarget = selected; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; prChecks = null; selectedPrFile = null
                             runs = withContext(Dispatchers.IO) { api(credential).workflowRuns(selected) }
                             status = "Recent workflow runs for ${selected.branch}"
                         }
@@ -660,7 +661,7 @@ internal fun GitHubPanel(
                                 TextButton(enabled = !busy, onClick = {
                                     val credential = token
                                     request {
-                                        prDetails = null; prFiles = null; selectedPrFile = null
+                                        prDetails = null; prFiles = null; prChecks = null; selectedPrFile = null
                                         val snapshot = withContext(Dispatchers.IO) { api(credential).reviewSnapshot(selected, item.number) }
                                         prDetails = snapshot.first
                                         prFiles = snapshot.second
@@ -703,6 +704,26 @@ internal fun GitHubPanel(
                             Column(Modifier.heightIn(max = 130.dp).verticalScroll(rememberScrollState())) {
                                 Text(details.body, style = MaterialTheme.typography.bodySmall)
                             }
+                        }
+                        TextButton(enabled = networkAllowed && !busy, onClick = {
+                            val credential = token
+                            request {
+                                prChecks = null
+                                prChecks = withContext(Dispatchers.IO) { api(credential).commitChecks(selected, details.headSha) }
+                                status = "Loaded check runs for ${details.headSha.take(8)}"
+                            }
+                        }) { Text("Load checks for reviewed commit") }
+                        prChecks?.takeIf { it.sha.equals(details.headSha, ignoreCase = true) }?.let { checks ->
+                            Text("Check runs · ${checks.sha.take(8)} · showing ${checks.items.size} of ${checks.total}",
+                                style = MaterialTheme.typography.titleSmall)
+                            if (checks.items.isEmpty()) Text("No check runs returned.")
+                            Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+                                checks.items.forEach { check -> Text("${check.name} · ${check.status}${check.conclusion?.let { " · $it" }.orEmpty()}",
+                                    style = MaterialTheme.typography.bodySmall) }
+                            }
+                            if (checks.incomplete) Text("More checks are available on GitHub.")
+                            Text("Snapshot only. Required checks, legacy statuses and branch rules may differ. Refresh before making decisions.",
+                                style = MaterialTheme.typography.bodySmall)
                         }
                         TextButton(onClick = { openWeb("https://github.com/${selected.repository}/pull/${details.number}") }) { Text("View pull request on GitHub") }
                         TextButton(enabled = networkAllowed && remoteWritesAllowed && !busy && token.isNotBlank() && !dirty && staged.isEmpty() &&
