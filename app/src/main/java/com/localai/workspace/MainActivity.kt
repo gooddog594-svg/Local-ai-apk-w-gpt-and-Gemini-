@@ -109,6 +109,7 @@ class MainActivity: ComponentActivity() {
   store = ChatStore(applicationContext).apply { setWriteAheadLoggingEnabled(true) }
   val app = applicationContext
   val prefs = getSharedPreferences("workspace", MODE_PRIVATE)
+  val cloudLedger = CloudAttemptLedger(app)
   val recoveredGpu = BuildConfig.VULKAN_ENABLED && AndroidGpuJournal.get(app).recoverOnStartup()
   residentSession = ResidentModelSession {
    AndroidResidentBackend(app, LocalMemoryProfile.fromSaved(prefs.getString("local_memory_profile", null)),
@@ -214,6 +215,8 @@ class MainActivity: ComponentActivity() {
     var sendJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var confirmOnline by remember { mutableStateOf(false) }
     var retryOnline by remember { mutableStateOf(false) }
+    var cloudBudget by remember { mutableStateOf(cloudLedger.snapshot()) }
+    var cloudLimitDraft by remember { mutableStateOf(cloudBudget.limit.toString()) }
     var onlineLatestOnly by remember { mutableStateOf(false) }
     val keyStore = remember { ApiKeyStore(applicationContext) }
     var settings by remember { mutableStateOf(false) }
@@ -1033,6 +1036,12 @@ class MainActivity: ComponentActivity() {
      onTasks = { dismissSetup(); showTasks = true },
      onClose = { dismissSetup() })
     if (showAppRelease) AppReleasePanel(networkAllowed = !offlineOnly, onClose = { showAppRelease = false })
+    LaunchedEffect(showMemoryOptions, confirmOnline) {
+     if (showMemoryOptions || confirmOnline) {
+      cloudBudget = withContext(Dispatchers.IO) { cloudLedger.snapshot() }
+      if (showMemoryOptions) cloudLimitDraft = cloudBudget.limit.toString()
+     }
+    }
     if (showMemoryOptions) AlertDialog(
      onDismissRequest = { if (!busy) showMemoryOptions = false },
      title = { Text("Options") },
@@ -1069,6 +1078,27 @@ class MainActivity: ComponentActivity() {
         })
        }
        Text("When off, GitHub HTTP writes are blocked; local staging and authorized reads remain available. When on, each write still requires confirmation.", style = MaterialTheme.typography.bodySmall)
+       HorizontalDivider()
+       Text("Online chat request budget", style = MaterialTheme.typography.titleMedium)
+       Text(cloudBudget.summary())
+       Text("Counts attempts across all chat providers per UTC day, including retries and failed requests. This is not a spending or provider quota guarantee. Local AI is unaffected.", style = MaterialTheme.typography.bodySmall)
+       OutlinedTextField(value = cloudLimitDraft, onValueChange = { cloudLimitDraft = it.filter { ch -> ch in '0'..'9' }.take(4) },
+        enabled = !busy, singleLine = true, label = { Text("Daily attempt limit (0 = no limit)") },
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
+       val desiredLimit = cloudLimitDraft.toIntOrNull()
+       TextButton(enabled = !busy && desiredLimit != null && desiredLimit in 0..1000 && desiredLimit != cloudBudget.limit, onClick = {
+        val limit = desiredLimit ?: return@TextButton
+        busy = true
+        scope.launch {
+         try {
+          cloudBudget = withContext(Dispatchers.IO) { cloudLedger.setLimit(limit) }
+          status = "Online chat attempt limit saved"
+         } catch (e: CancellationException) { throw e }
+         catch (_: Exception) { status = "Could not save online chat attempt limit" }
+         finally { busy = false }
+        }
+       }) { Text("Save attempt limit") }
+       if (!cloudBudget.canSend) Text("Daily online chat limit reached.", color = MaterialTheme.colorScheme.error)
        HorizontalDivider()
        Text("Available RAM: %.2f GiB".format(liveBudget.availableBytes / 1073741824.0))
        Text(if (residentPath == null) "Local model not loaded" else "Local model loaded")
@@ -1187,6 +1217,10 @@ class MainActivity: ComponentActivity() {
          return@launch
         }
         check(!offlineOnly || source == "Local") { "Offline-only mode blocks cloud requests" }
+        if (source != "Local") {
+         cloudBudget = withContext(Dispatchers.IO) { cloudLedger.snapshot() }
+         check(cloudBudget.canSend) { "Daily online chat attempt limit reached. Use local AI or wait for a new UTC day." }
+        }
         require(RequestRouteAdvisor.acceptsAttachment(source, image?.mimeType)) {
          "Selected provider does not support this attachment. Choose another route or remove the attachment."
         }
@@ -1232,14 +1266,19 @@ class MainActivity: ComponentActivity() {
          val endpoint = CompatibleEndpoint.validate(prefs.getString("compatible_endpoint", "").orEmpty())
          val model = prefs.getString("compatible_model", "").orEmpty()
          val token = withContext(Dispatchers.IO) { keyStore.readCompatibleKey(endpoint) }
-         CompatibleCloudProvider(endpoint, token).generate(CloudRequest(model, history))
+         val request = CloudRequest(model, history)
+         CompatibleEndpoint.validateModel(model)
+         cloudBudget = withContext(Dispatchers.IO) { cloudLedger.reserve() }
+         CompatibleCloudProvider(endpoint, token).generate(request)
         } else {
          val selected = if (source == "Gemini") CloudProviderId.GEMINI else CloudProviderId.OPENAI
          val model = prefs.getString("model_${selected.name}", "").orEmpty()
          val key = withContext(Dispatchers.IO) { keyStore.read(selected) }
          check(!key.isNullOrBlank() && model.isNotBlank()) { "Configure API key and model first" }
+         val request = CloudRequest(model, history, listOfNotNull(image))
+         cloudBudget = withContext(Dispatchers.IO) { cloudLedger.reserve() }
          val answer = StringBuilder()
-         OfficialCloudProvider(selected) { key }.generate(CloudRequest(model, history, listOfNotNull(image))).collect { answer.append(it) }
+         OfficialCloudProvider(selected) { key }.generate(request).collect { answer.append(it) }
          answer.toString()
         }
         withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { store.stageResponse(anchor, response, "AI:$source"); check(store.recoverResponse()) }
@@ -1259,11 +1298,13 @@ class MainActivity: ComponentActivity() {
        } finally { residentPath = residentSession.loadedPath; busy = false } } }
     if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") },
      text = {
-      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
        val target = if (provider == "Compatible") prefs.getString("compatible_endpoint", "").orEmpty() else provider
        Text("Remote destination: $target")
        if (retryOnline) Text("Retrying may repeat a previously processed request.")
-       if (provider != "Compatible") Text("API charges may apply.")
+       Text("API charges may apply.")
+       Text(cloudBudget.summary())
+       if (!cloudBudget.canSend) Text("Daily online chat limit reached. Local AI remains available.", color = MaterialTheme.colorScheme.error)
        Row(verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected = !onlineLatestOnly, onClick = { onlineLatestOnly = false })
         Text("Recent conversation (up to 256 messages)")
@@ -1278,7 +1319,7 @@ class MainActivity: ComponentActivity() {
        Text("Your saved conversation is unchanged by this choice.", style = MaterialTheme.typography.bodySmall)
       }
      },
-     confirmButton = { TextButton(onClick = { confirmOnline = false; send(retryOnline, cloudLatestOnly = onlineLatestOnly); retryOnline = false }) { Text(if (retryOnline) "Retry" else "Send") } },
+     confirmButton = { TextButton(enabled = cloudBudget.canSend && !busy, onClick = { confirmOnline = false; send(retryOnline, cloudLatestOnly = onlineLatestOnly); retryOnline = false }) { Text(if (retryOnline) "Retry" else "Send") } },
      dismissButton = { TextButton(onClick = { confirmOnline = false }) { Text("Cancel") } })
     Surface(Modifier.fillMaxSize()) {
      Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 12.dp),

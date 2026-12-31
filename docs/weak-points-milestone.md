@@ -240,3 +240,7 @@ Every online send and retry explicitly offers recent history (the existing 256-m
 Pull request review can load the latest check runs for the exact displayed head commit, with a bounded 30-item preview. Check responses with a different head SHA or duplicate ID are rejected. Results do not establish required-check or merge eligibility and do not trigger writes or reruns.
 
 Plugin Hub accepts an optional MCP server configuration manifest with only NETWORK requested. The endpoint is validated as a bounded HTTPS address without embedded credentials, query or fragment. Saving does not connect or grant permissions; selecting a saved address clears the prior token and catalog. The existing discovery and per-request approval flows remain separate. Arbitrary executable packages remain unsupported.
+
+### Local online chat attempt budget
+
+Options now offers an optional daily request-attempt limit from 0 (unlimited, preserving existing behavior) to 1,000. The shared counter covers Gemini, OpenAI and compatible chat requests, including retries, and is persisted before invoking a provider. Failed or cancelled attempts after reservation are not refunded, and moving the device clock backwards does not reset a used day. The counter resets on a later UTC day. Confirming a cloud request displays the budget; local chat, GitHub and MCP are unaffected. This is not a currency spending limit, provider quota or billing guarantee. Actual token/cost reporting and eligible live-provider tests remain outstanding.
