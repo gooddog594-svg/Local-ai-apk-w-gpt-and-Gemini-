@@ -6,12 +6,12 @@ import org.json.JSONObject
 internal data class McpContextResult(val kind: String, val identity: String, val text: String, val omitted: Boolean) {
     companion object {
         fun parse(review: McpContextReview, result: JSONObject): McpContextResult {
-            val items = result.getJSONArray(if (review.kind == "resources") "contents" else "messages")
+            val items = result.getJSONArray(if (review.kind in setOf("resources", "resourceTemplates")) "contents" else "messages")
             val output = StringBuilder()
             var omitted = items.length() > 64
             for (i in 0 until minOf(items.length(), 64)) {
                 val item = items.getJSONObject(i)
-                val part = if (review.kind == "resources") {
+                val part = if (review.kind in setOf("resources", "resourceTemplates")) {
                     // Resource responses may include binary blobs or additional resources.
                     if (item.optString("uri") != review.identity || item.has("blob")) null
                     else item.opt("text") as? String

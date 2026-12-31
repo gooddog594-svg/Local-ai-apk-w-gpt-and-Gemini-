@@ -282,14 +282,18 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                         discoveryError = ""
                     }
                     McpCatalogPreview(result, "resources", "Resources", "uri", !discoveryBusy && !localToolBusy, selectContext)
-                    McpCatalogPreview(result, "resourceTemplates", "Resource templates", "uriTemplate")
+                    McpCatalogPreview(result, "resourceTemplates", "Resource templates", "uriTemplate", !discoveryBusy && !localToolBusy, selectContext)
                     McpCatalogPreview(result, "prompts", "Prompts", enabled = !discoveryBusy && !localToolBusy, onSelect = selectContext)
                     contextItem?.let { item ->
                         Text("Selected context: " + item.optString("name").take(128), style = MaterialTheme.typography.titleSmall)
-                        if (contextKind == "prompts") OutlinedTextField(
+                        if (contextKind == "resourceTemplates") {
+                            Text(item.optString("uriTemplate").take(4096))
+                            Text("Supported templates use named variables as complete path segments. Values may contain letters, digits, hyphens, underscores, periods or tildes. Other URI template forms are not supported.")
+                        }
+                        if (contextKind == "prompts" || contextKind == "resourceTemplates") OutlinedTextField(
                             enabled = !discoveryBusy && !localToolBusy, value = contextArgs,
                             onValueChange = { contextArgs = it.take(8192) },
-                            label = { Text("Prompt arguments (JSON object of strings)") }, maxLines = 4
+                            label = { Text("Arguments (JSON object of strings)") }, maxLines = 4
                         )
                         TextButton(enabled = !discoveryBusy && !localToolBusy, onClick = {
                             try {
@@ -299,7 +303,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                                 discoveryError = ""
                             } catch (_: Exception) {
                                 contextReview = null
-                                discoveryError = "Invalid context metadata or prompt arguments."
+                                discoveryError = "Invalid or unsupported context metadata or arguments."
                             }
                         }) { Text("Review context request") }
                     }

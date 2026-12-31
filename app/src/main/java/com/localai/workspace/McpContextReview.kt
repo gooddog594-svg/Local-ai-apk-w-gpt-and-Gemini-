@@ -8,6 +8,7 @@ internal data class McpContextReview private constructor(
     val endpoint: String,
     val kind: String,
     val identity: String,
+    val catalogIdentity: String,
     val metadataJson: String,
     val requestJson: String
 ) {
@@ -20,6 +21,11 @@ internal data class McpContextReview private constructor(
             when (kind) {
                 "resources" -> {
                     identity = metadata.get("uri") as String
+                    request = McpProtocol.readResource(40, identity)
+                }
+                "resourceTemplates" -> {
+                    val template = metadata.get("uriTemplate") as String
+                    identity = McpResourceTemplate.expand(template, arguments)
                     request = McpProtocol.readResource(40, identity)
                 }
                 "prompts" -> {
@@ -46,7 +52,8 @@ internal data class McpContextReview private constructor(
                 }
                 else -> error("Unsupported context catalog")
             }
-            return McpContextReview(endpoint, kind, identity, metadataJson, request.toString())
+            val catalogIdentity = if (kind == "resourceTemplates") metadata.getString("uriTemplate") else identity
+            return McpContextReview(endpoint, kind, identity, catalogIdentity, metadataJson, request.toString())
         }
     }
 
@@ -56,9 +63,13 @@ internal data class McpContextReview private constructor(
     fun checkCatalog(catalog: JSONObject) {
         require(!catalog.has("nextCursor")) { "Complete catalog required" }
         val entries = catalog.getJSONArray(kind)
-        val field = if (kind == "resources") "uri" else "name"
+        val field = when (kind) {
+            "resources" -> "uri"
+            "resourceTemplates" -> "uriTemplate"
+            else -> "name"
+        }
         val matches = (0 until entries.length()).map { entries.getJSONObject(it) }
-            .filter { it.optString(field) == identity }
+            .filter { it.optString(field) == catalogIdentity }
         require(matches.size == 1 && matches.single().toString() == metadataJson) { "Catalog item changed; review again" }
     }
 }

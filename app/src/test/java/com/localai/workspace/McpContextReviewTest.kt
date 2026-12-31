@@ -76,4 +76,49 @@ class McpContextReviewTest {
         assertTrue(runCatching { review.checkCatalog(JSONObject().put("resources", JSONArray().put(resource()).put(resource()))) }.isFailure)
         assertTrue(runCatching { review.checkCatalog(JSONObject().put("resources", JSONArray().put(resource())).put("nextCursor", "more")) }.isFailure)
     }
+
+    private fun template() = JSONObject().put("name", "Document").put("uriTemplate", "test://example/docs/{id}")
+
+    @Test fun templateExpansionRequiresExactSafeSegments() {
+        val template = "test://example/docs/{id}/{id}"
+        assertEquals("test://example/docs/read-me/read-me", McpResourceTemplate.expand(template, """{"id":"read-me"}"""))
+        for (args in listOf("{}", """{"id":4}""", """{"id":".."}""", """{"id":"a/b"}""",
+            """{"id":"%2F"}""", """{"id":"a?b"}""", """{"id":"x","extra":"y"}""", """{"id":"x"} trailing""")) {
+            assertTrue(args, runCatching { McpResourceTemplate.expand(template, args) }.isFailure)
+        }
+        for (unsupported in listOf("test://{id}/docs", "test://example/docs/{+id}", "test://example/{id}?x=x",
+            "test://example/doc-{id}", "test://example/{id}#fragment")) {
+            assertTrue(unsupported, runCatching { McpResourceTemplate.expand(unsupported, """{"id":"x"}""") }.isFailure)
+        }
+    }
+
+    @Test fun templateReviewRelistsThenReadsOnlyExpandedUri() {
+        val methods = mutableListOf<String>()
+        val review = McpContextReview.prepare(endpoint, "resourceTemplates", template(), """{"id":"read-me"}""")
+        val client = McpDiscovery(endpoint, testExchange = { request, _ ->
+            val method = request.getString("method")
+            methods.add(method)
+            when (method) {
+                "initialize" -> reply(request, JSONObject().put("protocolVersion", "2025-03-26")
+                    .put("capabilities", JSONObject().put("resources", JSONObject())))
+                "notifications/initialized" -> ""
+                "resources/templates/list" -> reply(request, JSONObject().put("resourceTemplates", JSONArray().put(template())))
+                "resources/read" -> {
+                    assertEquals("test://example/docs/read-me", request.getJSONObject("params").getString("uri"))
+                    reply(request, JSONObject().put("contents", JSONArray()
+                        .put(JSONObject().put("uri", review.identity).put("text", "selected"))
+                        .put(JSONObject().put("uri", "test://example/docs/other").put("text", "unexpected"))))
+                }
+                else -> error("Unexpected method")
+            }
+        })
+        val output = client.fetchReviewedContext(review)
+        assertEquals("selected", output.text.trim())
+        assertTrue(output.omitted)
+        assertEquals(listOf("initialize", "notifications/initialized", "resources/templates/list", "resources/read"), methods)
+        assertTrue(runCatching { review.checkCatalog(JSONObject().put("resourceTemplates",
+            JSONArray().put(template().put("description", "Changed")))) }.isFailure)
+        assertTrue(runCatching { review.checkCatalog(JSONObject().put("resourceTemplates",
+            JSONArray().put(template()).put(template()))) }.isFailure)
+    }
 }

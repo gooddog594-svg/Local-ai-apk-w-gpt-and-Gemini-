@@ -141,6 +141,10 @@ internal class McpDiscovery(
                     require(capabilities.optJSONObject("resources") != null)
                     listCatalog("resources", 11, McpProtocol::listResources)
                 }
+                "resourceTemplates" -> {
+                    require(capabilities.optJSONObject("resources") != null)
+                    listCatalog("resourceTemplates", 19, McpProtocol::listResourceTemplates)
+                }
                 "prompts" -> {
                     require(capabilities.optJSONObject("prompts") != null)
                     listCatalog("prompts", 27, McpProtocol::listPrompts)

@@ -226,3 +226,7 @@ A separate larger-model CPU workflow runs the production JNI host fixture agains
 In Actions, choose a completed job and Review check annotations. The app verifies job membership in the selected workflow run and reconstructs the check-run path on GitHub's fixed API origin. The first 30 supported annotations are available, with excerpts limited to 1,600 UTF-16 units. Choose up to three for an AI diagnosis draft. Raw details are omitted and no logs, comments, writes or reruns are triggered automatically.
 
 Get started now offers a persisted mode choice. Beginner mode provides contextual next steps for missing models, incompatible attachments, unavailable local execution and online configuration. It preserves the current chat and never changes provider automatically. Existing advanced GitHub, project and plugin controls remain accessible by switching mode.
+
+### Reviewed MCP resource templates
+
+Plugin Hub can now select a resource template, enter a JSON object of text variables, and review the expanded resource-read request. Only simple named variables occupying complete URI path segments are supported. Values are limited to bounded unreserved URI characters; dot and dot-dot values are refused. Before one approved read, the client relists the template catalog and rejects changed, duplicate or incomplete metadata. Returned text must match the concrete reviewed URI. Results remain untrusted and require a separate action to add to chat. Unsupported URI-template operators, arbitrary plugin runtimes and physical-device testing remain outstanding.
