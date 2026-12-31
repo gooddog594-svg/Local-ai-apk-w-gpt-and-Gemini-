@@ -1021,6 +1021,10 @@ class MainActivity: ComponentActivity() {
      ramGiB = memory.totalMem / 1073741824.0, availableGiB = liveBudget.availableBytes / 1073741824.0,
      localEnabled = BuildConfig.NATIVE_ENABLED, modelSelected = selectedModel != null,
      profile = memoryProfile.name.replace('_', ' '),
+     advanced = advancedWorkspace, onMode = { enabled ->
+      advancedWorkspace = enabled
+      prefs.edit().putBoolean("advanced_workspace", enabled).apply()
+     },
      onModels = { dismissSetup(); showModels = true },
      onOptions = { dismissSetup(); showMemoryOptions = true },
      onGitHub = { dismissSetup(); openGitHub() },
@@ -1269,6 +1273,32 @@ class MainActivity: ComponentActivity() {
        contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
        item {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+         if (!advancedWorkspace && !busy && !importing && !attachmentBusy) {
+          val configured = when (provider) {
+           "Gemini" -> !prefs.getString("model_GEMINI", "").isNullOrBlank()
+           "OpenAI" -> !prefs.getString("model_OPENAI", "").isNullOrBlank()
+           "Compatible" -> !prefs.getString("compatible_model", "").isNullOrBlank() &&
+            runCatching { CompatibleEndpoint.validate(prefs.getString("compatible_endpoint", "").orEmpty()) }.isSuccess
+           else -> true
+          }
+          val guidance = beginnerGuidance(provider, offlineOnly, BuildConfig.NATIVE_ENABLED,
+           selectedModel != null, localPause, selectedAttachment?.mimeType, configured)
+          if (guidance.action != BeginnerAction.NONE || messages.isEmpty() || localPause != null) {
+           Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+             Text(guidance.text)
+             if (guidance.action != BeginnerAction.NONE) TextButton(onClick = {
+              when (guidance.action) {
+               BeginnerAction.MODELS -> showModels = true
+               BeginnerAction.ROUTE -> showRouteAdvice = true
+               BeginnerAction.SETTINGS -> showChatControls = true
+               BeginnerAction.NONE -> Unit
+              }
+             }) { Text(guidance.action.label) }
+            }
+           }
+          }
+         }
          if (showChatControls) {
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
            TextButton(enabled = !busy && !importing && !attachmentBusy, onClick = { showMemoryOptions = true }) { Text("Options") }

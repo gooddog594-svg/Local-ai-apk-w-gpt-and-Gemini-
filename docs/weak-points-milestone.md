@@ -220,3 +220,9 @@ Completed local inference now reports the number of prepared messages removed by
 ### Larger-model regression workflow
 
 A separate larger-model CPU workflow runs the production JNI host fixture against Qwen2.5 0.5B and Qwen2.5 3B Q4_K_M. The 3B model is pinned to [the upstream revision](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/blob/cc1e68eea5f05f88f41a6de1fc73110178f23715/qwen2.5-3b-instruct-q4_k_m.gguf) and verified with the published SHA-256 digest before loading. The model is used for compatibility evaluation under its upstream terms and is not bundled, cached for distribution or uploaded as a build artifact. This workflow runs when native code/test inputs change or on demand. It does not establish Android RAM or temperature performance.
+
+### CI annotations and beginner guidance
+
+In Actions, choose a completed job and Review check annotations. The app verifies job membership in the selected workflow run and reconstructs the check-run path on GitHub's fixed API origin. The first 30 supported annotations are available, with excerpts limited to 1,600 UTF-16 units. Choose up to three for an AI diagnosis draft. Raw details are omitted and no logs, comments, writes or reruns are triggered automatically.
+
+Get started now offers a persisted mode choice. Beginner mode provides contextual next steps for missing models, incompatible attachments, unavailable local execution and online configuration. It preserves the current chat and never changes provider automatically. Existing advanced GitHub, project and plugin controls remain accessible by switching mode.

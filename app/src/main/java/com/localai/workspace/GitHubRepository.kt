@@ -357,6 +357,33 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
         }
     }
 
+    fun jobAnnotations(target: GitHubTarget, runId: Long, jobId: Long): List<GitHubAnnotation> {
+        require(runId > 0 && jobId > 0)
+        val job = JSONObject(transport.request("GET", "/repos/${target.repository}/actions/jobs/$jobId"))
+        check(job.getLong("id") == jobId && job.getLong("run_id") == runId) { "Job does not belong to this workflow run" }
+        // Rebuild paths using the validated repository. Never fetch the server-supplied URL directly.
+        val url = job.optString("check_run_url")
+        val prefix = "https://api.github.com/repos/${target.repository}/check-runs/"
+        check(url.startsWith(prefix, ignoreCase = true)) { "GitHub did not supply a matching check run" }
+        val checkId = url.substring(prefix.length).takeIf { it.matches(Regex("[0-9]{1,19}")) }?.toLongOrNull()
+        check(checkId != null && checkId > 0) { "Invalid check run ID" }
+        val array = JSONArray(transport.request("GET", "/repos/${target.repository}/check-runs/$checkId/annotations?per_page=30"))
+        return (0 until minOf(array.length(), 30)).mapNotNull { index ->
+            val item = array.getJSONObject(index)
+            val path = item.optString("path")
+            if (runCatching { validateGitHubPath(path) }.isFailure) return@mapNotNull null
+            val start = item.optInt("start_line")
+            val end = item.optInt("end_line")
+            if (start <= 0 || end < start) return@mapNotNull null
+            val level = item.optString("annotation_level")
+            if (level !in setOf("notice", "warning", "failure")) return@mapNotNull null
+            val message = item.opt("message") as? String ?: return@mapNotNull null
+            if (message.isBlank()) return@mapNotNull null
+            val limit = if (message.length > 1600 && message[1599].isHighSurrogate()) 1599 else 1600
+            GitHubAnnotation(path, start, end, level, message.take(limit), message.length > limit)
+        }
+    }
+
     /** Verify the selected run is still complete and failed/cancelled before requesting a retry. */
     fun retryWorkflow(target: GitHubTarget, runId: Long, cancelled: Boolean) {
         require(runId > 0)

@@ -82,6 +82,7 @@ internal fun GitHubPanel(
     var selectedPrFile by remember { mutableStateOf<GitHubPrFile?>(null) }
     var selectedRun by remember { mutableStateOf<GitHubRunInfo?>(null) }
     var artifacts by remember { mutableStateOf<RunArtifacts?>(null) }
+    var annotationReview by remember { mutableStateOf<GitHubAnnotationReview?>(null) }
     var jobs by remember { mutableStateOf<List<GitHubJobInfo>?>(null) }
     var watchJob by remember { mutableStateOf<Job?>(null) }
     var catalogTarget by remember { mutableStateOf<GitHubTarget?>(null) }
@@ -97,7 +98,7 @@ internal fun GitHubPanel(
     val dirty = if (savedChange != null) editor != savedChange.replacement else hasChanges
     val target = runCatching { GitHubTarget(repository.trim(), branch.trim()) }.getOrNull()
     fun api(credential: String) = GitHubRepository(GitHubHttpsTransport(credential.trim().takeIf { it.isNotEmpty() }, networkAllowed, remoteWritesAllowed))
-    fun reset() { discussion = null; commitReview = null; catalogTarget = null; releaseList = null; issueList = null; file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; selectedPrFile = null }
+    fun reset() { annotationReview = null; discussion = null; commitReview = null; catalogTarget = null; releaseList = null; issueList = null; file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; selectedPrFile = null }
     fun openWeb(url: String) {
         if (!networkAllowed) { status = "Offline-only mode blocks opening network links"; return }
         try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -731,6 +732,12 @@ internal fun GitHubPanel(
                         }
                     }
                 }
+                annotationReview?.let { review ->
+                    GitHubAnnotationDialog(review, { annotationReview = null }) { draft ->
+                        annotationReview = null
+                        onPrepareDiagnosis(draft)
+                    }
+                }
                 selectedRun?.let { run ->
                     activityTarget?.let { selected ->
                         Text(run.name + " · " + (run.conclusion ?: run.status), style = MaterialTheme.typography.titleSmall)
@@ -792,6 +799,13 @@ internal fun GitHubPanel(
                                     TextButton(onClick = { openWeb("https://github.com/${selected.repository}/actions/runs/${run.id}/job/${job.id}") }) {
                                         Text("${job.name} · ${job.conclusion ?: job.status}")
                                     }
+                                    TextButton(enabled = networkAllowed && !busy && !dirty && job.status == "completed", onClick = {
+                                        val credential = token
+                                        request {
+                                            val notes = withContext(Dispatchers.IO) { api(credential).jobAnnotations(selected, run.id, job.id) }
+                                            annotationReview = GitHubAnnotationReview(selected, run, job, notes)
+                                        }
+                                    }) { Text("Review check annotations") }
                                     job.steps.forEach { step ->
                                         Text("  ${step.name} · ${step.conclusion ?: step.status}", style = MaterialTheme.typography.bodySmall)
                                     }
@@ -1102,4 +1116,28 @@ private fun IssueDiscussionDialog(thread: GitHubIssueDiscussion, close: () -> Un
             Text("Draft fix plan (${ids.size})")
         } },
         dismissButton = { TextButton(onClick = close) { Text("Close") } })
+}
+
+@Composable
+private fun GitHubAnnotationDialog(review: GitHubAnnotationReview, close: () -> Unit, prepare: (String) -> Unit) {
+    var chosen by remember(review) { mutableStateOf(emptySet<Int>()) }
+    AlertDialog(onDismissRequest = close, title = { Text("Check annotations") }, text = {
+        Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+            Text(review.job.name)
+            Text("First 30 annotations. Choose up to three excerpts. Check for secrets or private code before sending to AI.")
+            if (review.annotations.isEmpty()) Text("No supported annotations returned. View the job on GitHub for logs.")
+            review.annotations.forEachIndexed { index, note ->
+                Row {
+                    Checkbox(checked = index in chosen, enabled = chosen.size < 3 || index in chosen,
+                        onCheckedChange = { checked -> chosen = if (checked) chosen + index else chosen - index })
+                    Text("${note.level} · ${note.path}:${note.start}–${note.end}",
+                        color = if (note.level == "failure") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                }
+                Text(note.excerpt, style = MaterialTheme.typography.bodySmall)
+                if (note.shortened) Text("Shortened excerpt", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }, confirmButton = {
+        TextButton(enabled = chosen.isNotEmpty(), onClick = { prepare(review.draft(chosen)) }) { Text("Draft diagnosis") }
+    }, dismissButton = { TextButton(onClick = close) { Text("Close") } })
 }
