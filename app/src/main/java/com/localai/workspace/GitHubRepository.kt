@@ -286,6 +286,20 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
         }
     }
 
+    fun issueComments(target: GitHubTarget, number: Int): List<GitHubIssueComment> {
+        require(number > 0)
+        val array = JSONArray(transport.request("GET", "/repos/${target.repository}/issues/$number/comments?per_page=30"))
+        return (0 until minOf(array.length(), 30)).mapNotNull { i ->
+            val item = array.getJSONObject(i)
+            val id = item.getLong("id")
+            val body = item.opt("body") as? String ?: return@mapNotNull null
+            if (id <= 0 || body.isBlank()) return@mapNotNull null
+            val author = item.optJSONObject("user")?.optString("login")?.take(80).orEmpty().ifBlank { "unknown" }
+            val end = if (body.length > 2000 && body[1999].isHighSurrogate()) 1999 else 2000
+            GitHubIssueComment(id, author, body.take(end), body.length > end)
+        }
+    }
+
     fun openIssues(target: GitHubTarget): List<GitHubIssueInfo> {
         val array = JSONArray(transport.request("GET", "/repos/${target.repository}/issues?state=open&per_page=30"))
         return (0 until minOf(array.length(), 30)).mapNotNull { index ->

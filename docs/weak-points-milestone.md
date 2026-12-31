@@ -195,3 +195,8 @@ The offline CPU retry button unloads the resident model and uses a temporary CPU
 Commit history supports in-app inspection of up to 30 paths for an exact commit SHA. A selected text patch can be added to a chat draft. Check the excerpt for private information before sending. Browser links remain available for complete diffs.
 
 Plugin Hub imports and exports UTF-8 recipe JSON through the Android document picker. Import previews the name and ordered operations before replacing the draft. Saving and running require separate actions. Export contains the recipe definition only. The Android crash summary tool extracts up to six JVM exception types and three frames per type from pasted text. Identifiers and filenames can still be sensitive.
+
+### Installed model routing and issue discussions
+
+- Recommend a route retains a resident or eligible selected local model. If neither is available, it offers a compatible installed alternative using the current preference. Choosing it updates the selection without sending a message. Local model inspection informs estimates for the current library session, including training context and split-file warnings. Uninspected files still use size estimates.
+- Open issues → Review comments loads up to 30 comments. Select one to three excerpts (up to 2,000 UTF-16 units each) to append a fix-plan request to the chat draft with the issue title and description excerpt. No comments are posted. Review private data before sending.

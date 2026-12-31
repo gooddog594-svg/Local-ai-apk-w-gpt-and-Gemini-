@@ -319,6 +319,7 @@ class MainActivity: ComponentActivity() {
     var removeModel by remember { mutableStateOf<java.io.File?>(null) }
     var renameModel by remember { mutableStateOf<java.io.File?>(null) }
     var aliasDraft by remember { mutableStateOf("") }
+    val inspectedModels = remember(models) { mutableStateMapOf<String, GgufInspection>() }
     var modelDetails by remember { mutableStateOf<Pair<java.io.File, GgufInspection>?>(null) }
     var memoryProfile by remember { mutableStateOf(LocalMemoryProfile.fromSaved(prefs.getString("local_memory_profile", null))) }
     var allowVulkan by remember { mutableStateOf(prefs.getBoolean("experimental_vulkan", false)) }
@@ -742,13 +743,19 @@ class MainActivity: ComponentActivity() {
        finally { importing = false }
       }
      }) { Text("Clear partial downloads") } }, dismissButton = { TextButton(onClick = { confirmClearDownloads = false }) { Text("Cancel") } })
-    if (showModels) {
-     val modelCandidates = remember(models, liveBudget, memoryProfile, residentPath) {
+    var showRouteAdvice by remember { mutableStateOf(false) }
+    val modelCandidates = if (showModels || showRouteAdvice) {
+     remember(models, liveBudget, memoryProfile, residentPath, inspectedModels.toMap()) {
       models.map { model ->
        val bytes = model.length()
-       ModelCandidate(model.name, bytes, LocalModelPlanner.choose(bytes.coerceAtLeast(1L), liveBudget, Runtime.getRuntime().availableProcessors(), memoryProfile)?.contextTokens, residentPath == model.absolutePath)
+       val planned = LocalModelPlanner.choose(bytes.coerceAtLeast(1L), liveBudget, Runtime.getRuntime().availableProcessors(), memoryProfile)
+       val metadata = inspectedModels[model.name]
+       val tokens = if (metadata == null) planned?.contextTokens else metadata.suggestedContext(planned?.contextTokens)
+       ModelCandidate(model.name, bytes, tokens, residentPath == model.absolutePath)
       }
      }
+    } else emptyList()
+    if (showModels) {
      val advice = ModelAdvisor.recommend(modelCandidates, modelPreference)
      AlertDialog(onDismissRequest = { showModels = false },
       title = { Text("Local models · ${models.size}") },
@@ -790,12 +797,17 @@ class MainActivity: ComponentActivity() {
         items(models.sortedWith(compareByDescending<java.io.File> { it.name in favoriteModels }.thenBy { modelLabel(it.name).lowercase() })) { model ->
          val size = model.length()
          val budget = liveBudget
-         val plan = LocalModelPlanner.choose(size.coerceAtLeast(1L), budget, Runtime.getRuntime().availableProcessors(), memoryProfile)
+         val inspected = inspectedModels[model.name]
+         val plan = LocalModelPlanner.choose(size.coerceAtLeast(1L), budget, Runtime.getRuntime().availableProcessors(), memoryProfile)?.let { estimate ->
+          if (inspected == null) estimate else inspected.suggestedContext(estimate.contextTokens)?.let { tokens ->
+           estimate.copy(contextTokens = tokens, maxOutputTokens = minOf(estimate.maxOutputTokens, tokens / 2))
+          }
+         }
          val loaded = residentPath == model.absolutePath
          Column {
           Text(modelLabel(model.name) + if (advice?.candidate?.name == model.name) " · Recommended" else "")
           Text("%.2f GiB · %s".format(size / 1073741824.0,
-           if (loaded) "Loaded in memory" else if (plan != null) "Estimated to fit" else "Insufficient available RAM"))
+           if (loaded) "Loaded in memory" else if ((inspected?.parts ?: 1) > 1) "Split GGUF requires all parts" else if (plan != null) "Estimated to fit" else "No suitable context estimated"))
           if (plan != null) Text("Conservative pre-load estimate: ${plan.contextTokens} tokens · ${plan.threads} CPU threads", style = MaterialTheme.typography.bodySmall)
           if (!loaded && size > 0) {
            val gap = LocalResourcePolicy.minimumShortfall(size, budget)
@@ -831,7 +843,11 @@ class MainActivity: ComponentActivity() {
             showModels = false
             importing = true
             scope.launch {
-             try { modelDetails = model to withContext(Dispatchers.IO) { library.inspectMetadata(model) } }
+             try {
+              val result = withContext(Dispatchers.IO) { library.inspectMetadata(model) }
+              inspectedModels[model.name] = result
+              modelDetails = model to result
+             }
              catch (e: CancellationException) { throw e }
              catch (_: Exception) { status = "Could not inspect GGUF header" }
              finally { importing = false }
@@ -1069,30 +1085,39 @@ class MainActivity: ComponentActivity() {
       }
      },
      confirmButton = { TextButton(enabled = !busy, onClick = { showMemoryOptions = false }) { Text("Close") } })
-    var showRouteAdvice by remember { mutableStateOf(false) }
     if (showRouteAdvice) {
-     val localReady = BuildConfig.NATIVE_ENABLED && selectedModel != null && localPause == null &&
-      (modelResident || LocalModelPlanner.choose(selectedModel.length().coerceAtLeast(1L), liveBudget, Runtime.getRuntime().availableProcessors(), memoryProfile) != null)
+     val choice = RequestRouteAdvisor.localChoice(modelCandidates, selectedModelName, modelPreference,
+      BuildConfig.NATIVE_ENABLED, localPause != null, selectedAttachment?.mimeType)
+     val localReady = choice != null
      val configured = buildSet {
       if (!prefs.getString("model_GEMINI", "").isNullOrBlank()) add("Gemini")
       if (!prefs.getString("model_OPENAI", "").isNullOrBlank()) add("OpenAI")
       if (!prefs.getString("compatible_model", "").isNullOrBlank() &&
        runCatching { CompatibleEndpoint.validate(prefs.getString("compatible_endpoint", "").orEmpty()) }.isSuccess) add("Compatible")
      }
-     val candidates = RequestRouteAdvisor.evaluate(offlineOnly, localReady, modelResident, selectedAttachment?.mimeType, configured)
+     val candidates = RequestRouteAdvisor.evaluate(offlineOnly, localReady, choice?.resident == true, selectedAttachment?.mimeType, configured)
      val suggested = RequestRouteAdvisor.recommend(candidates, provider)
      AlertDialog(onDismissRequest = { showRouteAdvice = false }, title = { Text("Request routing") },
       text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
        Text("Capability advice only. Selecting a route never sends a message, changes your memory profile, or unloads a resident model. Online authentication and server capability are checked when you send.")
        candidates.forEach { candidate ->
         Text(candidate.provider + if (candidate == suggested) " · Suggested" else "", style = MaterialTheme.typography.titleSmall)
+        if (candidate.provider == "Local" && choice != null) {
+         Text(modelLabel(choice.name) + if (choice.name != selectedModelName) " · Alternative model" else " · Selected model")
+         if (!choice.resident) Text("Estimated context: ${choice.estimatedContext} tokens. Inspect the GGUF in Local models for metadata limits.")
+        }
         Text(if (candidate.provider == "Local" && localPause != null) localPause else candidate.reason, style = MaterialTheme.typography.bodySmall)
         TextButton(enabled = candidate.eligible && !busy && !importing && !attachmentBusy, onClick = {
+         val settings = prefs.edit()
+         if (candidate.provider == "Local" && choice != null) {
+          selectedModelName = choice.name
+          settings.putString("local_model", choice.name)
+         }
          provider = candidate.provider
-         prefs.edit().putString("provider", provider).apply()
+         settings.putString("provider", provider).apply()
          showRouteAdvice = false
          status = "Route selected; review and send manually."
-        }) { Text("Select ${candidate.provider}") }
+        }) { Text(if (candidate.provider == "Local" && choice != null) "Use ${modelLabel(choice.name)} offline" else "Select ${candidate.provider}") }
        }
       } },
       confirmButton = { TextButton(onClick = { showRouteAdvice = false }) { Text("Close") } })

@@ -33,6 +33,17 @@ internal object RequestRouteAdvisor {
         return listOf(local) + online
     }
 
+    /** Keep an eligible selection. Otherwise offer an explicit local switch without unloading weights. */
+    fun localChoice(models: List<ModelCandidate>, selected: String?, preference: ModelPreference,
+                    native: Boolean, paused: Boolean, mime: String?): ModelCandidate? {
+        if (!native || paused || !acceptsAttachment("Local", mime)) return null
+        val resident = models.firstOrNull { it.resident && it.bytes > 0 }
+        if (resident != null) return resident
+        val usable = models.filter { it.bytes > 0 && (it.estimatedContext ?: 0) >= 256 }
+        return usable.firstOrNull { it.name == selected }
+            ?: ModelAdvisor.recommend(usable, preference)?.candidate
+    }
+
     /** Suggest offline when available; otherwise preserve explicit current eligible provider. */
     fun recommend(candidates: List<RouteCandidate>, current: String): RouteCandidate? =
         candidates.firstOrNull { it.provider == "Local" && it.eligible }
