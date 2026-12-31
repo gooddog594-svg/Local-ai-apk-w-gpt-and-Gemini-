@@ -172,7 +172,7 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
                 OfflineTool.ANDROID_CRASH -> "Paste an Android JVM stack trace"
                 OfflineTool.JSON_STRUCTURE -> "JSON object or array"
                 OfflineTool.PATH_INVENTORY -> "Relative file paths, one per line"
-                OfflineTool.CSV_ROWS -> "Comma-separated rows"
+                OfflineTool.CSV_ROWS, OfflineTool.CSV_PROFILE -> "Comma-separated rows"
                 OfflineTool.MARKDOWN_OUTLINE -> "Markdown with # headings"
                 OfflineTool.ACTIONS_LOG -> "Actions log excerpt with annotations"
                 OfflineTool.PATCH_STATS -> "Git patch with @@ headers"

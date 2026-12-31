@@ -14,7 +14,7 @@ internal enum class OfflineTool(val label: String, val category: OfflineToolCate
     SHA256("SHA-256 text digest", OfflineToolCategory.INTEGRITY), UNIQUE_LINES("Unique sorted lines", OfflineToolCategory.TEXT), URI_INSPECT("URI inspection (no request)", OfflineToolCategory.NETWORK),
     JSON_KEYS("JSON top-level keys", OfflineToolCategory.DATA),
     ACTIONS_LOG("GitHub Actions annotation counts", OfflineToolCategory.DEVELOPMENT), PATCH_STATS("Unified diff line counts", OfflineToolCategory.DEVELOPMENT),
-    CSV_ROWS("CSV to JSON rows", OfflineToolCategory.DATA), MARKDOWN_OUTLINE("Markdown heading outline", OfflineToolCategory.TEXT),
+    CSV_PROFILE("CSV column profile", OfflineToolCategory.DATA), CSV_ROWS("CSV to JSON rows", OfflineToolCategory.DATA), MARKDOWN_OUTLINE("Markdown heading outline", OfflineToolCategory.TEXT),
     ANDROID_CRASH("Android crash summary", OfflineToolCategory.DEVELOPMENT),
     JSON_STRUCTURE("JSON structure summary", OfflineToolCategory.DATA),
     PATH_INVENTORY("Pasted project path inventory", OfflineToolCategory.DEVELOPMENT)
@@ -29,6 +29,7 @@ internal object OfflineTools {
             OfflineTool.JSON_STRUCTURE -> OfflineStructure.jsonSummary(formatJson(input))
             OfflineTool.PATH_INVENTORY -> OfflineStructure.pathSummary(input)
             OfflineTool.ANDROID_CRASH -> AndroidCrashSummary.fromLog(input)
+            OfflineTool.CSV_PROFILE -> OfflineDocuments.csvProfile(input)
             OfflineTool.CSV_ROWS -> OfflineDocuments.csvRows(input)
             OfflineTool.MARKDOWN_OUTLINE -> OfflineDocuments.outline(input)
             OfflineTool.ACTIONS_LOG -> actionsCounts(input)

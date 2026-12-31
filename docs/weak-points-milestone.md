@@ -244,3 +244,9 @@ Plugin Hub accepts an optional MCP server configuration manifest with only NETWO
 ### Local online chat attempt budget
 
 Options now offers an optional daily request-attempt limit from 0 (unlimited, preserving existing behavior) to 1,000. The shared counter covers Gemini, OpenAI and compatible chat requests, including retries, and is persisted before invoking a provider. Failed or cancelled attempts after reservation are not refunded, and moving the device clock backwards does not reset a used day. The counter resets on a later UTC day. Confirming a cloud request displays the budget; local chat, GitHub and MCP are unaffected. This is not a currency spending limit, provider quota or billing guarantee. Actual token/cost reporting and eligible live-provider tests remain outstanding.
+
+### Multi-file pull request review and offline spreadsheet profile
+
+Pull request review can explicitly select up to three distinct text patches from the loaded snapshot, with 3,000 UTF-16 units per excerpt and a clear truncation marker. The local chat draft includes the exact head SHA and only selected paths. The check-run snapshot can also prepare a separate diagnosis draft containing up to 12 non-success/non-skipped check states, including pending checks without claiming they failed. Neither action sends data, reruns CI, changes files or posts to GitHub.
+
+Plugin Hub's built-in CSV column profile uses the same bounded quoted-field parser as CSV conversion. It counts rows, ragged widths, finite decimal numbers, text, blank and missing cells without echoing cell values or assuming a header. It can be used in an offline declarative recipe; it neither executes spreadsheet formulas nor opens external files. Full spreadsheet workbook parsing remains pending.

@@ -722,6 +722,11 @@ internal fun GitHubPanel(
                                     style = MaterialTheme.typography.bodySmall) }
                             }
                             if (checks.incomplete) Text("More checks are available on GitHub.")
+                            if (checks.items.any { it.conclusion != "success" && it.conclusion != "skipped" }) {
+                                TextButton(enabled = !busy, onClick = {
+                                    onPrepareDiagnosis(prCheckDiagnosisDraft(selected, details, checks))
+                                }) { Text("Draft AI diagnosis of check states") }
+                            }
                             Text("Snapshot only. Required checks, legacy statuses and branch rules may differ. Refresh before making decisions.",
                                 style = MaterialTheme.typography.bodySmall)
                         }
@@ -730,12 +735,26 @@ internal fun GitHubPanel(
                             details.state == "open" && !details.draft && details.mergeable == true && details.base == selected.branch,
                             onClick = { confirmMerge = true }) { Text("Merge pull request") }
                         prFiles?.let { items ->
+                            var reviewPaths by remember(details.headSha, items) { mutableStateOf(emptySet<String>()) }
                             Text("Changed files · showing ${items.size} of ${details.changedFiles}", style = MaterialTheme.typography.labelLarge)
-                            Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState())) {
+                            Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
                                 items.forEach { item ->
-                                    TextButton(onClick = { selectedPrFile = item }) { Text("${item.path} · +${item.added} −${item.removed}") }
+                                    Row {
+                                        Checkbox(checked = item.path in reviewPaths,
+                                            enabled = !busy && !item.patch.isNullOrBlank() &&
+                                                (item.path in reviewPaths || reviewPaths.size < 3) && items.count { it.path == item.path } == 1,
+                                            onCheckedChange = { checked ->
+                                                reviewPaths = if (checked) reviewPaths + item.path else reviewPaths - item.path
+                                            })
+                                        TextButton(onClick = { selectedPrFile = item }) { Text("${item.path} · +${item.added} −${item.removed}") }
+                                    }
                                 }
                             }
+                            Text("Select up to three text patches for a combined review (3,000 characters each). Review private code before sending.",
+                                style = MaterialTheme.typography.bodySmall)
+                            TextButton(enabled = !busy && reviewPaths.isNotEmpty(), onClick = {
+                                onPrepareDiagnosis(multiFilePrReviewDraft(selected, details, items, reviewPaths))
+                            }) { Text("Draft combined AI review (${reviewPaths.size}/3)") }
                         }
                         selectedPrFile?.let { item ->
                             if (!item.patch.isNullOrBlank()) {
