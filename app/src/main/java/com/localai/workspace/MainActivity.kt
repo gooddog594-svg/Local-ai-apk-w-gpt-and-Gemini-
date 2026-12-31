@@ -214,6 +214,7 @@ class MainActivity: ComponentActivity() {
     var sendJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var confirmOnline by remember { mutableStateOf(false) }
     var retryOnline by remember { mutableStateOf(false) }
+    var onlineLatestOnly by remember { mutableStateOf(false) }
     val keyStore = remember { ApiKeyStore(applicationContext) }
     var settings by remember { mutableStateOf(false) }
     var confirmRemoveKey by remember { mutableStateOf(false) }
@@ -1168,7 +1169,7 @@ class MainActivity: ComponentActivity() {
     LaunchedEffect(messages.size, keyboardVisible) {
      if (messages.isNotEmpty()) chatListState.scrollToItem(messages.size) // header is item 0
     }
-      fun send(retryLast: Boolean = false, singleTurn: Boolean = false, cpuRetry: Boolean = false) {
+      fun send(retryLast: Boolean = false, singleTurn: Boolean = false, cpuRetry: Boolean = false, cloudLatestOnly: Boolean = false) {
        if (busy || importing || attachmentBusy) return
        val body = if (retryLast) lastUnansweredMessage(messages) ?: return else draft
        val source = provider
@@ -1223,7 +1224,7 @@ class MainActivity: ComponentActivity() {
          if (dropped > 0) " · $dropped earlier prepared messages omitted" else ""
        } else {
         // Bound the online history allocation as well as the native history.
-        val history = messages.takeLast(256).map { (text, origin) ->
+        val history = cloudChatWindow(messages, cloudLatestOnly).map { (text, origin) ->
          InferenceMessage(if (origin.startsWith("AI:")) InferenceMessage.Role.ASSISTANT else InferenceMessage.Role.USER, text)
         }
         status = "Waiting for $source…"
@@ -1257,8 +1258,27 @@ class MainActivity: ComponentActivity() {
         status = if (reconciled.isFailure) "Request failed; saved response needs recovery before retrying." else "Request failed: ${e.message}. Any completed saved reply is retained."
        } finally { residentPath = residentSession.loadedPath; busy = false } } }
     if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") },
-     text = { Text(if (provider == "Compatible") "Send up to the last 256 text messages to ${prefs.getString("compatible_endpoint", "").orEmpty()}. This is a remote server; retrying may repeat a previously processed request." else if (retryOnline) "Retry the last saved unanswered message with $provider. The latest 256 messages and any selected attachment will be sent. An earlier attempt may already have been processed; API charges may apply again." else "Up to the latest 256 chat messages, including your new message, and any selected attachment will be sent to $provider. API charges may apply.") },
-     confirmButton = { TextButton(onClick = { confirmOnline = false; send(retryOnline); retryOnline = false }) { Text(if (retryOnline) "Retry" else "Send") } },
+     text = {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+       val target = if (provider == "Compatible") prefs.getString("compatible_endpoint", "").orEmpty() else provider
+       Text("Remote destination: $target")
+       if (retryOnline) Text("Retrying may repeat a previously processed request.")
+       if (provider != "Compatible") Text("API charges may apply.")
+       Row(verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = !onlineLatestOnly, onClick = { onlineLatestOnly = false })
+        Text("Recent conversation (up to 256 messages)")
+       }
+       Row(verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = onlineLatestOnly, onClick = { onlineLatestOnly = true })
+        Text("Latest user message only")
+       }
+       Text(if (onlineLatestOnly) "Earlier messages stay on your device and are excluded from this request."
+            else "Recent saved messages, including local AI replies, will be included.")
+       Text("Attachment: " + (selectedAttachment?.displayName ?: "None"))
+       Text("Your saved conversation is unchanged by this choice.", style = MaterialTheme.typography.bodySmall)
+      }
+     },
+     confirmButton = { TextButton(onClick = { confirmOnline = false; send(retryOnline, cloudLatestOnly = onlineLatestOnly); retryOnline = false }) { Text(if (retryOnline) "Retry" else "Send") } },
      dismissButton = { TextButton(onClick = { confirmOnline = false }) { Text("Cancel") } })
     Surface(Modifier.fillMaxSize()) {
      Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 12.dp),
@@ -1456,7 +1476,7 @@ class MainActivity: ComponentActivity() {
       if (provider == "Local" && localPause != null) Text(localPause, color = MaterialTheme.colorScheme.error)
       val canRetrySaved = attachmentSupported && lastUnansweredMessage(messages) != null && !attachmentBusy && !busy && !importing &&
        (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && localPause == null))
-      if (canRetrySaved) TextButton(onClick = { if (provider == "Local") send(true) else { retryOnline = true; confirmOnline = true } }) {
+      if (canRetrySaved) TextButton(onClick = { if (provider == "Local") send(true) else { retryOnline = true; onlineLatestOnly = false; confirmOnline = true } }) {
        Text("Retry last unanswered message with $provider")
       }
       if (canRetrySaved && provider == "Local" && messages.size > 1) {
@@ -1485,7 +1505,7 @@ class MainActivity: ComponentActivity() {
        if (busy && sendJob?.isActive == true) {
         TextButton(onClick = { sendJob?.cancel() }) { Text("Stop") }
        } else {
-        Button(enabled = canSend, onClick = { if (provider == "Local") send() else { retryOnline = false; confirmOnline = true } }) { Text("Send") }
+        Button(enabled = canSend, onClick = { if (provider == "Local") send() else { retryOnline = false; onlineLatestOnly = false; confirmOnline = true } }) { Text("Send") }
        }
       }
       copyProgress?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
