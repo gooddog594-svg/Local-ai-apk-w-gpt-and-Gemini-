@@ -29,12 +29,15 @@ class LocalSmokeRunner : Instrumentation() {
             }
             ChatStore(targetContext, name).use { store ->
                 check(store.load() == listOf("Question" to "Local"))
-                store.stageResponse(store.requestAnchor(), "Completed answer", "AI:Local")
+                val anchor = store.requestAnchor()
+                store.recordAttempt(anchor, RequestAttempt("Local", "test.gguf", RecoveryContext.RECENT, false))
+                store.stageResponse(anchor, "Completed answer", "AI:Local")
                 // Simulate a process interruption before the final append.
             }
             ChatStore(targetContext, name).use { store ->
                 check(store.recoverResponse())
                 check(!store.recoverResponse())
+                check(store.interruptedAttempt() == null)
                 check(store.load() == listOf("Question" to "Local", "Completed answer" to "AI:Local"))
                 store.save("Next", "Local")
                 val anchor = store.requestAnchor()
@@ -48,6 +51,46 @@ class LocalSmokeRunner : Instrumentation() {
                 check(store.load().none { it.first == "Replacement" || it.first == "Different message" })
                 store.save("After recovery", "Local")
                 check(store.load().last() == ("After recovery" to "Local"))
+            }
+        } finally { targetContext.deleteDatabase(name) }
+    }
+    private fun testRequestRecovery() {
+        val name = "request-smoke-" + java.util.UUID.randomUUID() + ".db"
+        val attempt = RequestAttempt("Gemini", "test-model", RecoveryContext.LATEST_ONLY, true)
+        try {
+            // Version 2 already stored completed responses; verify additive migration.
+            targetContext.openOrCreateDatabase(name, 0, null).use { db ->
+                db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY, body TEXT NOT NULL, provider TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE response_checkpoint(slot INTEGER PRIMARY KEY CHECK(slot=1), user_id INTEGER NOT NULL, body TEXT NOT NULL, provider TEXT NOT NULL)")
+                db.execSQL("INSERT INTO messages(body,provider) VALUES('Question','Gemini')")
+                db.version = 2
+            }
+            var oldAnchor = 0L
+            ChatStore(targetContext, name).use { store ->
+                check(store.interruptedAttempt() == null)
+                oldAnchor = store.requestAnchor()
+                store.recordAttempt(oldAnchor, attempt)
+                check(store.interruptedAttempt() == attempt)
+            }
+            ChatStore(targetContext, name).use { store ->
+                check(store.load() == listOf("Question" to "Gemini"))
+                check(store.interruptedAttempt() == attempt)
+                check(!store.recoverResponse())
+                val retry = RequestAttempt("Local", "model.gguf", RecoveryContext.CPU_SINGLE, false)
+                store.recordAttempt(oldAnchor, retry)
+                check(store.interruptedAttempt() == retry)
+                store.save("New question", "Local")
+                check(store.interruptedAttempt() == null)
+                check(runCatching { store.recordAttempt(oldAnchor, attempt) }.isFailure)
+                store.recordAttempt(store.requestAnchor(), retry)
+                store.restoreBackup(store.load() + ("Imported message" to "Local"))
+                check(store.interruptedAttempt() == null)
+                store.recordAttempt(store.requestAnchor(), retry)
+                store.stageResponse(store.requestAnchor(), "Reply", "AI:Local")
+                check(store.interruptedAttempt() == null)
+                check(store.recoverResponse())
+                check(store.interruptedAttempt() == null)
+                check(store.load().last() == ("Reply" to "AI:Local"))
             }
         } finally { targetContext.deleteDatabase(name) }
     }
@@ -102,10 +145,11 @@ class LocalSmokeRunner : Instrumentation() {
         val result = Bundle()
         try {
             testResponseRecovery()
+            testRequestRecovery()
             testProjectRollback()
             testWorkspaceBackup()
             if (recoveryOnly) {
-                result.putString("stream", "SQLite migration, response recovery, project edit rollback and encrypted workspace restore smoke tests passed.\n")
+                result.putString("stream", "SQLite migration, request and response recovery, project edit rollback and encrypted workspace restore smoke tests passed.\n")
                 finish(Activity.RESULT_OK, result)
                 return
             }

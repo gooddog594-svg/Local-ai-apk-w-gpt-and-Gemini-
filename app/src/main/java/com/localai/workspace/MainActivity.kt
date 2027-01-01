@@ -32,17 +32,45 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 
-class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLiteOpenHelper(context, databaseName, null, 2) {
+class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLiteOpenHelper(context, databaseName, null, 3) {
  override fun onCreate(db: SQLiteDatabase) {
   db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY, body TEXT NOT NULL, provider TEXT NOT NULL)")
   createResponseCheckpoint(db)
+  createRequestCheckpoint(db)
  }
  override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-  if (oldVersion == 1 && newVersion == 2) createResponseCheckpoint(db)
-  else error("Migration required")
+  check(oldVersion in 1..2 && newVersion == 3) { "Migration required" }
+  if (oldVersion == 1) createResponseCheckpoint(db)
+  createRequestCheckpoint(db)
  }
  private fun createResponseCheckpoint(db: SQLiteDatabase) {
   db.execSQL("CREATE TABLE response_checkpoint(slot INTEGER PRIMARY KEY CHECK(slot=1), user_id INTEGER NOT NULL, body TEXT NOT NULL, provider TEXT NOT NULL)")
+ }
+ private fun createRequestCheckpoint(db: SQLiteDatabase) {
+  db.execSQL("CREATE TABLE request_checkpoint(slot INTEGER PRIMARY KEY CHECK(slot=1), user_id INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, context_mode TEXT NOT NULL, attachment INTEGER NOT NULL CHECK(attachment IN (0,1)))")
+ }
+ internal fun recordAttempt(anchor: Long, attempt: RequestAttempt) {
+  val db = writableDatabase
+  db.beginTransaction()
+  try {
+   check(lastUserId(db) == anchor && !pendingResponse(db)) { "Conversation changed; review before retrying" }
+   db.execSQL("INSERT OR REPLACE INTO request_checkpoint(slot,user_id,provider,model,context_mode,attachment) VALUES(1,?,?,?,?,?)",
+    arrayOf(anchor, attempt.provider, attempt.model, attempt.context.name, if (attempt.hadAttachment) 1 else 0))
+   db.setTransactionSuccessful()
+  } finally { db.endTransaction() }
+ }
+ internal fun interruptedAttempt(): RequestAttempt? {
+  val db = readableDatabase
+  db.beginTransaction()
+  try {
+   val anchor = lastUserId(db)
+   val attempt = db.rawQuery("SELECT user_id,provider,model,context_mode,attachment FROM request_checkpoint WHERE slot=1", null).use {
+    if (!it.moveToFirst() || it.getLong(0) != anchor || pendingResponse(db)) null
+    else RequestAttempt(it.getString(1), it.getString(2), RecoveryContext.valueOf(it.getString(3)), it.getInt(4) == 1)
+   }
+   db.setTransactionSuccessful()
+   return attempt
+  } finally { db.endTransaction() }
  }
  private fun pendingResponse(db: SQLiteDatabase): Boolean = db.rawQuery("SELECT 1 FROM response_checkpoint WHERE slot=1", null).use { it.moveToFirst() }
  private fun lastUserId(db: SQLiteDatabase): Long? = db.rawQuery("SELECT id,provider FROM messages ORDER BY id DESC LIMIT 1", null).use {
@@ -73,6 +101,7 @@ class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLite
    check(lastUserId(db) == pending.first) { "Saved response conflicts with the current conversation" }
    db.execSQL("INSERT INTO messages(body,provider) VALUES(?,?)", arrayOf(pending.second,pending.third))
    db.execSQL("DELETE FROM response_checkpoint WHERE slot=1")
+   db.execSQL("DELETE FROM request_checkpoint WHERE slot=1")
    db.setTransactionSuccessful()
    return true
   } finally { db.endTransaction() }
@@ -83,6 +112,7 @@ class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLite
   try {
    check(!pendingResponse(db)) { "Recover the saved response before adding another message" }
    db.execSQL("INSERT INTO messages(body,provider) VALUES(?,?)", arrayOf(body,provider))
+   db.execSQL("DELETE FROM request_checkpoint WHERE slot=1")
    db.setTransactionSuccessful()
   } finally { db.endTransaction() }
  }
@@ -95,6 +125,7 @@ class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLite
    val current = load()
    val missing = ChatBackup.missingSuffix(current, backup)
    missing.forEach { (body, source) -> db.execSQL("INSERT INTO messages(body,provider) VALUES(?,?)", arrayOf(body,source)) }
+   if (missing.isNotEmpty()) db.execSQL("DELETE FROM request_checkpoint WHERE slot=1")
    db.setTransactionSuccessful()
    return current + missing
   } finally { db.endTransaction() }
@@ -124,6 +155,7 @@ class MainActivity: ComponentActivity() {
     var provider by remember { mutableStateOf(if (offlineOnly) "Local" else prefs.getString("provider","Local") ?: "Local") }
     var draft by remember { mutableStateOf(prefs.getString("draft", "") ?: "") }
     var messages by remember { mutableStateOf(emptyList<Pair<String,String>>()) }
+    var interruptedAttempt by remember { mutableStateOf<RequestAttempt?>(null) }
     var status by remember { mutableStateOf("Loading saved messages…") }
     var showStatus by remember { mutableStateOf(false) }
     if (showStatus) AlertDialog(onDismissRequest = { showStatus = false }, title = { Text("Status") },
@@ -660,12 +692,14 @@ class MainActivity: ComponentActivity() {
     LaunchedEffect(Unit) { try {
      val recovered = withContext(Dispatchers.IO) {
       val recovery = runCatching { store.recoverResponse() }
-      store.load() to recovery
+      Triple(store.load(), recovery, runCatching { store.interruptedAttempt() }.getOrNull())
      }
      messages = recovered.first
+     interruptedAttempt = recovered.third
      status = when {
       recovered.second.isFailure -> "Saved response recovery refused: conversation or database changed."
       recovered.second.getOrDefault(false) -> "Recovered a completed reply without regenerating."
+      interruptedAttempt != null -> "An unfinished request was saved. Review it before retrying."
       recoveredGpu -> "GPU disabled after an interrupted operation · CPU mode is available. Re-enable Vulkan in Options to retry."
       else -> "Saved workspace loaded"
      }
@@ -968,7 +1002,7 @@ class MainActivity: ComponentActivity() {
     var showWorkspaceBackup by remember { mutableStateOf(false) }
     GitHubBackupPanel(showWorkspaceBackup, { showWorkspaceBackup = false }, githubStore)
     var showBackup by remember { mutableStateOf(false) }
-    ChatBackupPanel(showBackup, { showBackup = false }, store) { restored -> messages = restored; status = "Chat backup restored" }
+    ChatBackupPanel(showBackup, { showBackup = false }, store) { restored -> if (messages != restored) interruptedAttempt = null; messages = restored; status = "Chat backup restored" }
     var showProjectIndex by remember { mutableStateOf(false) }
     ProjectIndexPanel(showProjectIndex, { showProjectIndex = false }) { excerpt ->
      draft = if (draft.isBlank()) excerpt else draft + "\n\n" + excerpt
@@ -1240,6 +1274,7 @@ class MainActivity: ComponentActivity() {
         }
         if (recovered != null) {
          messages = recovered
+         interruptedAttempt = null
          status = "Recovered a completed reply. Review it before sending another message."
          return@launch
         }
@@ -1254,10 +1289,26 @@ class MainActivity: ComponentActivity() {
         if (!retryLast) {
          withContext(Dispatchers.IO) { store.save(body,source) }
          messages = messages + (body to source)
+         interruptedAttempt = null
          draft = ""; prefs.edit().remove("draft").apply()
          status = "Message saved locally"
         } else status = "Retrying saved message with $source; no duplicate user message added"
-        val anchor = withContext(Dispatchers.IO) { store.requestAnchor() }
+        val modelIdentity = when (source) {
+         "Local" -> localFile?.name.orEmpty()
+         "Compatible" -> prefs.getString("compatible_model", "").orEmpty()
+         "Gemini" -> prefs.getString("model_GEMINI", "").orEmpty()
+         "OpenAI" -> prefs.getString("model_OPENAI", "").orEmpty()
+         else -> ""
+        }.filterNot { it.isISOControl() }.take(256)
+        val attempt = RequestAttempt(source, modelIdentity, when {
+         cpuRetry -> RecoveryContext.CPU_SINGLE
+         singleTurn || cloudLatestOnly -> RecoveryContext.LATEST_ONLY
+         else -> RecoveryContext.RECENT
+        }, image != null)
+        val anchor = withContext(Dispatchers.IO) {
+         store.requestAnchor().also { store.recordAttempt(it, attempt) }
+        }
+        interruptedAttempt = attempt
        if (source == "Local") {
         check(BuildConfig.NATIVE_ENABLED) { "Local engine not included in this APK" }
         checkNotNull(localFile) { "Select an imported GGUF first" }
@@ -1278,6 +1329,7 @@ class MainActivity: ComponentActivity() {
         val elapsedMs = android.os.SystemClock.elapsedRealtime() - startedAt
         withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { store.stageResponse(anchor, response, "AI:Local"); check(store.recoverResponse()) }
         messages = messages + (response to "AI:Local")
+        interruptedAttempt = null
         val loadMs = residentSession.lastLoadMillis
         val loadLabel = if (cpuRetry) "CPU retry · model unloaded" else if (loadMs == null) "model reused" else "load %.2f s".format(loadMs / 1000.0)
         val dropped = residentSession.lastStats?.nativeOmittedMessages ?: 0
@@ -1310,17 +1362,18 @@ class MainActivity: ComponentActivity() {
         }
         withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { store.stageResponse(anchor, response, "AI:$source"); check(store.recoverResponse()) }
         messages = messages + (response to "AI:$source")
+        interruptedAttempt = null
         selectedAttachment = null
         status = "Response saved locally"
        }
        } catch(e: CancellationException) {
         // A database commit may have completed immediately before cancellation. Refresh the UI.
-        val reconciled = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { store.recoverResponse(); store.load() } }
-        reconciled.getOrNull()?.let { messages = it }
+        val reconciled = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { store.recoverResponse(); store.load() to store.interruptedAttempt() } }
+        reconciled.getOrNull()?.let { messages = it.first; interruptedAttempt = it.second }
         status = if (reconciled.isFailure) "Request stopped; saved response needs recovery before retrying." else "Request stopped. Any completed saved reply is retained."; throw e
        } catch(e: Exception) {
-        val reconciled = withContext(Dispatchers.IO) { runCatching { store.recoverResponse(); store.load() } }
-        reconciled.getOrNull()?.let { messages = it }
+        val reconciled = withContext(Dispatchers.IO) { runCatching { store.recoverResponse(); store.load() to store.interruptedAttempt() } }
+        reconciled.getOrNull()?.let { messages = it.first; interruptedAttempt = it.second }
         status = if (reconciled.isFailure) "Request failed; saved response needs recovery before retrying." else "Request failed: ${e.message}. Any completed saved reply is retained."
        } finally { residentPath = residentSession.loadedPath; busy = false } } }
     if (confirmOnline) AlertDialog(onDismissRequest = { confirmOnline = false }, title = { Text("Send conversation online?") },
@@ -1328,7 +1381,10 @@ class MainActivity: ComponentActivity() {
       Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
        val target = if (provider == "Compatible") prefs.getString("compatible_endpoint", "").orEmpty() else provider
        Text("Remote destination: $target")
-       if (retryOnline) Text("Retrying may repeat a previously processed request.")
+       if (retryOnline) {
+         Text("Retrying may repeat a previously processed request.")
+         interruptedAttempt?.let { Text(it.summary(), style = MaterialTheme.typography.bodySmall) }
+        }
        Text("API charges may apply.")
        Text(cloudBudget.summary())
        if (!cloudBudget.canSend) Text("Daily online chat limit reached. Local AI remains available.", color = MaterialTheme.colorScheme.error)
@@ -1544,7 +1600,11 @@ class MainActivity: ComponentActivity() {
       if (provider == "Local" && localPause != null) Text(localPause, color = MaterialTheme.colorScheme.error)
       val canRetrySaved = attachmentSupported && lastUnansweredMessage(messages) != null && !attachmentBusy && !busy && !importing &&
        (provider != "Local" || (BuildConfig.NATIVE_ENABLED && selectedModel != null && localPause == null))
-      if (canRetrySaved) TextButton(onClick = { if (provider == "Local") send(true) else { retryOnline = true; onlineLatestOnly = false; confirmOnline = true } }) {
+      if (!busy && lastUnansweredMessage(messages) != null) interruptedAttempt?.let { attempt ->
+        Text(attempt.summary(), style = MaterialTheme.typography.bodySmall)
+        Text("The original request may not have started. Retry uses current settings; no automatic replay.", style = MaterialTheme.typography.bodySmall)
+       }
+       if (canRetrySaved) TextButton(onClick = { if (provider == "Local") send(true) else { retryOnline = true; onlineLatestOnly = interruptedAttempt?.latestOnly == true; confirmOnline = true } }) {
        Text("Retry last unanswered message with $provider")
       }
       if (canRetrySaved && provider == "Local" && messages.size > 1) {
