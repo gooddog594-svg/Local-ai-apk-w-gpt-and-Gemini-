@@ -29,9 +29,11 @@ class NativeModel : AutoCloseable {
     private var handle = 0L
     private var context = 0L
     private var activeOptions: InferenceOptions? = null
+    private var loadedThreadCeiling = 0
     private external fun createContext(handle: Long, tokens: Int, threads: Int): Long
     private external fun modelMemoryShape(handle: Long): LongArray
     private external fun freeContext(context: Long)
+    private external fun setContextThreads(context: Long, threads: Int): Int
     private external fun open(path: String): Long
     private external fun openAcceleratedMeasured(path: String, layers: Int, allocation: LongArray): Long
     private external fun release(handle: Long)
@@ -156,6 +158,31 @@ class NativeModel : AutoCloseable {
         }
     }
 
+    /** Called by the Android resident backend on its worker before inference, under the model lock. */
+    @Synchronized internal fun adaptForNextRequest(file: File, app: android.content.Context, profile: LocalMemoryProfile) {
+        check(isLoaded()) { "No native model loaded" }
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("Generation cancelled")
+        val power = app.getSystemService(android.os.PowerManager::class.java)
+        val cpus = Runtime.getRuntime().availableProcessors()
+        fun decision() = LocalResourcePolicy.residentDecision(
+            loadedThreadCeiling, cpus, profile, gpuWeightBytes > 0,
+            MemoryMonitor.snapshot(app).lowMemory, thermalStatus(app), power.isPowerSaveMode)
+        var next = decision()
+        if (next.reloadCpu) {
+            // No second resident model: loadAdaptive closes the existing GPU weights first.
+            loadAdaptive(file, app, profile, allowGpu = false)
+            backendDescription = "CPU (GPU released for Android resource limits)"
+            next = decision()
+            check(!next.reloadCpu)
+        }
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("Generation cancelled")
+        val options = checkNotNull(activeOptions)
+        if (options.threads != next.threads) {
+            check(setContextThreads(context, next.threads) == next.threads) { "Native thread update failed" }
+            activeOptions = options.copy(threads = next.threads)
+        }
+    }
+
     @Synchronized fun isLoaded(): Boolean = handle != 0L && context != 0L
 
     @Synchronized fun load(file: File, options: InferenceOptions = InferenceOptions()) {
@@ -185,12 +212,14 @@ class NativeModel : AutoCloseable {
         context = createContext(handle, options.contextTokens, options.threads)
         check(context != 0L) { "Unable to allocate inference context" }
         activeOptions = options
+        loadedThreadCeiling = options.threads
     }
 
     @Synchronized fun configuration(): InferenceOptions? = activeOptions
 
     @Synchronized override fun close() {
         activeOptions = null
+        loadedThreadCeiling = 0
         gpuJournal = null
         gpuWeightBytes = 0L
         backendDescription = null

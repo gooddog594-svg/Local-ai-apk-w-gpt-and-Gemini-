@@ -236,6 +236,25 @@ Java_com_localai_workspace_NativeModel_createContext(JNIEnv *env, jobject, jlong
     if (!ctx) diagnostics.report(env, "Unable to allocate inference context");
     return reinterpret_cast<jlong>(ctx);
 }
+// Change CPU decode and batch worker limits without reallocating model or context.
+extern "C" JNIEXPORT jint JNICALL
+Java_com_localai_workspace_NativeModel_setContextThreads(JNIEnv *env, jobject, jlong context, jint threads) {
+    if (!context || threads < 1 || threads > 8) {
+        fail(env, "Invalid inference thread limit");
+        return 0;
+    }
+    try {
+        auto *ctx = reinterpret_cast<llama_context *>(context);
+        llama_set_n_threads(ctx, threads, threads);
+        return llama_n_threads(ctx) == threads && llama_n_threads_batch(ctx) == threads ? threads : 0;
+    } catch (const std::exception &error) {
+        fail(env, error.what());
+    } catch (...) {
+        fail(env, "Native thread update failed");
+    }
+    return 0;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_localai_workspace_NativeModel_freeContext(JNIEnv *, jobject, jlong context) {
     if (context) llama_free(reinterpret_cast<llama_context *>(context));

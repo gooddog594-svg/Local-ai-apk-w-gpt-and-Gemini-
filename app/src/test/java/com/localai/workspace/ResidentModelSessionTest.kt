@@ -12,6 +12,7 @@ class ResidentModelSessionTest {
         var fail = false
         var cancel = false
         var failLoad = false
+        override var readyForReuse = true
         override var backendDescription: String? = "CPU"
         override fun load(file: File) {
             loads++
@@ -101,6 +102,30 @@ class ResidentModelSessionTest {
             assertEquals("ok", session.generate(first, history))
             assertEquals(1, engines.single().loads)
             assertEquals(3, engines.single().calls)
+        }
+    }
+
+    @Test fun cancelledResourceReloadDiscardsDeadBackend() {
+        val engines = mutableListOf<FakeBackend>()
+        ResidentModelSession { FakeBackend().also { engines.add(it) } }.use { session ->
+            session.preload(first)
+            engines.single().cancel = true
+            engines.single().readyForReuse = false
+            assertThrows(InterruptedException::class.java) { session.generate(first, history) }
+            assertNull(session.loadedPath)
+            assertEquals(1, engines.single().closes)
+            assertEquals("ok", session.generate(first, history))
+            assertEquals(2, engines.size)
+        }
+    }
+
+    @Test fun refreshesBackendDescriptionAfterResourceTransition() {
+        val engine = FakeBackend()
+        ResidentModelSession { engine }.use { session ->
+            session.preload(first)
+            engine.backendDescription = "CPU (GPU released)"
+            session.generate(first, history)
+            assertEquals("CPU (GPU released)", session.backendDescription)
         }
     }
 

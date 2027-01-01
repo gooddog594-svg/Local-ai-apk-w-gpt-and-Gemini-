@@ -33,6 +33,17 @@ internal object LocalResourcePolicy {
         }
     }
 
+    /** Re-evaluate already resident models before every generation, never mid-decode. */
+    data class ResidentDecision(val threads: Int, val reloadCpu: Boolean)
+
+    fun residentDecision(loadedThreadCeiling: Int, cpus: Int, profile: LocalMemoryProfile,
+                         gpuResident: Boolean, lowMemory: Boolean, thermal: Int, saving: Boolean): ResidentDecision {
+        require(loadedThreadCeiling in 1..8)
+        checkReady(lowMemory, thermal)
+        val threads = minOf(loadedThreadCeiling, profile.threads(cpuBudget(cpus, thermal, saving)))
+        return ResidentDecision(threads, gpuResident && (thermal >= 3 || saving))
+    }
+
     fun minimumShortfall(modelBytes: Long, budget: MemoryBudget): Long? {
         if (modelBytes <= 0 || budget.lowMemory) return null
         return try {

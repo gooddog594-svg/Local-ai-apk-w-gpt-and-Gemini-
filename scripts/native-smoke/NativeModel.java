@@ -12,6 +12,7 @@ public final class NativeModel {
     private native long[] modelMemoryShape(long model);
     private native long createContext(long model, int tokens, int threads);
     private native void freeContext(long context);
+    private native int setContextThreads(long context, int threads);
     private native byte[] generateNative(long model, long context, int[] roles,
                                          byte[][] bodies, int maxOutput, int contextLimit, long[] metrics) throws InterruptedException;
 
@@ -42,6 +43,7 @@ public final class NativeModel {
             System.out.println("Model context training limit: " + shape[0] + "; estimated bytes per token: " + shape[1]);
             ctx = createContext(model, 512, 2);
             if (ctx == 0) throw new AssertionError("Context failed");
+            if (setContextThreads(ctx, 1) != 1) throw new AssertionError("Unable to reduce resident threads");
             String first = generate(model, ctx, new int[]{1}, "Reply briefly with the word hello.");
             Thread.currentThread().interrupt();
             try {
@@ -52,6 +54,11 @@ public final class NativeModel {
             } finally {
                 Thread.interrupted();
             }
+            if (setContextThreads(ctx, 2) != 2) throw new AssertionError("Unable to restore resident threads");
+            try {
+                setContextThreads(ctx, 0);
+                throw new AssertionError("Invalid thread count accepted");
+            } catch (IllegalStateException expected) { /* rejected */ }
             String next = generate(model, ctx, new int[]{1, 2, 1},
                 "Reply briefly with the word hello.", first, "Now say goodbye.");
             System.out.println("PASS " + Path.of(path).getFileName()

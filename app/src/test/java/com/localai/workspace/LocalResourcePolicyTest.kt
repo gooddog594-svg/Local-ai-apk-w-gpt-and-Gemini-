@@ -18,6 +18,24 @@ class LocalResourcePolicyTest {
             LocalResourcePolicy.idleReleaseReason(true, true, true, false, 4, 0))
     }
 
+    @Test fun residentResourceDecisionRechecksThermalAndBattery() {
+        val profile = LocalMemoryProfile.HIGH_PERFORMANCE
+        assertEquals(LocalResourcePolicy.ResidentDecision(6, false),
+            LocalResourcePolicy.residentDecision(6, 8, profile, true, false, 0, false))
+        assertEquals(LocalResourcePolicy.ResidentDecision(1, true),
+            LocalResourcePolicy.residentDecision(6, 8, profile, true, false, 3, false))
+        assertEquals(LocalResourcePolicy.ResidentDecision(2, true),
+            LocalResourcePolicy.residentDecision(6, 8, profile, true, false, 0, true))
+        assertEquals(LocalResourcePolicy.ResidentDecision(2, false),
+            LocalResourcePolicy.residentDecision(2, 8, profile, false, false, 0, false))
+        assertThrows(IllegalStateException::class.java) {
+            LocalResourcePolicy.residentDecision(4, 8, profile, false, true, 0, false)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            LocalResourcePolicy.residentDecision(4, 8, profile, true, false, 4, false)
+        }
+    }
+
     @Test fun preservesHeadroomAndRejectsOverflow() {
         val mib = 1024L * 1024
         val budget = MemoryBudget(6000*mib, 768*mib, false)

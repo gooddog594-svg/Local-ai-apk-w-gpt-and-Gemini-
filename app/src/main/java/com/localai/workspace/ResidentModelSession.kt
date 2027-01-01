@@ -4,6 +4,7 @@ import java.io.File
 
 internal interface ResidentBackend : AutoCloseable {
     val stats: InferenceStats? get() = null
+    val readyForReuse: Boolean get() = true
     val backendDescription: String? get() = null
     fun load(file: File)
     fun generate(history: List<InferenceMessage>): String
@@ -14,11 +15,20 @@ internal class AndroidResidentBackend(private val context: android.content.Conte
     private val allowGpu: Boolean = false,
     private val offload: GpuOffloadProfile = GpuOffloadProfile.BALANCED) : ResidentBackend {
     private val engine = NativeModel()
+    private var loadedFile: File? = null
+    override val readyForReuse: Boolean get() = engine.isLoaded()
     override val stats: InferenceStats? get() = engine.lastStats
     override val backendDescription: String? get() = engine.backendDescription
-    override fun load(file: File) { engine.loadAdaptive(file, context, profile, allowGpu, offload) }
-    override fun generate(history: List<InferenceMessage>) = engine.generate(history)
-    override fun close() { engine.close() }
+    override fun load(file: File) {
+        loadedFile = null
+        engine.loadAdaptive(file, context, profile, allowGpu, offload)
+        loadedFile = file
+    }
+    override fun generate(history: List<InferenceMessage>): String {
+        engine.adaptForNextRequest(checkNotNull(loadedFile), context, profile)
+        return engine.generate(history)
+    }
+    override fun close() { loadedFile = null; engine.close() }
 }
 
 /** Owns at most one loaded GGUF and context. Invoke blocking methods off the UI thread.
@@ -49,11 +59,14 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
             val response = checkNotNull(backend).generate(history)
             if (Thread.currentThread().isInterrupted) throw InterruptedException("Local request cancelled")
             lastStats = backend?.stats
+            backendDescription = backend?.backendDescription
             return response
         } catch (cancelled: InterruptedException) {
-            // Native cancellation is checked between completed decode calls.
-            // The next request clears token memory; keep the mapped weights.
+            // A clean decode cancellation keeps mapped weights. A cancelled resource
+            // transition may already have released them; do not retain a dead backend.
             lastStats = null
+            if (backend?.readyForReuse == false) unloadLocked()
+            else backendDescription = backend?.backendDescription
             throw cancelled
         } catch (error: Throwable) {
             // After partial/failed native evaluation, discard the context rather
