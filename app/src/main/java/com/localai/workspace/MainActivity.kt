@@ -330,6 +330,7 @@ class MainActivity: ComponentActivity() {
     var allowVulkan by remember { mutableStateOf(prefs.getBoolean("experimental_vulkan", false)) }
     var gpuOffload by remember { mutableStateOf(GpuOffloadProfile.fromSaved(prefs.getString("gpu_offload_profile", null))) }
     var showMemoryOptions by remember { mutableStateOf(false) }
+    var autoReleaseModel by remember { mutableStateOf(prefs.getBoolean("auto_release_model", false)) }
     var advancedWorkspace by remember { mutableStateOf(prefs.getBoolean("advanced_workspace", true)) }
     var showAppRelease by remember { mutableStateOf(false) }
     var cleanupReport by remember { mutableStateOf<String?>(null) }
@@ -355,11 +356,11 @@ class MainActivity: ComponentActivity() {
      ModelTransferService.end()
      transferPriorityRequested = false
     }
-    fun unloadModel() {
+    fun unloadModel(reason: String? = null) {
      if (busy || importing) return
      busy = true
      scope.launch {
-      try { withContext(Dispatchers.IO) { residentSession.unload() }; status = "Model unloaded" }
+      try { withContext(Dispatchers.IO) { residentSession.unload() }; status = if (reason == null) "Model unloaded" else "Model automatically unloaded: $reason. Next local request will reload it." }
       catch (e: CancellationException) { throw e }
       catch (e: Exception) { status = "Model unload failed: ${e.message}" }
       finally { residentPath = residentSession.loadedPath; busy = false }
@@ -468,6 +469,22 @@ class MainActivity: ComponentActivity() {
     }
 
     var attachmentBusy by remember { mutableStateOf(false) }
+    // Restart the idle clock whenever an operation starts/finishes or the resident model changes.
+    // The release itself uses the same guarded, off-main-thread unload path as the manual action.
+    LaunchedEffect(autoReleaseModel, residentPath, busy, importing, attachmentBusy) {
+     if (!autoReleaseModel || residentPath == null || busy || importing || attachmentBusy) return@LaunchedEffect
+     val idleSince = android.os.SystemClock.elapsedRealtime()
+     while (true) {
+      kotlinx.coroutines.delay(3000)
+      val reason = LocalResourcePolicy.idleReleaseReason(
+       autoReleaseModel, residentPath != null, !busy && !importing && !attachmentBusy,
+       liveBudget.lowMemory, liveHeat, android.os.SystemClock.elapsedRealtime() - idleSince)
+      if (reason != null) {
+       unloadModel(reason)
+       break
+      }
+     }
+    }
     val attachmentStore = remember { AttachmentStore(applicationContext) }
     var attachments by remember { mutableStateOf(emptyList<ChatAttachment>()) }
     var showAttachments by remember { mutableStateOf(false) }
@@ -1103,6 +1120,16 @@ class MainActivity: ComponentActivity() {
        Text("Available RAM: %.2f GiB".format(liveBudget.availableBytes / 1073741824.0))
        Text(if (residentPath == null) "Local model not loaded" else "Local model loaded")
        if (liveBudget.lowMemory) Text("Android reports low memory", color = MaterialTheme.colorScheme.error)
+       HorizontalDivider()
+       Row(verticalAlignment = Alignment.CenterVertically) {
+        Switch(checked = autoReleaseModel, enabled = !busy && !importing && !attachmentBusy, onCheckedChange = {
+         autoReleaseModel = it
+         prefs.edit().putBoolean("auto_release_model", it).apply()
+        })
+        Spacer(Modifier.width(8.dp))
+        Text("Automatically release idle model")
+       }
+       Text("Release idle weights after five minutes, or sooner if Android reports low RAM or critical heat. Active inference and transfers are not interrupted. Your next local request reloads the model.", style = MaterialTheme.typography.bodySmall)
        HorizontalDivider()
        Text("Local model memory profile", style = MaterialTheme.typography.titleMedium)
        Text("Large model mode reduces context and thread count and uses CPU only. It still requires enough available RAM for the model; storage is not RAM.", style = MaterialTheme.typography.bodySmall)
