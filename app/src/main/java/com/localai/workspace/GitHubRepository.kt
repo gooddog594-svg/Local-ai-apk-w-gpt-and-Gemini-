@@ -110,7 +110,11 @@ internal class GitHubHttpsTransport(private val token: String?, private val netw
                     401 -> "GitHub rejected the credential"
                     403 -> "GitHub denied access or rate-limited the request"
                     404 -> "Repository, branch or file not found, or access denied"
-                    409, 422 -> if (path.endsWith("/dispatches")) "GitHub rejected the workflow dispatch. Check for workflow_dispatch, required inputs and branch availability." else "GitHub rejected the commit (conflict, existing file, or branch protection). Pull again before retrying."
+                    409, 422 -> when {
+                        path.endsWith("/dispatches") -> "GitHub rejected the workflow dispatch. Check for workflow_dispatch, required inputs and branch availability."
+                        path.endsWith("/cancel") -> "GitHub rejected cancellation. Refresh the run before taking another action."
+                        else -> "GitHub rejected the commit (conflict, existing file, or branch protection). Pull again before retrying."
+                    }
                     429 -> "GitHub rate limit reached"
                     else -> "GitHub request failed (HTTP $code)"
                 }
@@ -403,6 +407,28 @@ internal class GitHubRepository(private val transport: GitHubTransport) {
         }
         return GitHubRunInfo(runId, item.optString("name", "Workflow").take(100), item.getString("status"),
             if (item.isNull("conclusion")) null else item.optString("conclusion"))
+    }
+
+    /** Read exact run identity for a cancellation review; no remote write occurs here. */
+    fun prepareWorkflowCancellation(target: GitHubTarget, runId: Long): GitHubWorkflowCancellation {
+        require(runId > 0)
+        val item = JSONObject(transport.request("GET", "/repos/${target.repository}/actions/runs/$runId"))
+        require(item.getLong("id") == runId && item.getString("head_branch") == target.branch) { "Run no longer matches the selected branch" }
+        val status = item.getString("status")
+        require(canCancelGitHubRun(status) && item.isNull("conclusion")) { "Workflow is no longer active; refresh Actions" }
+        val attempt = item.getInt("run_attempt")
+        require(attempt > 0) { "Invalid workflow attempt" }
+        val name = item.getString("name")
+        require(name.isNotBlank() && name.length <= 256 && name.none { it.isISOControl() }) { "Invalid workflow name" }
+        return GitHubWorkflowCancellation(target, runId, attempt, checkedSha(item.getString("head_sha")), name, status)
+    }
+
+    /** Attempt may change after revalidation; the API accepts a run ID, not an atomic attempt precondition. */
+    fun cancelWorkflow(reviewed: GitHubWorkflowCancellation) {
+        require(canCancelGitHubRun(reviewed.status))
+        val current = prepareWorkflowCancellation(reviewed.target, reviewed.runId)
+        require(reviewed.matches(current)) { "Run attempt or revision changed; review again before cancelling" }
+        transport.request("POST", "/repos/${reviewed.target.repository}/actions/runs/${reviewed.runId}/cancel")
     }
 
     fun workflowArtifacts(target: GitHubTarget, runId: Long): RunArtifacts {

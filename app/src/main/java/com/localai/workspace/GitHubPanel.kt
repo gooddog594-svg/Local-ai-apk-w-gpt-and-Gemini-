@@ -97,6 +97,7 @@ internal fun GitHubPanel(
     var confirmRetry by remember { mutableStateOf(false) }
     var workflowCatalog by remember { mutableStateOf<GitHubWorkflowCatalog?>(null) }
     var dispatchReview by remember { mutableStateOf<GitHubWorkflowDispatch?>(null) }
+    var cancellationReview by remember { mutableStateOf<GitHubWorkflowCancellation?>(null) }
     var confirmPr by remember { mutableStateOf(false) }
     val currentCheck = preflight?.takeIf { checkedChanges == staged }
     val savedChange = file?.let { selected -> staged.firstOrNull { it.original.target == selected.target && it.original.path == selected.path } }
@@ -104,7 +105,7 @@ internal fun GitHubPanel(
     val dirty = if (savedChange != null) editor != savedChange.replacement else hasChanges
     val target = runCatching { GitHubTarget(repository.trim(), branch.trim()) }.getOrNull()
     fun api(credential: String) = GitHubRepository(GitHubHttpsTransport(credential.trim().takeIf { it.isNotEmpty() }, networkAllowed, remoteWritesAllowed))
-    fun reset() { workflowCatalog = null; dispatchReview = null; branchComparison = null; comparisonFile = null; annotationReview = null; discussion = null; commitReview = null; catalogTarget = null; releaseList = null; issueList = null; file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; prChecks = null; selectedPrFile = null }
+    fun reset() { cancellationReview = null; workflowCatalog = null; dispatchReview = null; branchComparison = null; comparisonFile = null; annotationReview = null; discussion = null; commitReview = null; catalogTarget = null; releaseList = null; issueList = null; file = null; editor = ""; entries = emptyList(); directory = ""; path = ""; branchChoices = null; searchResult = null; activityTarget = null; commits = null; openPrs = null; runs = null; selectedRun = null; jobs = null; artifacts = null; prDetails = null; prFiles = null; prChecks = null; selectedPrFile = null }
     fun openWeb(url: String) {
         if (!networkAllowed) { status = "Offline-only mode blocks opening network links"; return }
         try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -285,6 +286,24 @@ internal fun GitHubPanel(
                 }
             }) { Text("Start workflow") } },
             dismissButton = { TextButton(onClick = { dispatchReview = null }) { Text("Cancel") } }
+        )
+    }
+    cancellationReview?.let { review ->
+        AlertDialog(
+            onDismissRequest = { cancellationReview = null },
+            title = { Text("Cancel remote workflow run?") },
+            text = { Text("${review.target.repository} · ${review.target.branch}\n${review.name}\nRun #${review.runId} · attempt ${review.attempt}\nCommit: ${review.headSha}\nStatus at review: ${review.status}\n\nThis asks GitHub to stop the remote run and may interrupt tests or deployments. Work already performed is not rolled back. The run is rechecked, but GitHub does not provide an atomic attempt precondition.") },
+            confirmButton = { TextButton(enabled = networkAllowed && remoteWritesAllowed && !busy && token.isNotBlank() &&
+                activityTarget == review.target && selectedRun?.id == review.runId, onClick = {
+                val credential = token
+                cancellationReview = null
+                request {
+                    withContext(Dispatchers.IO) { api(credential).cancelWorkflow(review) }
+                    selectedRun = null; jobs = null; artifacts = null; runs = null; annotationReview = null
+                    status = "GitHub accepted cancellation request for run #${review.runId}. Refresh Actions to check the final outcome."
+                }
+            }) { Text("Request cancellation") } },
+            dismissButton = { TextButton(onClick = { cancellationReview = null }) { Text("Keep running") } }
         )
     }
     val retryTarget = activityTarget
@@ -892,6 +911,12 @@ internal fun GitHubPanel(
                             if (watchJob != null) TextButton(onClick = { watchJob?.cancel() }) { Text("Stop watching") }
                             else if (run.status != "completed") TextButton(enabled = !busy, onClick = { watchRun(selected, run) }) { Text("Watch run") }
                         }
+                        if (canCancelGitHubRun(run.status)) TextButton(enabled = networkAllowed && remoteWritesAllowed && !busy && token.isNotBlank(), onClick = {
+                            val credential = token
+                            request {
+                                cancellationReview = withContext(Dispatchers.IO) { api(credential).prepareWorkflowCancellation(selected, run.id) }
+                            }
+                        }) { Text("Review remote cancellation") }
                         TextButton(enabled = networkAllowed && !busy, onClick = {
                             val credential = token
                             request {
