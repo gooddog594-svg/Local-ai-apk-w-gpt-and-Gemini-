@@ -32,4 +32,19 @@ class RequestRouteAdvisorTest {
     @Test fun unknownAttachmentDoesNotOfferAnUnsupportedRoute() {
         assertNull(RequestRouteAdvisor.recommend(RequestRouteAdvisor.evaluate(false, true, true, "application/zip", configured), "Local"))
     }
+    @Test fun prefersEligibleTaskTaggedModelWithoutChangingGeneralRouting() {
+        val resident = ModelCandidate("general", 100, null, true)
+        val coder = ModelCandidate("coder", 200, 512, false, setOf(ModelTask.CODING))
+        val unable = ModelCandidate("large", 300, null, false, setOf(ModelTask.CODING))
+        val models = listOf(resident, coder, unable)
+        assertEquals(coder, RequestRouteAdvisor.localChoice(models, "general", ModelPreference.QUICK, true, false, null, ModelTask.CODING))
+        assertEquals(resident, RequestRouteAdvisor.localChoice(models, "general", ModelPreference.QUICK, true, false, null, ModelTask.MATH))
+        assertEquals(resident, RequestRouteAdvisor.localChoice(models, "general", ModelPreference.QUICK, true, false, null))
+        assertNull(RequestRouteAdvisor.localChoice(models, "general", ModelPreference.QUICK, true, true, null, ModelTask.CODING))
+        assertNull(RequestRouteAdvisor.localChoice(models, "general", ModelPreference.QUICK, true, false, "image/png", ModelTask.CODING))
+    }
+
+    @Test fun preferenceTagsIgnoreUnknownAndGeneralValues() {
+        assertEquals(setOf(ModelTask.CODING, ModelTask.MATH), ModelTask.tags(setOf("CODING", "UNKNOWN", "GENERAL", "MATH", 1)))
+    }
 }

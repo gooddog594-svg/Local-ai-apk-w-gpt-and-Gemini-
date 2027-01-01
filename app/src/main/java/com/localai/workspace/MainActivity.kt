@@ -345,6 +345,11 @@ class MainActivity: ComponentActivity() {
     var modelAliases by remember { mutableStateOf(modelMetadata.all.mapNotNull { (key, value) ->
      if (key.startsWith("alias:") && value is String) key.removePrefix("alias:") to value else null
     }.toMap()) }
+    var modelTaskTags by remember { mutableStateOf(modelMetadata.all.mapNotNull { (key, value) ->
+     if (key.startsWith("tasks:") && value is Set<*>) key.removePrefix("tasks:") to ModelTask.tags(value) else null
+    }.toMap()) }
+    var taskTagModel by remember { mutableStateOf<java.io.File?>(null) }
+    var taskTagDraft by remember { mutableStateOf(emptySet<ModelTask>()) }
     var favoriteModels by remember { mutableStateOf(modelMetadata.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()) }
     fun modelLabel(name: String): String = modelAliases[name]?.takeIf { it.isNotBlank() } ?: displayModelName(name)
     var models by remember { mutableStateOf(emptyList<java.io.File>()) }
@@ -458,6 +463,30 @@ class MainActivity: ComponentActivity() {
       }) { Text("Save name") } },
       dismissButton = { TextButton(onClick = { renameModel = null }) { Text("Cancel") } })
     }
+    taskTagModel?.let { model ->
+     AlertDialog(onDismissRequest = { taskTagModel = null }, title = { Text("Model task preferences") },
+      text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+       Text(modelLabel(model.name))
+       Text("Choose the text tasks you prefer this model for. These labels are your own preferences, not measured capabilities.")
+       ModelTask.entries.filter { it != ModelTask.GENERAL }.forEach { task ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+         Checkbox(task in taskTagDraft, onCheckedChange = { checked ->
+          taskTagDraft = if (checked) taskTagDraft + task else taskTagDraft - task
+         })
+         Text(task.label)
+        }
+       }
+      } },
+      confirmButton = { TextButton(enabled = !busy && !importing, onClick = {
+       val updated = taskTagDraft
+       modelTaskTags = if (updated.isEmpty()) modelTaskTags - model.name else modelTaskTags + (model.name to updated)
+       if (updated.isEmpty()) modelMetadata.edit().remove("tasks:" + model.name).apply()
+       else modelMetadata.edit().putStringSet("tasks:" + model.name, updated.map { it.name }.toSet()).apply()
+       taskTagModel = null
+       status = "Model task preferences saved"
+      }) { Text("Save preferences") } },
+      dismissButton = { TextButton(onClick = { taskTagModel = null }) { Text("Cancel") } })
+    }
     modelDetails?.let { (model, inspection) ->
      val info = inspection.header
      val estimate = LocalModelPlanner.choose(model.length().coerceAtLeast(1L), liveBudget,
@@ -491,7 +520,8 @@ class MainActivity: ComponentActivity() {
         }
         modelAliases = modelAliases - model.name
         favoriteModels = favoriteModels - model.name
-        modelMetadata.edit().remove("alias:" + model.name).putStringSet("favorites", favoriteModels).apply()
+        modelTaskTags = modelTaskTags - model.name
+        modelMetadata.edit().remove("alias:" + model.name).remove("tasks:" + model.name).putStringSet("favorites", favoriteModels).apply()
         status = "Model deleted" }
        catch (e: CancellationException) { throw e }
        catch (e: Exception) { status = "Model deletion failed: ${e.message}" }
@@ -835,14 +865,15 @@ class MainActivity: ComponentActivity() {
       }
      }) { Text("Clear partial downloads") } }, dismissButton = { TextButton(onClick = { confirmClearDownloads = false }) { Text("Cancel") } })
     var showRouteAdvice by remember { mutableStateOf(false) }
+    var routeTask by remember { mutableStateOf(ModelTask.GENERAL) }
     val modelCandidates = if (showModels || showRouteAdvice) {
-     remember(models, liveBudget, memoryProfile, residentPath, inspectedModels.toMap()) {
+     remember(models, liveBudget, memoryProfile, residentPath, inspectedModels.toMap(), modelTaskTags) {
       models.map { model ->
        val bytes = model.length()
        val planned = LocalModelPlanner.choose(bytes.coerceAtLeast(1L), liveBudget, Runtime.getRuntime().availableProcessors(), memoryProfile)
        val metadata = inspectedModels[model.name]
        val tokens = if (metadata == null) planned?.contextTokens else metadata.suggestedContext(planned?.contextTokens)
-       ModelCandidate(model.name, bytes, tokens, residentPath == model.absolutePath)
+       ModelCandidate(model.name, bytes, tokens, residentPath == model.absolutePath, modelTaskTags[model.name].orEmpty())
       }
      }
     } else emptyList()
@@ -946,6 +977,11 @@ class MainActivity: ComponentActivity() {
            }) { Text("Inspect") }
            TextButton(enabled = !busy && !importing, onClick = { showModels = false; confirmModelExport = model }) { Text("Export GGUF") }
           }
+          val taskTags = modelTaskTags[model.name].orEmpty()
+          if (taskTags.isNotEmpty()) Text("Preferred tasks: " + taskTags.joinToString { it.label }, style = MaterialTheme.typography.bodySmall)
+          TextButton(enabled = !busy && !importing, onClick = {
+           showModels = false; taskTagDraft = taskTags; taskTagModel = model
+          }) { Text("Set preferred tasks") }
           TextButton(enabled = !busy && !importing, onClick = { showModels = false; removeModel = model }) { Text("Delete imported model") }
          }
         }
@@ -1219,7 +1255,7 @@ class MainActivity: ComponentActivity() {
      confirmButton = { TextButton(enabled = !busy, onClick = { showMemoryOptions = false }) { Text("Close") } })
     if (showRouteAdvice) {
      val choice = RequestRouteAdvisor.localChoice(modelCandidates, selectedModelName, modelPreference,
-      BuildConfig.NATIVE_ENABLED, localPause != null, selectedAttachment?.mimeType)
+      BuildConfig.NATIVE_ENABLED, localPause != null, selectedAttachment?.mimeType, routeTask)
      val localReady = choice != null
      val configured = buildSet {
       if (!prefs.getString("model_GEMINI", "").isNullOrBlank()) add("Gemini")
@@ -1232,10 +1268,21 @@ class MainActivity: ComponentActivity() {
      AlertDialog(onDismissRequest = { showRouteAdvice = false }, title = { Text("Request routing") },
       text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
        Text("Capability advice only. Selecting a route never sends a message, changes your memory profile, or unloads a resident model. Online authentication and server capability are checked when you send.")
+       var taskMenu by remember { mutableStateOf(false) }
+       Box {
+        TextButton(onClick = { taskMenu = true }) { Text("Task: ${routeTask.label}") }
+        DropdownMenu(expanded = taskMenu, onDismissRequest = { taskMenu = false }) {
+         ModelTask.entries.forEach { task ->
+          DropdownMenuItem(text = { Text(task.label) }, onClick = { routeTask = task; taskMenu = false })
+         }
+        }
+       }
+       Text("Local models can be tagged with preferred text tasks in Local models. Tags do not prove a model's performance.", style = MaterialTheme.typography.bodySmall)
        candidates.forEach { candidate ->
         Text(candidate.provider + if (candidate == suggested) " · Suggested" else "", style = MaterialTheme.typography.titleSmall)
         if (candidate.provider == "Local" && choice != null) {
          Text(modelLabel(choice.name) + if (choice.name != selectedModelName) " · Alternative model" else " · Selected model")
+         if (routeTask != ModelTask.GENERAL) Text(if (routeTask in choice.tasks) "Matches your preferred task tag" else "No eligible tagged model; generic fallback", style = MaterialTheme.typography.bodySmall)
          if (!choice.resident) Text("Estimated context: ${choice.estimatedContext} tokens. Inspect the GGUF in Local models for metadata limits.")
         }
         Text(if (candidate.provider == "Local" && localPause != null) localPause else candidate.reason, style = MaterialTheme.typography.bodySmall)

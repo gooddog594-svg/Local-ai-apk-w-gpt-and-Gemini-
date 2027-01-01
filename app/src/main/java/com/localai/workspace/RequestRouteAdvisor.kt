@@ -35,11 +35,15 @@ internal object RequestRouteAdvisor {
 
     /** Keep an eligible selection. Otherwise offer an explicit local switch without unloading weights. */
     fun localChoice(models: List<ModelCandidate>, selected: String?, preference: ModelPreference,
-                    native: Boolean, paused: Boolean, mime: String?): ModelCandidate? {
+                    native: Boolean, paused: Boolean, mime: String?, task: ModelTask = ModelTask.GENERAL): ModelCandidate? {
         if (!native || paused || !acceptsAttachment("Local", mime)) return null
-        val resident = models.firstOrNull { it.resident && it.bytes > 0 }
+        val eligible = models.filter { it.bytes > 0 && (it.resident || (it.estimatedContext ?: 0) >= 256) }
+        // A task tag is a user annotation, not a proven benchmark or backend capability.
+        val tagged = eligible.filter { task != ModelTask.GENERAL && task in it.tasks }
+        val pool = if (tagged.isNotEmpty()) tagged else eligible
+        val resident = pool.firstOrNull { it.resident }
         if (resident != null) return resident
-        val usable = models.filter { it.bytes > 0 && (it.estimatedContext ?: 0) >= 256 }
+        val usable = pool.filter { (it.estimatedContext ?: 0) >= 256 }
         return usable.firstOrNull { it.name == selected }
             ?: ModelAdvisor.recommend(usable, preference)?.candidate
     }

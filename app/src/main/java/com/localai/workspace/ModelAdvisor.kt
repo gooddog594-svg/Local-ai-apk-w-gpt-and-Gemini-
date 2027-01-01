@@ -3,7 +3,16 @@ package com.localai.workspace
 internal enum class ModelPreference(val label: String) {
     QUICK("Quick chat / less loading"), CONTEXT("Longer context"), SMALL("Smaller RAM footprint")
 }
-internal data class ModelCandidate(val name: String, val bytes: Long, val estimatedContext: Int?, val resident: Boolean)
+internal enum class ModelTask(val label: String) {
+    GENERAL("General chat"), CODING("Coding"), REASONING("Reasoning"), MATH("Maths"),
+    DOCUMENT_TEXT("Document text"), TOOL_PLANNING("Tool planning");
+
+    companion object {
+        fun tags(values: Set<*>): Set<ModelTask> = entries.filter { it != GENERAL && it.name in values }.toSet()
+    }
+}
+internal data class ModelCandidate(val name: String, val bytes: Long, val estimatedContext: Int?, val resident: Boolean,
+                                   val tasks: Set<ModelTask> = emptySet())
 internal data class ModelAdvice(val candidate: ModelCandidate, val reason: String)
 
 /** Advisory only. Never changes provider, profile, context, or resident model. */
