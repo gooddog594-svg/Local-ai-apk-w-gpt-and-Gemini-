@@ -39,10 +39,12 @@ class NativeModel : AutoCloseable {
     private external fun release(handle: Long)
     private external fun generateNative(
         model: Long, context: Long, roles: IntArray, bodies: Array<ByteArray>,
-        maxOutput: Int, contextLimit: Int, metrics: LongArray
+        maxOutput: Int, contextLimit: Int, metrics: LongArray, observer: PartialGenerationObserver?
     ): ByteArray
 
-    @Synchronized fun generate(messages: List<InferenceMessage>): String {
+    @Synchronized fun generate(messages: List<InferenceMessage>): String = generate(messages, null)
+
+    @Synchronized internal fun generate(messages: List<InferenceMessage>, observer: PartialGenerationObserver?): String {
         val options = checkNotNull(activeOptions) { "No native model loaded" }
         check(isLoaded()) { "No native model loaded" }
         if (Thread.currentThread().isInterrupted) throw InterruptedException("Generation cancelled")
@@ -57,7 +59,7 @@ class NativeModel : AutoCloseable {
         }.toIntArray()
         val bodies = prepared.map { it.content.toByteArray(Charsets.UTF_8) }.toTypedArray()
         val metrics = LongArray(7)
-        val generate = { generateNative(handle, context, roles, bodies, options.maxOutputTokens, options.contextTokens, metrics) }
+        val generate = { generateNative(handle, context, roles, bodies, options.maxOutputTokens, options.contextTokens, metrics, observer) }
         val output = gpuJournal?.run(generate) ?: generate()
         return output.toString(Charsets.UTF_8).also {
                 check(it.isNotBlank()) { "Model returned an empty response" }

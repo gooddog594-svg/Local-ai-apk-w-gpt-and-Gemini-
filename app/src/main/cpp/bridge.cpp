@@ -307,7 +307,7 @@ public:
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_localai_workspace_NativeModel_generateNative(
     JNIEnv *env, jobject, jlong modelHandle, jlong contextHandle,
-    jintArray roleArray, jobjectArray bodyArray, jint maxOutput, jint contextLimit, jlongArray metrics) {
+    jintArray roleArray, jobjectArray bodyArray, jint maxOutput, jint contextLimit, jlongArray metrics, jobject observer) {
     try {
         if (!modelHandle || !contextHandle || !roleArray || !bodyArray ||
             maxOutput < 1 || maxOutput > 2048 || contextLimit < 256 || contextLimit > 32768)
@@ -321,6 +321,14 @@ Java_com_localai_workspace_NativeModel_generateNative(
         auto micros = [](auto a, auto b) -> jlong { return std::chrono::duration_cast<std::chrono::microseconds>(b-a).count(); };
         InterruptCheck interrupt(env);
         interrupt.check();
+        jmethodID partialMethod = nullptr;
+        if (observer) {
+            auto observerClass = env->GetObjectClass(observer);
+            if (!observerClass) return nullptr;
+            partialMethod = env->GetMethodID(observerClass, "onPartial", "([BI)V");
+            env->DeleteLocalRef(observerClass);
+            if (!partialMethod || env->ExceptionCheck()) return nullptr;
+        }
         auto *model = reinterpret_cast<llama_model *>(modelHandle);
         auto *ctx = reinterpret_cast<llama_context *>(contextHandle);
         if (llama_model_has_encoder(model) || !llama_model_has_decoder(model))
@@ -443,6 +451,16 @@ Java_com_localai_workspace_NativeModel_generateNative(
             ++generated;
             output.append(piece.data(), size);
             if (output.size() > 262144) throw std::runtime_error("Model output exceeds size limit");
+            // One early checkpoint and then every 32 generated tokens. Only cumulative
+            // bytes from this request are supplied; no JNI reference is retained.
+            if (partialMethod && (generated == 8 || generated % 32 == 0) && !output.empty()) {
+                auto snapshot = env->NewByteArray(output.size());
+                if (!snapshot) return nullptr;
+                env->SetByteArrayRegion(snapshot, 0, output.size(), reinterpret_cast<const jbyte *>(output.data()));
+                if (!env->ExceptionCheck()) env->CallVoidMethod(observer, partialMethod, snapshot, static_cast<jint>(generated));
+                env->DeleteLocalRef(snapshot);
+                if (env->ExceptionCheck()) return nullptr;
+            }
             if (i + 1 < maxOutput && llama_decode(ctx, llama_batch_get_one(&token, 1)) != 0)
                 throw std::runtime_error("Token generation failed");
         }

@@ -32,16 +32,18 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 
-class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLiteOpenHelper(context, databaseName, null, 3) {
+class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLiteOpenHelper(context, databaseName, null, 4) {
  override fun onCreate(db: SQLiteDatabase) {
   db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY, body TEXT NOT NULL, provider TEXT NOT NULL)")
   createResponseCheckpoint(db)
   createRequestCheckpoint(db)
+  createPartialCheckpoint(db)
  }
  override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-  check(oldVersion in 1..2 && newVersion == 3) { "Migration required" }
+  check(oldVersion in 1..3 && newVersion == 4) { "Migration required" }
   if (oldVersion == 1) createResponseCheckpoint(db)
-  createRequestCheckpoint(db)
+  if (oldVersion <= 2) createRequestCheckpoint(db)
+  createPartialCheckpoint(db)
  }
  private fun createResponseCheckpoint(db: SQLiteDatabase) {
   db.execSQL("CREATE TABLE response_checkpoint(slot INTEGER PRIMARY KEY CHECK(slot=1), user_id INTEGER NOT NULL, body TEXT NOT NULL, provider TEXT NOT NULL)")
@@ -49,11 +51,41 @@ class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLite
  private fun createRequestCheckpoint(db: SQLiteDatabase) {
   db.execSQL("CREATE TABLE request_checkpoint(slot INTEGER PRIMARY KEY CHECK(slot=1), user_id INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, context_mode TEXT NOT NULL, attachment INTEGER NOT NULL CHECK(attachment IN (0,1)))")
  }
+ private fun createPartialCheckpoint(db: SQLiteDatabase) {
+  db.execSQL("CREATE TABLE partial_checkpoint(slot INTEGER PRIMARY KEY CHECK(slot=1), user_id INTEGER NOT NULL, body TEXT NOT NULL, tokens INTEGER NOT NULL CHECK(tokens BETWEEN 1 AND 2048))")
+ }
+ private fun localAttempt(db: SQLiteDatabase, anchor: Long): Boolean = db.rawQuery(
+  "SELECT 1 FROM request_checkpoint WHERE slot=1 AND user_id=? AND provider='Local'", arrayOf(anchor.toString())).use { it.moveToFirst() }
+ internal fun savePartial(anchor: Long, partial: PartialReply) {
+  val db = writableDatabase
+  db.beginTransaction()
+  try {
+   check(lastUserId(db) == anchor && !pendingResponse(db) && localAttempt(db, anchor)) { "No matching local request" }
+   val previous = db.rawQuery("SELECT tokens FROM partial_checkpoint WHERE slot=1", null).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+   check(partial.tokens > previous) { "Partial checkpoint is not newer" }
+   db.execSQL("INSERT OR REPLACE INTO partial_checkpoint(slot,user_id,body,tokens) VALUES(1,?,?,?)", arrayOf(anchor, partial.body, partial.tokens))
+   db.setTransactionSuccessful()
+  } finally { db.endTransaction() }
+ }
+ internal fun partialReply(): PartialReply? {
+  val db = readableDatabase
+  db.beginTransaction()
+  try {
+   val anchor = lastUserId(db)
+   val partial = if (anchor == null || pendingResponse(db) || !localAttempt(db, anchor)) null else
+    db.rawQuery("SELECT body,tokens FROM partial_checkpoint WHERE slot=1 AND user_id=?", arrayOf(anchor.toString())).use {
+     if (it.moveToFirst()) PartialReply(it.getString(0), it.getInt(1)) else null
+    }
+   db.setTransactionSuccessful()
+   return partial
+  } finally { db.endTransaction() }
+ }
  internal fun recordAttempt(anchor: Long, attempt: RequestAttempt) {
   val db = writableDatabase
   db.beginTransaction()
   try {
    check(lastUserId(db) == anchor && !pendingResponse(db)) { "Conversation changed; review before retrying" }
+   db.execSQL("DELETE FROM partial_checkpoint WHERE slot=1")
    db.execSQL("INSERT OR REPLACE INTO request_checkpoint(slot,user_id,provider,model,context_mode,attachment) VALUES(1,?,?,?,?,?)",
     arrayOf(anchor, attempt.provider, attempt.model, attempt.context.name, if (attempt.hadAttachment) 1 else 0))
    db.setTransactionSuccessful()
@@ -86,6 +118,7 @@ class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLite
    check(lastUserId(db) == anchor) { "Conversation changed while generating" }
    check(!pendingResponse(db)) { "A completed response is already saved; recover it first" }
    db.execSQL("INSERT INTO response_checkpoint(slot,user_id,body,provider) VALUES(1,?,?,?)", arrayOf(anchor,body,provider))
+   db.execSQL("DELETE FROM partial_checkpoint WHERE slot=1")
    db.setTransactionSuccessful()
   } finally { db.endTransaction() }
  }
@@ -102,6 +135,7 @@ class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLite
    db.execSQL("INSERT INTO messages(body,provider) VALUES(?,?)", arrayOf(pending.second,pending.third))
    db.execSQL("DELETE FROM response_checkpoint WHERE slot=1")
    db.execSQL("DELETE FROM request_checkpoint WHERE slot=1")
+   db.execSQL("DELETE FROM partial_checkpoint WHERE slot=1")
    db.setTransactionSuccessful()
    return true
   } finally { db.endTransaction() }
@@ -113,6 +147,7 @@ class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLite
    check(!pendingResponse(db)) { "Recover the saved response before adding another message" }
    db.execSQL("INSERT INTO messages(body,provider) VALUES(?,?)", arrayOf(body,provider))
    db.execSQL("DELETE FROM request_checkpoint WHERE slot=1")
+   db.execSQL("DELETE FROM partial_checkpoint WHERE slot=1")
    db.setTransactionSuccessful()
   } finally { db.endTransaction() }
  }
@@ -125,7 +160,10 @@ class ChatStore(context: Context, databaseName: String = "workspace.db"): SQLite
    val current = load()
    val missing = ChatBackup.missingSuffix(current, backup)
    missing.forEach { (body, source) -> db.execSQL("INSERT INTO messages(body,provider) VALUES(?,?)", arrayOf(body,source)) }
-   if (missing.isNotEmpty()) db.execSQL("DELETE FROM request_checkpoint WHERE slot=1")
+   if (missing.isNotEmpty()) {
+    db.execSQL("DELETE FROM request_checkpoint WHERE slot=1")
+    db.execSQL("DELETE FROM partial_checkpoint WHERE slot=1")
+   }
    db.setTransactionSuccessful()
    return current + missing
   } finally { db.endTransaction() }
@@ -243,6 +281,22 @@ class MainActivity: ComponentActivity() {
      } },
      confirmButton = { TextButton(onClick = { showStatus = false }) { Text("Close") } })
     var busy by remember { mutableStateOf(true) }
+    var partialReply by remember { mutableStateOf<PartialReply?>(null) }
+    var showPartialReply by remember { mutableStateOf(false) }
+    LaunchedEffect(busy, interruptedAttempt, messages.size) {
+     if (busy || interruptedAttempt == null) {
+      partialReply = null
+      showPartialReply = false
+     } else partialReply = withContext(Dispatchers.IO) { runCatching { store.partialReply() }.getOrNull() }
+    }
+    if (!busy && showPartialReply) partialReply?.let { partial ->
+     AlertDialog(onDismissRequest = { showPartialReply = false }, title = { Text("Unfinished local reply") },
+      text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+       Text("Saved preview at ${partial.tokens} generated tokens. This is not a completed reply and may end mid-sentence. Retrying starts generation again; copy any useful text before retrying.")
+       SelectionContainer { Text(partial.body) }
+      } }, confirmButton = { TextButton(onClick = { showPartialReply = false }) { Text("Close") } })
+    }
+
     val scope = rememberCoroutineScope()
     var sendJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var confirmOnline by remember { mutableStateOf(false) }
@@ -1369,9 +1423,16 @@ class MainActivity: ComponentActivity() {
         val response = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
          val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) app.getSystemService(android.os.PowerManager::class.java).currentThermalStatus else 0
          LocalResourcePolicy.checkReady(MemoryMonitor.snapshot(app).lowMemory, thermal)
-         if (cpuRetry) residentSession.retryOnce(localFile, history) {
+         var checkpointAvailable = true
+         val observer = PartialGenerationObserver { bytes, tokens ->
+          if (checkpointAvailable) {
+           try { PartialReply.decode(bytes, tokens)?.let { store.savePartial(anchor, it) } }
+           catch (_: Exception) { checkpointAvailable = false } // A failed preview must not discard a completed reply.
+          }
+         }
+         if (cpuRetry) residentSession.retryOnce(localFile, history, observer) {
           AndroidResidentBackend(app, LocalMemoryProfile.LARGE_MODEL, allowGpu = false)
-         } else residentSession.generate(localFile, history)
+         } else residentSession.generate(localFile, history, observer)
         }
         val elapsedMs = android.os.SystemClock.elapsedRealtime() - startedAt
         withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { store.stageResponse(anchor, response, "AI:Local"); check(store.recoverResponse()) }
@@ -1650,6 +1711,7 @@ class MainActivity: ComponentActivity() {
       if (!busy && lastUnansweredMessage(messages) != null) interruptedAttempt?.let { attempt ->
         Text(attempt.summary(), style = MaterialTheme.typography.bodySmall)
         Text("The original request may not have started. Retry uses current settings; no automatic replay.", style = MaterialTheme.typography.bodySmall)
+        partialReply?.let { TextButton(onClick = { showPartialReply = true }) { Text("Review saved partial reply") } }
        }
        if (canRetrySaved) TextButton(onClick = { if (provider == "Local") send(true) else { retryOnline = true; onlineLatestOnly = interruptedAttempt?.latestOnly == true; confirmOnline = true } }) {
        Text("Retry last unanswered message with $provider")

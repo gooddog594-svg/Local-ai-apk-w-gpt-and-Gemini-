@@ -94,6 +94,40 @@ class LocalSmokeRunner : Instrumentation() {
             }
         } finally { targetContext.deleteDatabase(name) }
     }
+    private fun testPartialRecovery() {
+        val name = "partial-smoke-" + java.util.UUID.randomUUID() + ".db"
+        try {
+            // Version 3 had a request checkpoint but no partial text.
+            targetContext.openOrCreateDatabase(name, 0, null).use { db ->
+                db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY, body TEXT NOT NULL, provider TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE response_checkpoint(slot INTEGER PRIMARY KEY CHECK(slot=1), user_id INTEGER NOT NULL, body TEXT NOT NULL, provider TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE request_checkpoint(slot INTEGER PRIMARY KEY CHECK(slot=1), user_id INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, context_mode TEXT NOT NULL, attachment INTEGER NOT NULL CHECK(attachment IN (0,1)))")
+                db.execSQL("INSERT INTO messages(body,provider) VALUES('Question','Local')")
+                db.version = 3
+            }
+            val attempt = RequestAttempt("Local", "model.gguf", RecoveryContext.RECENT, false)
+            ChatStore(targetContext, name).use { store ->
+                val anchor = store.requestAnchor()
+                store.recordAttempt(anchor, attempt)
+                store.savePartial(anchor, PartialReply("First", 8))
+                store.savePartial(anchor, PartialReply("First and second", 32))
+                check(runCatching { store.savePartial(anchor, PartialReply("Stale", 8)) }.isFailure)
+            }
+            ChatStore(targetContext, name).use { store ->
+                check(store.load() == listOf("Question" to "Local"))
+                check(store.partialReply() == PartialReply("First and second", 32))
+                val anchor = store.requestAnchor()
+                store.recordAttempt(anchor, attempt)
+                check(store.partialReply() == null)
+                store.savePartial(anchor, PartialReply("Retry", 8))
+                store.stageResponse(anchor, "Finished", "AI:Local")
+                check(store.partialReply() == null)
+                check(store.recoverResponse())
+                check(store.load().last() == ("Finished" to "AI:Local"))
+                check(runCatching { store.savePartial(anchor, PartialReply("Old", 32)) }.isFailure)
+            }
+        } finally { targetContext.deleteDatabase(name) }
+    }
     private fun testProjectRollback() {
         val dir = File(targetContext.cacheDir, "project-rollback-" + java.util.UUID.randomUUID())
         check(dir.mkdirs())
@@ -155,6 +189,7 @@ class LocalSmokeRunner : Instrumentation() {
         try {
             testResponseRecovery()
             testRequestRecovery()
+            testPartialRecovery()
             testProjectRollback()
             testWorkspaceBackup()
             if (recoveryOnly) {

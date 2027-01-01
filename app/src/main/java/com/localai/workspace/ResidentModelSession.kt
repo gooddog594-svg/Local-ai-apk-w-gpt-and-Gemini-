@@ -8,6 +8,7 @@ internal interface ResidentBackend : AutoCloseable {
     val backendDescription: String? get() = null
     fun load(file: File)
     fun generate(history: List<InferenceMessage>): String
+    fun generate(history: List<InferenceMessage>, observer: PartialGenerationObserver?): String = generate(history)
 }
 
 internal class AndroidResidentBackend(private val context: android.content.Context,
@@ -24,9 +25,10 @@ internal class AndroidResidentBackend(private val context: android.content.Conte
         engine.loadAdaptive(file, context, profile, allowGpu, offload)
         loadedFile = file
     }
-    override fun generate(history: List<InferenceMessage>): String {
+    override fun generate(history: List<InferenceMessage>): String = generate(history, null)
+    override fun generate(history: List<InferenceMessage>, observer: PartialGenerationObserver?): String {
         engine.adaptForNextRequest(checkNotNull(loadedFile), context, profile)
-        return engine.generate(history)
+        return engine.generate(history, observer)
     }
     override fun close() { loadedFile = null; engine.close() }
 }
@@ -47,7 +49,7 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
     @Volatile private var closed = false
 
     @Synchronized
-    fun generate(file: File, history: List<InferenceMessage>): String {
+    fun generate(file: File, history: List<InferenceMessage>, observer: PartialGenerationObserver? = null): String {
         check(!closed) { "Local model session closed" }
         if (Thread.currentThread().isInterrupted) throw InterruptedException("Local request cancelled")
         lastStats = null
@@ -56,7 +58,7 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
         PromptBudget.forLocalChat(history)
         ensureLoaded(file)
         try {
-            val response = checkNotNull(backend).generate(history)
+            val response = checkNotNull(backend).generate(history, observer)
             if (Thread.currentThread().isInterrupted) throw InterruptedException("Local request cancelled")
             lastStats = backend?.stats
             backendDescription = backend?.backendDescription
@@ -78,13 +80,13 @@ internal class ResidentModelSession(private val factory: () -> ResidentBackend) 
 
     /** Explicit one-turn recovery. Release the resident weights before opening a temporary backend. */
     @Synchronized
-    fun retryOnce(file: File, history: List<InferenceMessage>, recovery: () -> ResidentBackend): String {
+    fun retryOnce(file: File, history: List<InferenceMessage>, observer: PartialGenerationObserver? = null, recovery: () -> ResidentBackend): String {
         check(!closed) { "Local model session closed" }
         require(history.size == 1 && history.single().role == InferenceMessage.Role.USER)
         PromptBudget.forLocalChat(history)
         if (Thread.currentThread().isInterrupted) throw InterruptedException("Retry cancelled")
         unloadLocked()
-        return ResidentModelSession(recovery).use { it.generate(file, history) }
+        return ResidentModelSession(recovery).use { it.generate(file, history, observer) }
     }
 
     /** Warm up a selected model without generating a chat response. */
