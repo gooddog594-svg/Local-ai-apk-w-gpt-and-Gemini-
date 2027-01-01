@@ -43,10 +43,11 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
     var replacementImport by remember { mutableStateOf<Boolean?>(null) }
     var confirmClearIndex by remember { mutableStateOf(false) }
     var confirmUndoEdit by remember { mutableStateOf(false) }
+    var showBackup by remember { mutableStateOf(false) }
 
     LaunchedEffect(store, visible, busy) {
         if (!visible) {
-            if (!busy) { index = ProjectIndex(emptyList(), 0, 0); hits = emptyList(); ready = false; editor = ""; selectedPath = null }
+            if (!busy) { index = ProjectIndex(emptyList(), 0, 0); hits = emptyList(); ready = false; editor = ""; selectedPath = null; showBackup = false }
             return@LaunchedEffect
         }
         if (ready || busy) return@LaunchedEffect
@@ -153,7 +154,7 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
         }
     }
 
-    if (visible && selectedPath == null) AlertDialog(
+    if (visible && selectedPath == null && !showBackup) AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Offline project files") },
         text = {
@@ -176,6 +177,7 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
                             TextButton(enabled = !busy, onClick = { pendingArchive = index; archiveExport.launch("indexed-project-text.zip") }) { Text("Export indexed text ZIP") }
                         }
                     }
+                    TextButton(enabled = ready && !busy, onClick = { showBackup = true }) { Text("Encrypted project backup") }
                     TextButton(enabled = ready && !busy, onClick = { confirmUndoEdit = true }) { Text("Undo last saved text edit") }
                     TextButton(enabled = !busy, onClick = { confirmClearIndex = true }) { Text("Clear private index") }
                     if (hits.isNotEmpty()) {
@@ -205,6 +207,14 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
             }
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Close") } }
+    )
+
+    if (visible && showBackup) ProjectIndexBackupPanel(
+        store = store, current = index, onClose = { showBackup = false },
+        onRestored = { restored ->
+            index = restored; hits = emptyList(); ready = true
+            status = "Encrypted project index restored locally."
+        }
     )
 
     if (visible) replacementImport?.let { archive ->

@@ -67,6 +67,14 @@ internal class ProjectIndexStore(directory: File) {
         undo.delete()
     }
 
+    /** Never overwrite a working index from an imported backup. */
+    @Synchronized fun restoreBackup(index: ProjectIndex) {
+        require(index.scanned > 0 && load() == ProjectIndex(emptyList(), 0, 0)) {
+            "Clear the current index explicitly before restoring"
+        }
+        save(index)
+    }
+
     /** Save the previous revision first. The rollback is valid only for this exact new revision. */
     @Synchronized fun saveEdit(expected: ProjectIndex, next: ProjectIndex) {
         require(expected != next && load() == expected) { "Index changed; reopen before saving" }

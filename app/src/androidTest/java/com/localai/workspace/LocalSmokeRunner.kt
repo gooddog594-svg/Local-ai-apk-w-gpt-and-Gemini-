@@ -111,6 +111,15 @@ class LocalSmokeRunner : Instrumentation() {
                 save(ProjectIndex(emptyList(), 0, 0))
                 check(runCatching { undoLastEdit() }.isFailure)
                 check(load().files.isEmpty())
+                val secret = "project-smoke-passphrase".toCharArray()
+                try {
+                    val snapshot = ProjectIndexBackup.decode(ProjectIndexBackup.encode(after, secret).inputStream(), secret)
+                    restoreBackup(snapshot)
+                    check(ProjectIndexStore(dir).load() == after)
+                    check(runCatching { restoreBackup(before) }.isFailure)
+                    check(load() == after)
+                    check(runCatching { undoLastEdit() }.isFailure)
+                } finally { secret.fill('\u0000') }
             }
         } finally { dir.deleteRecursively() }
     }
