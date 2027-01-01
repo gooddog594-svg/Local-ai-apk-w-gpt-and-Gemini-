@@ -31,6 +31,11 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
         runCatching { OfflineToolRecipe.parse(it) }.isSuccess
     } ?: example) }
     var recipeNotice by remember { mutableStateOf("") }
+    var showSuggestions by remember { mutableStateOf(recipePrefs.getBoolean("suggest_tools", false)) }
+    var toolGoal by remember { mutableStateOf("") }
+    val suggestions = remember(showSuggestions, toolGoal) {
+        if (showSuggestions) OfflineToolAdvisor.recommend(toolGoal) else emptyList()
+    }
     val recipe = remember(recipeText) { runCatching { OfflineToolRecipe.parse(recipeText) }.getOrNull() }
     var imported by remember { mutableStateOf<OfflineToolRecipe?>(null) }
     var exportText by remember { mutableStateOf<String?>(null) }
@@ -83,6 +88,30 @@ internal fun OfflineToolsSection(onPrepareChat: ((String) -> Unit)?, available: 
                 recipeMode = it; output = null; error = ""
             })
             Text("Declarative recipe", modifier = Modifier.padding(top = 12.dp))
+        }
+        if (!recipeMode) {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Switch(checked = showSuggestions, enabled = available && !busy, onCheckedChange = {
+                    showSuggestions = it
+                    recipePrefs.edit().putBoolean("suggest_tools", it).apply()
+                    if (!it) toolGoal = ""
+                })
+                Spacer(Modifier.width(8.dp))
+                Text("Suggest offline tools")
+            }
+            if (showSuggestions) {
+                OutlinedTextField(toolGoal, { toolGoal = it.filterNot { ch -> ch == '\u0000' }.take(200) },
+                    enabled = available && !busy, label = { Text("Describe the tool task") },
+                    maxLines = 2, modifier = Modifier.fillMaxWidth())
+                if (toolGoal.isNotBlank() && suggestions.isEmpty()) Text("No clear match. Choose a tool manually.")
+                suggestions.forEach { choice ->
+                    Text(choice.reason, style = MaterialTheme.typography.bodySmall)
+                    TextButton(enabled = available && !busy, onClick = {
+                        selected = choice.tool; output = null; error = ""; resourceReport = ""
+                    }) { Text("Select ${choice.tool.label}") }
+                }
+                if (suggestions.isNotEmpty()) Text("Selection does not run the tool or share data. Review the input and press Run offline tool.", style = MaterialTheme.typography.bodySmall)
+            }
         }
         if (recipeMode) {
             var packagesOpen by remember { mutableStateOf(false) }
