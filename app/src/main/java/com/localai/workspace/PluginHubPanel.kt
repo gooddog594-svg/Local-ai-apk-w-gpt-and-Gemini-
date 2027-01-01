@@ -19,14 +19,23 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Unit)? = null, networkAllowed: Boolean = true, latestAssistantReply: String? = null, resourcePause: String? = null) {
     val livePause = rememberUpdatedState(resourcePause)
+    val context = LocalContext.current
+    val resourcePrefs = remember { context.getSharedPreferences("plugin_resource_limits", android.content.Context.MODE_PRIVATE) }
+    var resourceProfile by remember { mutableStateOf(McpResourceProfile.fromSaved(resourcePrefs.getString("mcp_profile", null))) }
+    var mcpUsage by remember { mutableStateOf<PluginSessionUsage?>(null) }
     fun remoteClient(endpoint: String, token: String): McpDiscovery {
         check(networkAllowed) { "Offline-only mode blocks MCP network requests" }
-        return McpDiscovery(endpoint, token).withResourceMonitor { livePause.value }
+        return McpDiscovery(endpoint, token).withResourceProfile(resourceProfile).withResourceMonitor { livePause.value }
+    }
+    suspend fun <T> runMcp(endpoint: String, token: String, action: (McpDiscovery) -> T): T {
+        val client = remoteClient(endpoint, token)
+        mcpUsage = null
+        try { return runInterruptible(Dispatchers.IO) { action(client) } }
+        finally { mcpUsage = client.lastUsage }
     }
     var raw by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf<PluginManifest?>(null) }
     var error by remember { mutableStateOf("") }
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val historyStore = remember { ToolResultStore(context.noBackupFilesDir) }
     var history by remember { mutableStateOf(emptyList<SavedToolResult>()) }
@@ -278,6 +287,19 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     enabled = !discoveryBusy && !localToolBusy, label = { Text("Optional access token") }, singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                 Text("Token is kept in memory only and cleared when switching servers.")
+                Text("MCP session resource budget", style = MaterialTheme.typography.titleSmall)
+                McpResourceProfile.entries.forEach { profile ->
+                    Row {
+                        RadioButton(selected = resourceProfile == profile, enabled = workIdle && !executing, onClick = {
+                            resourceProfile = profile
+                            resourcePrefs.edit().putString("mcp_profile", profile.name).apply()
+                            mcpUsage = null
+                        })
+                        Text("${profile.label}: ${profile.posts} POSTs · ${profile.responseBytes / 1048576} MiB response · ${profile.seconds}s cooperative deadline", modifier = Modifier.padding(top = 12.dp))
+                    }
+                }
+                Text("Limits cover one discovery or approved MCP session, including revalidation. Session-close cleanup is separate. Reducing limits can stop large catalogs.", style = MaterialTheme.typography.bodySmall)
+                mcpUsage?.let { Text(it.summary(), style = MaterialTheme.typography.bodySmall) }
                 Button(enabled = networkAllowed && canStart && endpoint.startsWith("https://"), onClick = {
                     val target = endpoint
                     val token = bearerToken
@@ -286,7 +308,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                     discoveryError = ""
                     mcpJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                         try {
-                            discoveryResult = runInterruptible(Dispatchers.IO) { remoteClient(target, token).discover() }
+                            discoveryResult = runMcp(target, token) { it.discover() }
                             if (target in servers) serverPrefs.edit().putString("last_endpoint", target).apply()
                         } catch (e: CancellationException) { throw e }
                         catch (e: PluginResourceStop) { discoveryError = "Plugin stopped. ${e.message}" }
@@ -369,9 +391,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                             executing = true
                             mcpJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                                 try {
-                                    contextResult = runInterruptible(Dispatchers.IO) {
-                                        remoteClient(target, token).fetchReviewedContext(review)
-                                    }
+                                    contextResult = runMcp(target, token) { it.fetchReviewedContext(review) }
                                 } catch (e: CancellationException) { throw e }
                                 catch (e: PluginResourceStop) { discoveryError = "Plugin stopped. ${e.message}" }
                                 catch (_: Exception) { discoveryError = "Context retrieval failed. Review metadata and try again if appropriate." }
@@ -473,9 +493,7 @@ internal fun PluginHubPanel(onClose: () -> Unit, onPrepareChat: ((String) -> Uni
                                     executing = true
                                     mcpJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                                         try {
-                                            toolResult = runInterruptible(Dispatchers.IO) {
-                                                remoteClient(target, token).executeReviewedReadOnly(proposal, reviewed)
-                                            }
+                                            toolResult = runMcp(target, token) { it.executeReviewedReadOnly(proposal, reviewed) }
                                         } catch (e: CancellationException) { throw e }
                                         catch (e: PluginResourceStop) {
                                             discoveryError = "Plugin stopped. ${e.message} The server may have processed the call. Check before retrying."

@@ -17,24 +17,32 @@ internal class McpDiscovery(
         require(it.userInfo == null && it.ref == null && it.query == null)
     }
     private var pause: () -> String? = { null }
+    private var profile = McpResourceProfile.STANDARD
     private var budget = PluginSessionBudget(pause)
+    var lastUsage: PluginSessionUsage? = null
+        private set
+
+    fun withResourceProfile(value: McpResourceProfile): McpDiscovery = apply { profile = value }
 
     fun withResourceMonitor(monitor: () -> String?): McpDiscovery = apply { pause = monitor }
 
     private var session: String? = null
     private var version: String? = null
     private var discoveryDeadline = Long.MAX_VALUE
+    private var sessionDeadline = Long.MAX_VALUE
 
     private fun remainingTimeoutMillis(cap: Int): Int {
         if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("MCP request interrupted")
         val remaining = discoveryDeadline - System.nanoTime()
-        require(remaining > 0) { "MCP request deadline exceeded" }
+        if (remaining <= 0) throw PluginResourceStop("MCP request deadline exceeded.")
         return (remaining / 1_000_000L).coerceIn(1L, cap.toLong()).toInt()
     }
 
     private fun post(body: JSONObject, notification: Boolean = false): String {
         budget.checkReady()
         remainingTimeoutMillis(15000)
+        val payload = body.toString().toByteArray(Charsets.UTF_8)
+        budget.beginPost(payload.size)
         testExchange?.let { exchange ->
             return exchange(body, notification).also { budget.account(it.toByteArray().size) }
         }
@@ -50,7 +58,6 @@ internal class McpDiscovery(
             connection.setRequestProperty("Accept", "application/json, text/event-stream")
             session?.let { connection.setRequestProperty("Mcp-Session-Id", it) }
             version?.let { connection.setRequestProperty("MCP-Protocol-Version", it) }
-            val payload = body.toString().toByteArray(Charsets.UTF_8)
             connection.setFixedLengthStreamingMode(payload.size)
             connection.outputStream.use { budget.checkReady(); it.write(payload) }
             connection.readTimeout = remainingTimeoutMillis(15000)
@@ -126,7 +133,7 @@ internal class McpDiscovery(
         return withSession { capabilities ->
             val current = checkReview(proposal, reviewed, discoverInSession(capabilities, includeExtras = false))
             require(McpReview.isEligible(current))
-            discoveryDeadline = System.nanoTime() + 30_000_000_000L
+            discoveryDeadline = minOf(sessionDeadline, System.nanoTime() + 30_000_000_000L)
             val response = McpProtocol.result(post(current.getJSONObject("request")), 10)
             McpToolResult.parse(proposal.name, response)
         }
@@ -152,7 +159,7 @@ internal class McpDiscovery(
                 else -> error("Unsupported context catalog")
             }
             review.checkCatalog(catalog)
-            discoveryDeadline = System.nanoTime() + 30_000_000_000L
+            discoveryDeadline = minOf(sessionDeadline, System.nanoTime() + 30_000_000_000L)
             val response = McpProtocol.result(post(JSONObject(review.requestJson)), 40)
             McpContextResult.parse(review, response)
         }
@@ -189,15 +196,19 @@ internal class McpDiscovery(
         try {
             return block(initializeSession())
         } finally {
+            lastUsage = budget.usage()
             closeSession()
         }
     }
 
     private fun initializeSession(): JSONObject {
-        budget = PluginSessionBudget(pause)
+        budget = PluginSessionBudget(pause, profile.responseBytes, profile.requestBytes, profile.posts)
+        lastUsage = null
         session = null
         version = null
-        discoveryDeadline = System.nanoTime() + 45_000_000_000L
+        val now = System.nanoTime()
+        sessionDeadline = now + profile.seconds * 1_000_000_000L
+        discoveryDeadline = minOf(sessionDeadline, now + 45_000_000_000L)
         val initialized = McpProtocol.result(post(McpProtocol.initialize(1)), 1)
         require(initialized.getString("protocolVersion") == "2025-03-26") { "Unsupported MCP protocol version" }
         version = "2025-03-26"
