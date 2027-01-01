@@ -20,7 +20,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareDraft: (String) -> Unit) {
+internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, latestAssistantReply: String?, onPrepareDraft: (String) -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val store = remember { ProjectIndexStore(context.noBackupFilesDir) }
@@ -44,10 +44,11 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
     var confirmClearIndex by remember { mutableStateOf(false) }
     var confirmUndoEdit by remember { mutableStateOf(false) }
     var showBackup by remember { mutableStateOf(false) }
+    var showChanges by remember { mutableStateOf(false) }
 
     LaunchedEffect(store, visible, busy) {
         if (!visible) {
-            if (!busy) { index = ProjectIndex(emptyList(), 0, 0); hits = emptyList(); ready = false; editor = ""; selectedPath = null; showBackup = false }
+            if (!busy) { index = ProjectIndex(emptyList(), 0, 0); hits = emptyList(); ready = false; editor = ""; selectedPath = null; showBackup = false; showChanges = false }
             return@LaunchedEffect
         }
         if (ready || busy) return@LaunchedEffect
@@ -154,7 +155,7 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
         }
     }
 
-    if (visible && selectedPath == null && !showBackup) AlertDialog(
+    if (visible && selectedPath == null && !showBackup && !showChanges) AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Offline project files") },
         text = {
@@ -177,6 +178,7 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
                             TextButton(enabled = !busy, onClick = { pendingArchive = index; archiveExport.launch("indexed-project-text.zip") }) { Text("Export indexed text ZIP") }
                         }
                     }
+                    TextButton(enabled = ready && !busy && index.files.isNotEmpty(), onClick = { showChanges = true }) { Text("AI multi-file edit") }
                     TextButton(enabled = ready && !busy, onClick = { showBackup = true }) { Text("Encrypted project backup") }
                     TextButton(enabled = ready && !busy, onClick = { confirmUndoEdit = true }) { Text("Undo last saved text edit") }
                     TextButton(enabled = !busy, onClick = { confirmClearIndex = true }) { Text("Clear private index") }
@@ -207,6 +209,25 @@ internal fun ProjectIndexPanel(visible: Boolean, onClose: () -> Unit, onPrepareD
             }
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Close") } }
+    )
+
+    ProjectChangePanel(visible && showChanges, index, latestAssistantReply, busy,
+        onClose = { showChanges = false }, onPrepareDraft = { draft -> showChanges = false; onPrepareDraft(draft) },
+        onApply = { review ->
+            val before = index
+            busy = true
+            scope.launch {
+                try {
+                    val next = withContext(Dispatchers.IO) {
+                        review.applyTo(before).also { store.saveEdit(before, it) }
+                    }
+                    index = next; hits = emptyList()
+                    status = "Reviewed source changes saved together; undo is available."
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { status = "Changes could not be saved. Reopen the index and prepare a new request." }
+                finally { busy = false }
+            }
+        }
     )
 
     if (visible && showBackup) ProjectIndexBackupPanel(

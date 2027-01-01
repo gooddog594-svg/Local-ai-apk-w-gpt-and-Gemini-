@@ -1040,7 +1040,7 @@ class MainActivity: ComponentActivity() {
     var showBackup by remember { mutableStateOf(false) }
     ChatBackupPanel(showBackup, { showBackup = false }, store) { restored -> if (messages != restored) interruptedAttempt = null; messages = restored; status = "Chat backup restored" }
     var showProjectIndex by remember { mutableStateOf(false) }
-    ProjectIndexPanel(showProjectIndex, { showProjectIndex = false }) { excerpt ->
+    ProjectIndexPanel(showProjectIndex, { showProjectIndex = false }, messages.lastOrNull { it.second.startsWith("AI:") }?.first) { excerpt ->
      draft = if (draft.isBlank()) excerpt else draft + "\n\n" + excerpt
      prefs.edit().putString("draft", draft).apply()
      showProjectIndex = false
